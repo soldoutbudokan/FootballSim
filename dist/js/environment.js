@@ -1,18 +1,21 @@
 import * as THREE from '../vendor/three.module.js';
 import { ContactShadows, FIELD, noiseTexture, sceneZ } from './env/common.js';
-import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality } from './env/field.js';
+import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality, setTurfVenue } from './env/field.js';
 import { buildFence, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
 import { SkyDome } from './env/sky.js';
-import { Lighting, PRESETS } from './env/lighting.js';
+import { Lighting } from './env/lighting.js';
+import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
 
-// The outdoor practice facility: two natural-grass NFL fields, the team
-// building, fence, light poles, film tower, sideline equipment, trees and
-// horizon, plus sky, lighting, fog, exposure and pre-snap overlays.
+// The two venues round the main field, plus sky, lighting, fog, exposure and
+// pre-snap overlays. The practice facility: two natural-grass NFL fields, the
+// team building, fence, light poles, film tower, sideline equipment, trees
+// and horizon. The stadium (env/stadium.js): a bowl with a full house, built
+// the first time it is chosen. The field, its posts and pylons are shared.
 // Scene units are yards; simulation +z maps to scene -z.
 export class Environment {
   constructor(scene, renderer, assetManager) {
@@ -21,7 +24,12 @@ export class Environment {
     this.assetManager = assetManager;
     installHeightFog();
     this.root = new THREE.Group();
-    this.root.name = 'facility';
+    this.root.name = 'field';
+    this.facility = new THREE.Group();
+    this.facility.name = 'facility';
+    this.root.add(this.facility);
+    this.stadium = null;
+    this.venue = 'facility';
     scene.add(this.root);
     scene.background = null;
 
@@ -34,31 +42,32 @@ export class Environment {
 
     // Goal posts and pylons on both fields.
     this.ribbons = [];
+    const own = new ContactShadows(), shadows = new ContactShadows(), F = this.facility;
     for (const centerX of [0, FIELD.secondFieldX]) {
-      this.ribbons.push(...buildGoalPost(this.root, centerX, 0, -1).ribbons);
-      this.ribbons.push(...buildGoalPost(this.root, centerX, 120, 1).ribbons);
-      buildPylons(this.root, centerX);
+      const parent = centerX ? F : this.root;
+      this.ribbons.push(...buildGoalPost(parent, centerX, 0, -1).ribbons);
+      this.ribbons.push(...buildGoalPost(parent, centerX, 120, 1).ribbons);
+      buildPylons(parent, centerX);
+      for (const z of [0, 120]) (centerX ? shadows : own).add(centerX, sceneZ(z + (z ? 2 : -2)), 1.1, 1.1, { strength: 0.5 });
     }
+    own.build(this.root);
 
-    const shadows = new ContactShadows();
-    this.building = buildTeamBuilding(this.root, shadows);
-    buildFence(this.root);
-    const poles = buildLightPoles(this.root, shadows);
+    this.building = buildTeamBuilding(F, shadows);
+    buildFence(F);
+    const poles = buildLightPoles(F, shadows);
     this.lampLens = poles.lens;
     this.poles = poles.poles;
-    this.lampGlow = buildLampGlow(this.root, poles.heads);
+    this.poleHeads = poles.heads;
+    this.lampGlow = buildLampGlow(F, poles.heads);
     this.lighting.addPoleLights(poles.heads);
-    buildFilmTower(this.root, shadows);
-    this.sideline = buildSidelineProps(this.root, shadows);
-    this.trees = buildTrees(this.root);
-    buildTerrain(this.root);
-    buildTreeLine(this.root);
-    buildParking(this.root, shadows);
-    buildHorizonBuildings(this.root);
-    for (const [x, z] of [[0, 0], [0, 120], [FIELD.secondFieldX, 0], [FIELD.secondFieldX, 120]]) {
-      shadows.add(x, sceneZ(z + (z ? 2 : -2)), 1.1, 1.1, { strength: 0.5 });
-    }
-    this.contactShadows = shadows.build(this.root);
+    buildFilmTower(F, shadows);
+    this.sideline = buildSidelineProps(F, shadows);
+    this.trees = buildTrees(F);
+    buildTerrain(F);
+    buildTreeLine(F);
+    buildParking(F, shadows);
+    buildHorizonBuildings(F);
+    this.contactShadows = shadows.build(F);
 
     // Line of scrimmage and first-down line, painted-on style overlays.
     this.los = lineOverlay('#3e8fe6', 0.15, 0.78);
@@ -108,11 +117,32 @@ export class Environment {
   // The post-processing grade of the current lighting preset.
   get grade() { return this.lighting.preset.grade; }
 
+  // 'facility' or 'stadium'. The stadium is built the first time it is asked for.
+  setVenue(venue) {
+    venue = venue === 'stadium' ? 'stadium' : 'facility';
+    if (venue === this.venue) return;
+    this.venue = venue;
+    const stadium = venue === 'stadium';
+    if (stadium && !this.stadium) {
+      this.stadium = buildStadium(this.lampLens);
+      this.root.add(this.stadium.group);
+      this.stadium.group.updateMatrixWorld(true);
+    }
+    this.facility.visible = !stadium;
+    if (this.stadium) this.stadium.group.visible = stadium;
+    this.lighting.setPoleHeads(stadium ? this.stadium.heads : this.poleHeads);
+    setTurfVenue(this.turf, stadium);
+    this.grass.setVenue(stadium);
+    this.setLighting(this.lighting.mode);
+    if (stadium && this.spot !== undefined) this.stadium.setChains(this.spot, this.toGo ?? null);
+  }
+
   setLighting(mode) {
-    this.lighting.setPreset(mode);
-    const p = PRESETS[this.lighting.mode];
+    this.lighting.setPreset(mode, this.venue);
+    const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
     this.lampGlow.visible = p.lamps > 0.5;
+    if (this.stadium) this.stadium.setLighting(p.stadium || {});
     this.building.glass.emissiveIntensity = p.windows;
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
     this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity);
@@ -148,6 +178,8 @@ export class Environment {
     this.firstDown.visible = toGo !== null;
     this.firstDown.position.z = sceneZ(Math.min(110, spot + (toGo ?? 0)));
     this.spot = spot;
+    this.toGo = toGo;
+    if (this.venue === 'stadium') this.stadium.setChains(spot, toGo);
     this.shadowFocus.set(0, 0, sceneZ(spot + 6));
     this.lighting.followFocus(this.shadowFocus, true);
   }
@@ -157,7 +189,9 @@ export class Environment {
   // coordinates) is where the camera looks; it defaults to the ball.
   update(state, dt, { menu = false, focus = null, grass = true, camera = null } = {}) {
     this.time += dt;
-    if (camera) this.clearView(camera);
+    const stadium = this.venue === 'stadium';
+    if (camera && !stadium) this.clearView(camera);
+    if (stadium) this.stadium.update(state, dt);
     this.sky.update(dt);
     const wind = 0.6 + 0.4 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.13 + 1.7);
 

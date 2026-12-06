@@ -17,7 +17,7 @@
   <section id="welcome" class="title-screen" aria-label="Main menu">
     <div class="title-block">
       <h1 class="wordmark">FootballSim</h1>
-      <p class="wordmark-sub">Practice facility</p>
+      <p class="wordmark-sub" id="venue-name">Stadium</p>
       <nav class="main-menu" aria-label="Main menu">
         <button id="start" class="menu-item is-active" type="button">Practice</button>
         <button id="menu-comeback" class="menu-item" type="button">Comeback</button>
@@ -238,6 +238,7 @@
         <legend>Display and controls</legend>
         <label class="field"><span>Graphics</span><select id="graphics"><option value="auto">Auto</option><option value="performance">Performance</option><option value="balanced">Balanced</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
         <label class="field"><span>Lighting</span><select id="lighting"></select></label>
+        <label class="field"><span>Venue</span><select id="venue"></select></label>
         <label class="field"><span>Camera</span><select id="camera"></select></label>
         <label class="field"><span>Passing</span><select id="pass-style"><option value="timing">Tap or hold</option><option value="bullet">Always bullet</option><option value="touch">Always touch</option><option value="lob">Always lob</option></select></label>
         <label class="field"><span>Field strip</span><select id="field-strip"><option value="off">Off</option><option value="on">On</option></select></label>

@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, canvasTexture, makeRandom } from './common.js';
+import { applyBowlShade } from './bowl.js';
 
 // Grass tufts near the camera (balanced profile and above). Each tuft is two
 // crossed alpha-tested cards carrying a painted cluster of blades. Tufts live
@@ -33,10 +34,13 @@ uniform float tuftTile;
 uniform float tuftTime;
 uniform float tuftWind;
 uniform float tuftSecondX;
+uniform float tuftVenue;     // 1 in the stadium: one field, with painted end zones and a midfield mark
+uniform float tuftStripe;
 attribute vec4 tuftOffset;   // tile x, tile z (scene), height, yaw
 attribute float tuftShade;
 varying float vTuftShade;
 varying float vTuftHeight;
+varying float vTuftBand;
 
 float tuftOnPaint(vec2 p) {
   // p: field-local (x, simulation z). Lines, hashes, border and number blocks.
@@ -61,8 +65,16 @@ vec2 site = tuftFocus.xz + rel - tuftTile * floor(rel / tuftTile + 0.5);
 float fade = 1.0 - smoothstep(9.0, 15.0, length(site - cameraPosition.xz));
 fade *= 1.0 - smoothstep(0.8, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile));
 vec2 sim = vec2(site.x, -site.y);
-vec2 local = sim.x > 31.666667 ? vec2(sim.x - tuftSecondX, sim.y) : sim;
+vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, sim.y) : sim;
 fade *= 1.0 - tuftOnPaint(local);
+// The stadium's paint: no green blades through the end zones or the mark.
+fade *= 1.0 - tuftVenue * step(abs(local.x), 26.8) * (step(local.y, 10.0) * step(0.0, local.y) + step(110.0, local.y) * step(local.y, 120.0));
+fade *= 1.0 - tuftVenue * step(length(local - vec2(0.0, 60.0)), 7.2);
+// The mown band this tuft stands in (the turf shader's stripes), so the
+// blades are as light or dark as the grass under them.
+bool tuftMid = local.y > 10.0 && local.y < 110.0;
+float tuftOn = tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2) * step(-2.6, local.y) * step(local.y, 122.6);
+vTuftBand = sign(tuftMid ? sin(3.14159265 * (local.y - 10.0) / 5.0) : sin(3.14159265 * (local.x + 26.666667) / 5.333333)) * tuftOn;
 float h = tuftOffset.z * fade;
 float c = cos(tuftOffset.w), s = sin(tuftOffset.w);
 vec2 across = vec2(c, s) * position.x;
@@ -114,6 +126,8 @@ export class GrassTufts {
       tuftTime: { value: 0 },
       tuftWind: { value: 0.35 },
       tuftSecondX: { value: 63.333333 },
+      tuftVenue: { value: 0 },
+      tuftStripe: turfUniforms.turfStripe,
       tuftColor: turfUniforms.turfColor,
     };
     const material = new THREE.MeshStandardMaterial({
@@ -130,20 +144,21 @@ export class GrassTufts {
       shader.vertexShader = VERTEX_PARS + shader.vertexShader
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', BEGIN_VERTEX);
-      shader.fragmentShader = 'uniform vec3 tuftColor;\nvarying float vTuftShade;\nvarying float vTuftHeight;\n' + shader.fragmentShader
+      shader.fragmentShader = 'uniform vec3 tuftColor;\nuniform float tuftStripe;\nvarying float vTuftShade;\nvarying float vTuftHeight;\nvarying float vTuftBand;\n' + shader.fragmentShader
         .replace('#include <normal_fragment_begin>', KEEP_NORMAL_FRAGMENT)
         .replace(
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
         float paleTip = smoothstep(0.4, 1.0, vTuftHeight);
-        vec3 tuftAlbedo = tuftColor * (0.82 + 0.36 * vTuftShade) * mix(0.72, 1.12, vTuftHeight);
+        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.86 + 0.32 * vTuftShade) * mix(0.9, 1.22, vTuftHeight);
         tuftAlbedo = mix(tuftAlbedo, tuftAlbedo * vec3(1.15, 1.08, 0.8), paleTip * vTuftShade * 0.6);
-        diffuseColor = vec4(tuftAlbedo * (0.75 + 0.25 * tuft.g), tuft.a);
+        diffuseColor = vec4(tuftAlbedo * (0.84 + 0.22 * tuft.g), tuft.a);
         `,
       );
+      applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v1';
+    material.customProgramCacheKey = () => 'grass-tufts-v2';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
@@ -160,6 +175,10 @@ export class GrassTufts {
     this.mesh.geometry.setDrawRange(0, n * 12);
     this.mesh.visible = n > 0;
     this.enabled = n > 0;
+  }
+
+  setVenue(stadium) {
+    this.uniforms.tuftVenue.value = stadium ? 1 : 0;
   }
 
   update(dt, focus, wind) {

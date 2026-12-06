@@ -59,6 +59,18 @@ export class FieldScene {
 
   get firstDown() { return this.environment.firstDown; }
 
+  // 'facility' or 'stadium'.
+  setVenue(venue) {
+    this.environment.setVenue(venue);
+    this.athletes.setLighting(this.environment.lighting.preset);
+    this.post?.setGrade(this.environment.grade);
+  }
+
+  // What the stadium's video boards show (null: the club card).
+  setBoard(info) {
+    this.environment.stadium?.setBoard(info);
+  }
+
   setLighting(mode) {
     this.environment.setLighting(mode);
     this.athletes.setLighting(this.environment.lighting.preset);

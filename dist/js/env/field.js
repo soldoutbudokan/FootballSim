@@ -1,5 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ, standard } from './common.js';
+import { applyBowlShade } from './bowl.js';
+import { CLUB, FONT, drawMark } from './club.js';
 
 // The playing surfaces: one large natural-grass ground whose shader paints the
 // NFL markings of both practice fields analytically (crisp at any distance),
@@ -147,6 +149,9 @@ uniform float turfNormalScale;
 uniform float turfSecondX;
 uniform float turfSheen;
 uniform float turfTilt;
+#ifdef TURF_STADIUM
+uniform sampler2D turfArt;
+#endif
 varying vec3 vTurfWorld;
 
 // Box-filtered coverage of the band |d| < w for a pixel footprint fw.
@@ -229,9 +234,16 @@ vec2 wfw = fwidth(wp);
 float turfFoot = max(wfw.x, wfw.y);   // yards per pixel
 
 // Which field (if any) this fragment belongs to, in field-local coordinates.
+#ifdef TURF_STADIUM
+// The stadium has the one field, and its whole floor is kept like it.
+bool second = false;
+vec2 fp = wp;
+float onField = 1.0;
+#else
 bool second = wp.x > 31.666667;
 vec2 fp = second ? vec2(wp.x - turfSecondX, wp.y) : wp;
 float onField = span(fp.x, -29.2, 29.2, 1.6) * span(fp.y, -2.6, 122.6, 1.6);
+#endif
 
 // Grass albedo: two scales of the lawn photograph, re-tinted toward real turf.
 vec3 g1 = texture2D(turfGrass, wp / 3.1).rgb;
@@ -287,6 +299,9 @@ vec3 grass = mix(rough, maintained, onField) * variation;
 vec2 wuv = vec2((fp.x + 32.0) / 64.0, (fp.y + 6.0) / 132.0);
 vec4 wearSample = texture2D(turfWear, second ? vec2(1.0 - wuv.x, wuv.y) : wuv);
 float wear = wearSample.r * (second ? 0.55 : 1.0) * onField;
+#ifdef TURF_STADIUM
+wear *= step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
+#endif
 vec3 dirt = texture2D(turfDirt, wp / 2.4).rgb * turfDirtTint;
 // Worn turf first goes thin and straw-coloured, then shows soil in the worst spots.
 grass = mix(grass, grass * vec3(1.1, 1.0, 0.7) * 0.94, smoothstep(0.05, 0.6, wear) * 0.7);
@@ -305,6 +320,21 @@ float paint = fieldPaint(fp, wfw) * step(0.001, onField);
 float paintWear = 0.86 + 0.14 * mottled - 0.35 * wear * (0.6 + 0.4 * wearSample.b);
 float paintCover = mix(0.93, clamp(0.5 + 0.55 * detail, 0.45, 1.0), nearPaint);
 paint *= clamp(paintWear, 0.0, 1.0) * paintCover;
+#ifdef TURF_STADIUM
+{
+  // The club's paint (premultiplied): both end zones in its colour with its
+  // name, read from the field of play, and its mark at midfield.
+  const float HW = 26.666667;
+  vec2 ez = fp.y > 60.0 ? vec2((fp.x + HW) / (2.0 * HW), (fp.y - 110.0) / 10.0) : vec2((HW - fp.x) / (2.0 * HW), (10.0 - fp.y) / 10.0);
+  float inZone = span(ez.x, 0.0, 1.0, wfw.x / (2.0 * HW)) * span(ez.y, 0.0, 1.0, wfw.y / 10.0);
+  vec4 art = texture2D(turfArt, vec2(clamp(ez.x, 0.002, 0.998), 0.625 + 0.375 * clamp(ez.y, 0.006, 0.994))) * inZone;
+  vec2 lg = vec2(fp.x + 7.5, fp.y - 52.5) / 15.0;
+  float inMark = step(0.0, lg.x) * step(lg.x, 1.0) * step(0.0, lg.y) * step(lg.y, 1.0);
+  art += texture2D(turfArt, vec2(0.25 * clamp(lg.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(lg.y, 0.004, 0.996))) * inMark;
+  float artCover = clamp(paintWear, 0.0, 1.0) * paintCover;
+  grass = grass * (1.0 - art.a * artCover) + art.rgb * artCover * (0.8 + 0.2 * clamp(detail, 0.0, 1.4));
+}
+#endif
 vec3 albedo = mix(grass, turfPaint * (0.8 + 0.2 * clamp(detail, 0.0, 1.4)), paint);
 diffuseColor.rgb = albedo;
 // Blades are glossy; painted and worn grass less so. Far away the blade
@@ -334,6 +364,7 @@ export function createTurfMaterial(textures) {
     turfSheen: { value: 0.74 },
     turfNormalScale: { value: 0.55 },
     turfSecondX: { value: FIELD.secondFieldX },
+    turfArt: { value: null },
   };
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.94, metalness: 0 });
   material.defines.TURF_HQ = '';
@@ -362,9 +393,50 @@ export function createTurfMaterial(textures) {
       normal = normalize(turfTbn * mapN);
     `);
     shader.fragmentShader = fragment;
+    applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v3-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '');
+  material.customProgramCacheKey = () => 'turf-v4-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
+}
+
+// The stadium field's paint, one atlas: the end zone (53 1/3 x 10 yd) across
+// the top, the midfield mark in a square below it. Premultiplied, so the
+// mark's edge filters cleanly against the grass.
+function fieldArt() {
+  const texture = canvasTexture(2048, 1024, (c, w) => {
+    c.fillStyle = CLUB.paint;
+    c.fillRect(0, 0, w, 384);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `italic 900 264px ${FONT}`;
+    c.lineJoin = 'round';
+    c.lineWidth = 20;
+    c.strokeStyle = CLUB.silver;
+    c.strokeText('NAVY', w / 2, 204);
+    c.fillStyle = CLUB.white;
+    c.fillText('NAVY', w / 2, 204);
+    for (const x of [300, w - 300]) drawMark(c, x, 200, 250);
+    // Midfield: the mark on a navy disc with a silver ring.
+    const cx = 256, cy = 704;
+    c.fillStyle = CLUB.silver; c.beginPath(); c.arc(cx, cy, 236, 0, Math.PI * 2); c.fill();
+    c.fillStyle = CLUB.paint; c.beginPath(); c.arc(cx, cy, 216, 0, Math.PI * 2); c.fill();
+    drawMark(c, cx, cy + 4, 300);
+  });
+  texture.premultiplyAlpha = true;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+// The stadium's field: one field, kept wall to wall, with the club's paint.
+export function setTurfVenue(material, stadium) {
+  const has = 'TURF_STADIUM' in material.defines;
+  if (has === stadium) return;
+  if (stadium) {
+    const uniforms = material.userData.uniforms;
+    if (!uniforms.turfArt.value) uniforms.turfArt.value = fieldArt();
+    material.defines.TURF_STADIUM = '';
+  } else delete material.defines.TURF_STADIUM;
+  material.needsUpdate = true;
 }
 
 // Anisotropic filtering of every turf texture on (High up) or off. Off, the

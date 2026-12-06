@@ -24,6 +24,10 @@ const LIGHTING = [
   { id: 'sunset', label: 'Golden hour' },
   { id: 'night', label: 'Under the lights' },
 ];
+const VENUES = [
+  { id: 'stadium', label: 'Stadium' },
+  { id: 'facility', label: 'Practice facility' },
+];
 const PASS_STYLES = ['timing', 'bullet', 'touch', 'lob'];
 // Keep tap/hold selection, meter fill and its tick marks on the same scale.
 const PASS_CHARGE = { touch: 0.12, bullet: 0.24, full: 0.30 };
@@ -47,10 +51,11 @@ const storage = {
 };
 
 function loadPrefs() {
-  const prefs = { graphics: 'auto', lighting: 'day', camera: 'game', passStyle: 'timing', fieldStrip: false, record: {}, ...storage.read() };
+  const prefs = { graphics: 'auto', lighting: 'day', venue: 'stadium', camera: 'game', passStyle: 'timing', fieldStrip: false, record: {}, ...storage.read() };
   // Older versions saved 'wide' and 'qb' camera ids; anything unknown falls back to the game camera.
   if (!CAMERAS.some(c => c.id === prefs.camera)) prefs.camera = 'game';
   if (!LIGHTING.some(l => l.id === prefs.lighting)) prefs.lighting = 'day';
+  if (!VENUES.some(v => v.id === prefs.venue)) prefs.venue = 'stadium';
   if (!PASS_STYLES.includes(prefs.passStyle)) prefs.passStyle = 'timing';
   if (prefs.graphics !== 'auto' && !PROFILES.some(profile => profile.id === prefs.graphics)) prefs.graphics = 'auto';
   prefs.fieldStrip = prefs.fieldStrip === true;
@@ -942,6 +947,7 @@ function renderHUD() {
   // The personnel and the family ("Nickel · Cover 3"), hidden before the snap on a random call.
   setText('coverage-label', sim.config.coverage === 'random' && pre ? 'Disguised' : `${(PACKAGES[sim.personnel] || PACKAGES.base).name} · ${COVERAGES[sim.coverage].label}`);
   renderGame(g, at, pre, dead);
+  renderBoard(g, at);
 
   // Play call card and actions.
   setHidden('presnap-adjustments', !pre || !!replay || kick);
@@ -1139,13 +1145,32 @@ function buildTargets() {
   });
 }
 
+// The venue: the stadium with its crowd, or the practice facility.
+function setVenue() {
+  view?.setVenue(prefs.venue);
+  setText('venue-name', VENUES.find(v => v.id === prefs.venue).label);
+  renderHUD();
+}
+
+// The stadium's video boards: the score, the clock and the down in a
+// comeback; the club card on the title screen and in practice.
+function renderBoard(g, at) {
+  if (!view || prefs.venue !== 'stadium') return;
+  view.setBoard(g && !inMenu
+    ? { home: g.us, away: g.them, clock: clockText(g.clock), quarter: g.over ? 'FINAL' : '4TH QUARTER', line: g.over ? '' : downAndDistance(at) + ' · ' + fieldPosition(at.spot) }
+    : null);
+}
+
 function buildSettings() {
   PLAYS.forEach(play => $('offense').append(new Option(play.name, play.id)));
   [...new Set(PLAYS.map(play => play.formation))].forEach(name => $('play-formation-filter').append(new Option(name, name)));
   fillOptions($('lighting'), LIGHTING);
+  fillOptions($('venue'), VENUES);
   fillOptions($('camera'), CAMERAS);
   $('graphics').value = prefs.graphics;
   $('lighting').value = prefs.lighting;
+  $('venue').value = prefs.venue;
+  setText('venue-name', VENUES.find(v => v.id === prefs.venue).label);
   $('camera').value = prefs.camera;
   $('pass-style').value = prefs.passStyle;
   $('field-strip').value = prefs.fieldStrip ? 'on' : 'off';
@@ -1153,6 +1178,7 @@ function buildSettings() {
   // Display and control preferences apply immediately; practice settings wait for Apply.
   $('graphics').onchange = () => { prefs.graphics = $('graphics').value; savePrefs(); graphics?.select(prefs.graphics); };
   $('lighting').onchange = () => { prefs.lighting = $('lighting').value; savePrefs(); view?.setLighting(prefs.lighting); };
+  $('venue').onchange = () => { prefs.venue = $('venue').value; savePrefs(); setVenue(); };
   $('camera').onchange = () => setCamera($('camera').value);
   $('pass-style').onchange = () => { prefs.passStyle = $('pass-style').value; savePrefs(); };
   $('field-strip').onchange = () => { prefs.fieldStrip = $('field-strip').value === 'on'; savePrefs(); renderHUD(); };
@@ -1520,6 +1546,7 @@ try {
   // The whole squad: every defender who can come on in another package.
   view = new FieldScene($('field'), fullSquad(sim.players));
   view.setLighting(prefs.lighting);
+  view.setVenue(prefs.venue);
   view.cameraMode = prefs.camera;
   graphics = new AdaptiveGraphics((profile, scale) => {
     view.setQuality(profile, scale);

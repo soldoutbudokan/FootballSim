@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { HDRLoader } from '../../vendor/HDRLoader.js';
+import { setBowlSun } from './bowl.js';
 
 // Lighting presets. Sun azimuth is a compass bearing (0 = north = downfield,
 // 90 = east = the second field). Colours are sRGB hex. Intensities are in
@@ -14,16 +15,16 @@ import { HDRLoader } from '../../vendor/HDRLoader.js';
 // below and a rim along their edges, each [colour, strength].
 export const PRESETS = {
   day: {
-    sun: { elevation: 38, azimuth: 276, color: '#fff0da', intensity: 3.6 },
-    hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.28 },
+    sun: { elevation: 38, azimuth: 276, color: '#fff0da', intensity: 4.3 },
+    hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.25 },
     athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3] },
-    environment: { source: 'hdr', intensity: 0.4 },
-    exposure: 0.85,
-    fog: '#a8bfd6', fogDensity: 0.0007,
+    environment: { source: 'hdr', intensity: 0.45 },
+    exposure: 0.8,
+    fog: '#a3bedd', fogDensity: 0.0007,
     grade: { contrast: 1.2, saturation: 1, vibrance: 0.18, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.55, streak: 0.08, streakTint: '#cfe0ff' },
     sky: {
-      turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.26, saturation: 1.7,
-      cloudCoverage: 0.64, cloudSoftness: 0.17, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
+      turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.29, saturation: 1.95,
+      cloudCoverage: 0.59, cloudSoftness: 0.19, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
       cloudBrightness: 1.35, hazeHeight: 0.05, night: false,
     },
     poles: 0, windows: 0.45, lamps: 0,
@@ -32,7 +33,7 @@ export const PRESETS = {
     // Golden hour: a low, deep orange sun with long shadows, a dimmer cool
     // fill from the darkening sky, warm haze, lights coming on indoors.
     sun: { elevation: 9, azimuth: 292, color: '#ff9a4e', intensity: 4.4 },
-    hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.88 },
+    hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.98 },
     athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4] },
     environment: { source: 'sky', intensity: 0.8 },
     exposure: 1.12,
@@ -49,21 +50,51 @@ export const PRESETS = {
     // The four pole banks (spot lights) do the lighting and cast the shadows;
     // the directional light is only a dim, shadowless fill for the stretch
     // between their pools.
-    sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.3, skyElevation: -9 },
-    hemisphere: { sky: '#2b3c5c', ground: '#0b100a', intensity: 0.3 },
+    sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.42, skyElevation: -9 },
+    hemisphere: { sky: '#2b3c5c', ground: '#0b100a', intensity: 0.45 },
     athletes: { fill: ['#5b6f96', 0.45], bounce: ['#38482c', 0.35], rim: ['#dfe8ff', 0.16] },
     environment: { source: 'sky', intensity: 1.0 },
-    exposure: 1.15,
-    fog: '#141d2a', fogDensity: 0.0016,
+    exposure: 1.28,
+    fog: '#18222f', fogDensity: 0.0016,
     grade: { contrast: 1.2, saturation: 0.98, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.5, streak: 0.3, streakTint: '#b9d0ff' },
     sky: {
       turbidity: 2, rayleigh: 1, mieCoefficient: 0.005, mieDirectionalG: 0.8, gain: 0.3,
       cloudCoverage: 0.6, cloudSoftness: 0.3, cloudOpacity: 0.7, cloudLit: '#3a4252', cloudShade: '#171c25',
       cloudBrightness: 0.06, hazeHeight: 0.1, night: true,
     },
-    poles: 5200, windows: 1.0, lamps: 1,
+    poles: 6000, windows: 1.0, lamps: 1,
   },
 };
+
+// The same three times of day in the stadium: what differs from the facility.
+// The roof shades part of the field by day and all of it at golden hour, when
+// the floodlights are already on; the lamps hang twice as far from the play
+// as the facility's poles, so they are that much stronger. `stadium` is what
+// the house itself takes from the preset (env/stadium.js): the lamps' spill
+// on the crowd, how often cameras flash, how bright the boards and the
+// suites are.
+const STADIUM_LIGHT = {
+  day: {
+    environment: { source: 'sky', intensity: 0.6 },
+    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07 },
+  },
+  sunset: {
+    hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
+    environment: { source: 'sky', intensity: 0.85 },
+    exposure: 1.05, poles: 7500, lamps: 1,
+    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5 },
+  },
+  night: {
+    exposure: 1.2, poles: 15000,
+    stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9 },
+  },
+};
+export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));
+
+export function presetFor(mode, venue = 'facility') {
+  const presets = venue === 'stadium' ? STADIUM_PRESETS : PRESETS;
+  return presets[mode] || presets.day;
+}
 
 const SHADOW_SIZE = 48;   // yards covered by the sun's shadow map during play
 const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
@@ -96,6 +127,7 @@ export class Lighting {
     this.renderer = renderer;
     this.sky = sky;
     this.mode = 'day';
+    this.venue = 'facility';
     this.preset = PRESETS.day;
 
     this.hemisphere = new THREE.HemisphereLight('#ffffff', '#445533', 0.7);
@@ -148,6 +180,17 @@ export class Lighting {
     }
   }
 
+  // Moves the lamps to another venue's banks.
+  setPoleHeads(heads) {
+    heads.forEach((head, i) => {
+      const spot = this.spots[i];
+      if (!spot) return;
+      spot.position.copy(head.position);
+      spot.target.position.copy(head.aim);
+      spot.target.updateMatrixWorld();
+    });
+  }
+
   // By day the sun casts the shadows. At night the pole banks nearest the
   // play do: one on Balanced, two from High up, so every player throws the
   // crossed pair of shadows that says "under the lights". None on the
@@ -167,15 +210,18 @@ export class Lighting {
 
   get dominant() { return this.casters[0] || null; }
 
-  setPreset(mode) {
+  setPreset(mode, venue = this.venue) {
     this.mode = PRESETS[mode] ? mode : 'day';
-    const p = this.preset = PRESETS[this.mode];
+    this.venue = venue === 'stadium' ? 'stadium' : 'facility';
+    const p = this.preset = presetFor(this.mode, this.venue);
     this.sky.apply(p);
     if (p.sun.skyElevation !== undefined) this.sky.setSun(p.sun.skyElevation, p.sun.azimuth);
     const el = THREE.MathUtils.degToRad(p.sun.elevation), az = THREE.MathUtils.degToRad(p.sun.azimuth);
     this.sunDirection.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
     this.sun.color.set(p.sun.color);
     this.sun.intensity = p.sun.intensity;
+    // The bowl shades the real sun only: at night the directional light is a fill.
+    setBowlSun(this.sunDirection, this.venue === 'stadium' && !p.sky.night);
     this.hemisphere.color.set(p.hemisphere.sky);
     this.hemisphere.groundColor.set(p.hemisphere.ground);
     this.hemisphere.intensity = p.hemisphere.intensity;
@@ -194,19 +240,34 @@ export class Lighting {
     const p = this.preset;
     let texture = null;
     if (p.environment.source === 'hdr') texture = this.hdr;
-    else texture = this.generatedEnvironment(this.mode);
+    else texture = this.generatedEnvironment(this.mode, this.venue);
     this.scene.environment = texture;
     this.scene.environmentIntensity = p.environment.intensity;
     this.onEnvironment?.(texture, p);
   }
 
   // Pre-filtered environment rendered from the sky itself (plus a ground
-  // hemisphere and, at night, the four light banks) so reflections match.
-  generatedEnvironment(mode) {
-    if (this.generated.has(mode)) return this.generated.get(mode);
+  // hemisphere and, at night, the four light banks) so reflections match. In
+  // the stadium the stands and the roof ring close the horizon, which is what
+  // a helmet there mirrors.
+  generatedEnvironment(mode, venue = 'facility') {
+    const key = venue + ':' + mode;
+    if (this.generated.has(key)) return this.generated.get(key);
     const envScene = new THREE.Scene();
     envScene.add(this.sky.clone());
-    const p = PRESETS[mode];
+    const p = presetFor(mode, venue);
+    if (venue === 'stadium') {
+      const level = mode === 'night' ? 0.16 : mode === 'sunset' ? 0.3 : 0.55;
+      const stands = new THREE.Mesh(
+        new THREE.CylinderGeometry(78, 46, 23, 48, 1, true),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.23, 0.29).multiplyScalar(level * 2), side: THREE.BackSide }));
+      stands.position.y = 10;
+      const roof = new THREE.Mesh(
+        new THREE.RingGeometry(56, 84, 48).rotateX(Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 0.62, 0.66).multiplyScalar(level), side: THREE.DoubleSide }));
+      roof.position.y = 24;
+      envScene.add(stands, roof);
+    }
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(90, 32).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(p.hemisphere.ground).multiplyScalar(mode === 'night' ? 0.25 : 0.9) }),
@@ -224,7 +285,7 @@ export class Lighting {
       }
     }
     const target = this.pmrem.fromScene(envScene, 0.02, 0.5, 600);
-    this.generated.set(mode, target.texture);
+    this.generated.set(key, target.texture);
     return target.texture;
   }
 

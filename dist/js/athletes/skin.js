@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { smoothstep } from './math.js';
+import { applyBowlShade } from '../env/bowl.js';
 
 // GPU skinning for the whole squad.
 //
@@ -415,8 +416,10 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT)
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif')
       .replace('#include <dithering_fragment>', MOVING);
+    // In the stadium the roof's shadow falls on the players too.
+    applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-2-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-3-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
   return material;
 }
 
