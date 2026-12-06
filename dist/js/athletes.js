@@ -40,6 +40,9 @@ const HERO_BAND = 1.5, HERO_AHEAD = 2, HERO_KEEP = 12, HERO_SPACING = 4;
 // Highest ball (yards) a player reaches for: a leaping two-hand catch.
 const CATCH_TOP = 2.6;
 
+// How much more of the environment a helmet reflects than the rest of the scene.
+export const HELMET_REFLECTION = 1.6;
+
 export class Athletes {
   // options.camera: the scene camera, for the distance level of detail
   // (without it the controlled player stands in for the camera).
@@ -99,6 +102,15 @@ export class Athletes {
   // The lighting preset's fill, bounce and rim for the players (env/lighting.js).
   setLighting(preset) {
     setCharacterLight(preset?.athletes || null);
+  }
+
+  // A helmet's clear coat mirrors the sky, the stands and the lamps more
+  // strongly than the scene's general level (three.js applies a material's
+  // own intensity only to a map the material holds itself).
+  setEnvironment(texture, preset) {
+    const helmet = this.materials.helmet;
+    helmet.envMap = texture || null;
+    helmet.envMapIntensity = (preset?.environment?.intensity ?? 1) * HELMET_REFLECTION;
   }
 
   // Full or reduced meshes per athlete, by distance from the camera; an

@@ -427,6 +427,74 @@ cameraTest('every camera stays inside the bowl and above its stands', () => {
   }
 });
 
+cameraTest('the roof\'s shade keeps a share of the sun; helmets mirror the venue more than grass does', async () => {
+  const { STADIUM_PRESETS } = envModules.lighting, { BOWL, setBowlSun } = envModules.bowl;
+  const sun = new THREE.Vector3(0.6, 0.6, 0.5).normalize();
+  setBowlSun(sun, true, 0.15);
+  assert.deepEqual([BOWL.bowlOn.value, BOWL.bowlBounce.value], [1, 0.15]);
+  assert.ok(BOWL.bowlSun.value.equals(sun));
+  setBowlSun(sun, false);
+  assert.equal(BOWL.bowlOn.value, 0);
+  for (const id of ['day', 'sunset']) {
+    const bounce = STADIUM_PRESETS[id].stadium.bounce;
+    assert.ok(bounce > 0 && bounce <= 0.2, `${id}: shade is lit from the stands, and is still shade (${bounce})`);
+  }
+  // The lower the sun, the less of it the bowl throws back.
+  assert.ok(STADIUM_PRESETS.sunset.stadium.bounce < STADIUM_PRESETS.day.stadium.bounce);
+  for (const id of ['sunset', 'night']) {
+    const share = STADIUM_PRESETS[id].turfReflection;
+    assert.ok(share > 0.3 && share < 1, `${id}: grass under the lamps has a sheen, not a mirror (${share})`);
+  }
+  const { Athletes, HELMET_REFLECTION } = await import('../dist/js/athletes.js');
+  assert.ok(HELMET_REFLECTION > 1 && HELMET_REFLECTION <= 2);
+  // A material without a map of its own reflects at the scene's strength,
+  // whatever it asks for: the helmet has to hold the map itself.
+  const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3' });
+  const athletes = new Athletes(new THREE.Scene(), sim.players, { camera: new THREE.PerspectiveCamera() });
+  const map = new THREE.Texture(), helmet = athletes.materials.helmet;
+  assert.equal(helmet.envMap, null);
+  athletes.setEnvironment(map, STADIUM_PRESETS.night);
+  assert.equal(helmet.envMap, map);
+  assert.equal(helmet.envMapIntensity, STADIUM_PRESETS.night.environment.intensity * HELMET_REFLECTION);
+  athletes.setEnvironment(null, null);
+  assert.equal(helmet.envMap, null);
+});
+
+cameraTest('a touchdown\'s fountains throw sparks up from their sites, and every spark dies', async () => {
+  const { Pyro } = await import('../dist/js/env/debris.js');
+  const scene = new THREE.Scene(), pyro = new Pyro(scene);
+  assert.equal(scene.children.length, 0, 'nothing is built until the first touchdown');
+  assert.doesNotThrow(() => pyro.update(0.016));
+  const sites = [[-10, -132], [10, -132]];
+  pyro.fire(sites, 1.5);
+  assert.ok(pyro.points.visible);
+  assert.equal(pyro.cores.filter(core => core.visible).length, sites.length, 'a glowing core at each fountain');
+  const alive = () => [...pyro.life.keys()].filter(i => pyro.life[i] > 0);
+  let top = 0, widest = 0;
+  for (let frame = 0; frame < 60; frame++) {
+    pyro.update(1 / 60);
+    for (const i of alive()) {
+      const x = pyro.position[i * 3], y = pyro.position[i * 3 + 1], z = pyro.position[i * 3 + 2];
+      top = Math.max(top, y);
+      widest = Math.max(widest, Math.min(...sites.map(s => Math.hypot(x - s[0], z - s[1]))));
+    }
+  }
+  assert.ok(alive().length > 600, `the air is full of sparks (${alive().length})`);
+  assert.ok(top > 6 && top < 18, `sparks climb the height of a goal post, not out of the bowl (${top.toFixed(1)} yd)`);
+  assert.ok(widest < 5, `and stay over their fountain (${widest.toFixed(1)} yd)`);
+  assert.ok(pyro.coreMaterial.color.r > 1, 'the cores burn brighter than white, for the bloom');
+  for (let frame = 0; frame < 60 * 3; frame++) pyro.update(1 / 60);
+  assert.equal(alive().length, 0);
+  assert.ok(!pyro.points.visible && pyro.cores.every(core => !core.visible), 'and the fountains are put away');
+  assert.equal(pyro.coreMaterial.color.r, 0);
+  // A second score lights them again without building anything new.
+  const built = scene.children.length;
+  pyro.fire(sites);
+  pyro.update(0.1);
+  assert.equal(scene.children.length, built);
+  assert.ok(alive().length > 0);
+});
+
 cameraTest('only the title and replay cameras have depth of field, focused beyond the subject', () => {
   const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3' });
   for (const mode of ['game', 'broadcast', 'all22']) {

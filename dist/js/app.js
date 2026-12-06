@@ -1484,6 +1484,7 @@ function frame(now) {
     accumulator += dt;
     while (accumulator >= STEP) { sim.step(STEP, movement()); accumulator -= STEP; }
     for (const event of sim.drainEvents()) audio.event(event);
+    if (view.takePyro()) audio.event('pyro');
     audio.setCrowd(view.crowdCheer);
     // A comeback lines up, takes a penalty or ends without a key press.
     if (sim.serial !== seenSerial) syncPlay();

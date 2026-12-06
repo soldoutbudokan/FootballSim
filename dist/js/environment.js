@@ -92,6 +92,12 @@ export class Environment {
         glass.needsUpdate = true;
       }
       glass.envMapIntensity = preset.environment.intensity * 2.4;
+      // Grass has a sheen from the sky, but it does not mirror a lit bowl.
+      for (const material of [this.turf, this.grass.mesh.material]) {
+        material.envMap = texture;
+        material.envMapIntensity = preset.environment.intensity * (preset.turfReflection ?? 1);
+      }
+      this.onEnvironment?.(texture, preset);
     };
     this.setLighting('day');
   }

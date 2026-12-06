@@ -95,6 +95,7 @@ export class AthletesLayer {
     this.kind = kind;
     if (this.profile) layer.setQuality(this.profile);
     if (this.lightingPreset) layer.setLighting?.(this.lightingPreset);
+    if (this.environmentPreset) layer.setEnvironment?.(this.environmentMap, this.environmentPreset);
   }
 
   // Pass-throughs used by debugging and the dev harness.
@@ -113,6 +114,14 @@ export class AthletesLayer {
   setLighting(preset) {
     this.lightingPreset = preset;
     this.active.setLighting?.(preset);
+  }
+
+  // The scene's environment map and its preset, for materials that reflect
+  // it at their own strength.
+  setEnvironment(texture, preset) {
+    this.environmentMap = texture;
+    this.environmentPreset = preset;
+    this.active.setEnvironment?.(texture, preset);
   }
 
   // Scene-space point at the crown of player `id`'s helmet as last rendered

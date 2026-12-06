@@ -154,6 +154,8 @@ const SOUNDS = {
   kick: a => { a.tone(120, .14, .5, 'sine', 50); a.burst({ duration: .06, volume: .25, type: 'lowpass', freq: 1200, end: 300 }); },
   // The end of a comeback: two long whistles.
   final: a => { a.tone(2200, .45, .12, 'sine', 1900, .35); a.tone(2200, .7, .12, 'sine', 1800, .9); },
+  // Pyro behind the end zone: a thump, then the rush of the fountains.
+  pyro: a => { a.tone(70, .4, .32, 'sine', 38); a.burst({ duration: 1.5, volume: .13, type: 'bandpass', freq: 2200, q: .5, end: 5200 }); },
   // Title menu navigation tick.
   menu: a => a.tone(660, .035, .05, 'square', 520),
 };

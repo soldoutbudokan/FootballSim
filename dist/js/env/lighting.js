@@ -75,17 +75,25 @@ export const PRESETS = {
 // suites are.
 const STADIUM_LIGHT = {
   day: {
-    environment: { source: 'sky', intensity: 0.6 },
-    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07 },
+    // The sunlit stands and grass light what the roof shades: more comes
+    // from all round than on an open field.
+    hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
+    environment: { source: 'sky', intensity: 0.7 },
+    fogDensity: 0.001,
+    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
   },
   sunset: {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
-    exposure: 1.05, poles: 7500, lamps: 1,
-    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5 },
+    exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
+    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05 },
   },
   night: {
-    exposure: 1.2, poles: 15000,
+    exposure: 1.2, poles: 15000, turfReflection: 0.45,
+    // The air in a lit bowl glows a little: the far stands lift toward it instead of sinking into the dark.
+    fog: '#263244', fogDensity: 0.0014,
+    // Under a full ring of lamps the grass is a rich green, not moonlit.
+    grade: { ...PRESETS.night.grade, saturation: 1.05, vibrance: 0.3 },
     stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9 },
   },
 };
@@ -221,7 +229,7 @@ export class Lighting {
     this.sun.color.set(p.sun.color);
     this.sun.intensity = p.sun.intensity;
     // The bowl shades the real sun only: at night the directional light is a fill.
-    setBowlSun(this.sunDirection, this.venue === 'stadium' && !p.sky.night);
+    setBowlSun(this.sunDirection, this.venue === 'stadium' && !p.sky.night, p.stadium?.bounce);
     this.hemisphere.color.set(p.hemisphere.sky);
     this.hemisphere.groundColor.set(p.hemisphere.ground);
     this.hemisphere.intensity = p.hemisphere.intensity;

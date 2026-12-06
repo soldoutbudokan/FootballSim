@@ -5,7 +5,11 @@ import { AthletesLayer } from './characters/layer.js';
 import { pixelRatio, PROFILES } from './graphics.js';
 import { CameraDirector, normalizeCameraMode } from './env/camera.js';
 import { PostPipeline, postSettings } from './env/post.js';
-import { Debris } from './env/debris.js';
+import { Debris, Pyro } from './env/debris.js';
+
+// The fountains: six along the back of the end zone the offense drives at
+// (scene x, z), between the end line and the wall.
+const PYRO_SITES = [-25, -15, -5, 5, 15, 25].map(x => [x, -132]);
 
 // Orchestrates the renderer, the camera, the two visual layers (Environment:
 // field, facility, sky and light; AthletesLayer: players and ball, procedural
@@ -45,12 +49,17 @@ export class FieldScene {
     // published (dist/models/player.glb) or ?athletes= asks for them.
     this.athletes = new AthletesLayer(this.scene, players, { Athletes, camera: this.camera, quality: this.profile });
     this.athletes.setLighting(this.environment.lighting.preset);
+    // Helmets mirror the venue more strongly than cloth and skin do.
+    this.environment.onEnvironment = (texture, preset) => this.athletes.setEnvironment(texture, preset);
+    this.athletes.setEnvironment(this.scene.environment, this.environment.lighting.preset);
     this.projectVector = new THREE.Vector3();
     this.groundFocus = new THREE.Vector3();
     this.helmetPoint = new THREE.Vector3();
     // The moments of contact: turf spray, and a jolt of the low cameras.
     this.debris = new Debris(this.scene);
-    this.contact = { tackle: null, ballY: 0, jolt: 0, time: 0 };
+    this.pyro = new Pyro(this.scene);
+    this.pyroFired = false;
+    this.contact = { tackle: null, ballY: 0, jolt: 0, time: 0, scored: false };
     this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize();
   }
@@ -69,6 +78,13 @@ export class FieldScene {
     this.environment.setVenue(venue);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
+  }
+
+  // True once after the fountains went off (for their sound).
+  takePyro() {
+    const fired = this.pyroFired;
+    this.pyroFired = false;
+    return fired;
   }
 
   // How far the stadium's crowd is out of its seats (0 to 1); -1 where there is none.
@@ -137,7 +153,7 @@ export class FieldScene {
     const low = menu || replay || this.director.mode === 'game';
     this.environment.update(state, dt, { menu, focus: this.tuftFocus(), grass: low, camera: this.camera });
     this.athletes.update(state, dt, { menu });
-    this.contacts(state, dt, menu);
+    this.contacts(state, dt, menu, replay);
     this.renderer.info.reset();
     if (this.post?.enabled) {
       this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null, cinematic: menu || replay });
@@ -150,8 +166,17 @@ export class FieldScene {
   // A tackle throws up turf and jolts the camera for a moment (the game and
   // replay cameras fully, the high ones a little); so does a ball that comes
   // down on the grass, without the jolt.
-  contacts(state, dt, menu) {
+  contacts(state, dt, menu, replay = false) {
     const c = this.contact, tackle = state.tackle, key = tackle ? tackle.at : null;
+    // A touchdown in the stadium sets off the fountains behind that end zone
+    // (once, as it is scored; not again in the replay).
+    const scored = !menu && !replay && state.phase === 'dead' && state.result?.kind === 'touchdown';
+    if (scored && !c.scored && this.environment.venue === 'stadium' && !this.calm) {
+      this.pyro.fire(PYRO_SITES);
+      this.pyroFired = true;
+    }
+    c.scored = scored;
+    this.pyro.update(dt);
     if (key !== c.tackle) {
       c.tackle = key;
       const carrier = tackle && state.players.find(p => p.id === tackle.carrier);

@@ -8,7 +8,9 @@ import * as THREE from '../../vendor/three.module.js';
 // ends. Every material that should fall under the bowl's shadow multiplies it
 // into the sun (the scene's one directional light): the turf, the athletes,
 // the crowd, the sideline. The sun's own shadow map still draws the players'
-// shadows on the grass.
+// shadows on the grass. The shade is not black: the sunlit stands and grass
+// throw light back into it, which is kept as a share of the sun (bowlBounce),
+// so that a player in the shade is still modelled by light from one side.
 export const BOWL = {
   // Half extents of the opening (x, z), its corner radius and its height.
   bowlRim: { value: new THREE.Vector4(74, 118, 54, 42) },
@@ -17,6 +19,8 @@ export const BOWL = {
   bowlSun: { value: new THREE.Vector3(0, 1, 0) },
   // 1 inside the stadium by day, 0 at the practice facility and at night.
   bowlOn: { value: 0 },
+  // The share of the sun that reaches the shade as bounced light.
+  bowlBounce: { value: 0.12 },
 };
 
 const PARS = /* glsl */`
@@ -24,6 +28,7 @@ uniform vec4 bowlRim;
 uniform vec2 bowlCentre;
 uniform vec3 bowlSun;
 uniform float bowlOn;
+uniform float bowlBounce;
 // 1 in the sun, 0 in the bowl's shadow. The penumbra widens with the
 // distance to the roof edge that casts it.
 float bowlShade(vec3 p) {
@@ -46,7 +51,7 @@ export function applyBowlShade(shader) {
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', '#include <common>\n' + PARS)
     .replace('#include <lights_fragment_begin>',
-      'float bowlLit = bowlShade( cameraPosition - vViewPosition * mat3( viewMatrix ) );\n' + lights.replace(SUN, SUN + '\n\t\tdirectLight.color *= bowlLit;'));
+      'float bowlLit = bowlShade( cameraPosition - vViewPosition * mat3( viewMatrix ) );\n' + lights.replace(SUN, SUN + '\n\t\tdirectLight.color *= mix( bowlBounce, 1.0, bowlLit );'));
 }
 
 // A plain lit material that falls under the bowl's shadow.
@@ -57,7 +62,8 @@ export function bowlShaded(material) {
 }
 
 // Sets the sun for the shadow: `on` only where the bowl stands and the sun shines.
-export function setBowlSun(direction, on) {
+export function setBowlSun(direction, on, bounce = 0.12) {
   BOWL.bowlSun.value.copy(direction);
   BOWL.bowlOn.value = on ? 1 : 0;
+  BOWL.bowlBounce.value = bounce;
 }

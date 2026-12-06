@@ -444,6 +444,102 @@ function buildSidelines(group) {
   }
 }
 
+// What else stands along a sideline on game day: a marker at every ten
+// yards, the water tables at the ends of the benches, a kicking net, and
+// television's cameras with their operators.
+function buildKit(group) {
+  const batch = new StaticBatch('stadium:kit');
+  const metal = bowlShaded(new THREE.MeshStandardMaterial({ color: '#aeb3b9', roughness: 0.45, metalness: 0.7 }));
+  const dark = cloth('#1a1c20', 0.6, 0.04), white = cloth('#e9e9e4', 0.6), orange = cloth('#e2601a', 0.55, 0.2), rubber = cloth('#0e0f11', 0.9, 0.02);
+
+  // Yard markers: an orange tent with the number on both faces.
+  const face = new THREE.PlaneGeometry(0.62, 0.56);
+  const numbers = new Map();
+  const numbered = n => {
+    if (!numbers.has(n)) {
+      const draw = (c, w, h) => {
+        c.fillStyle = '#e2601a'; c.fillRect(0, 0, w, h);
+        c.fillStyle = '#f4f5f6'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = figures(92);
+        fitText(c, String(n), w / 2, h * 0.54, w * 0.82);
+      };
+      const map = letteredTexture(canvasTexture(128, 128, draw), draw);
+      map.anisotropy = 4;
+      numbers.set(n, bowlShaded(new THREE.MeshStandardMaterial({ map, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.12 })));
+    }
+    return numbers.get(n);
+  };
+  for (const side of [1, -1]) {
+    for (let line = 10; line <= 90; line += 10) {
+      const x = side * 29.5, z = sceneZ(10 + line), material = numbered(Math.min(line, 100 - line));
+      // One face to the field, one to the stands, leaning on each other.
+      batch.place(material, face, x - side * 0.09, 0.27, z, { yaw: -side * Math.PI / 2, pitch: -0.32 });
+      batch.place(material, face, x + side * 0.09, 0.27, z, { yaw: side * Math.PI / 2, pitch: -0.32 });
+    }
+  }
+
+  for (const side of [1, -1]) {
+    // Water: a folding table with three coolers and the cups, at both ends of the benches.
+    for (const yard of [35.6, 84.6]) {
+      const x = side * 33.4, z = sceneZ(yard);
+      batch.box(white, x, 0.84, z, 0.8, 0.04, 2.1);
+      for (const [dx, dz] of [[-0.34, -0.95], [0.34, -0.95], [-0.34, 0.95], [0.34, 0.95]]) batch.tube(metal, [x + dx, 0, z + dz], [x + dx, 0.82, z + dz], 0.018, { segments: 6 });
+      for (const dz of [-0.62, 0, 0.62]) {
+        batch.tube(orange, [x + 0.05, 0.86, z + dz], [x + 0.05, 1.3, z + dz], 0.17, { top: 0.185, segments: 14 });
+        batch.tube(white, [x + 0.05, 1.3, z + dz], [x + 0.05, 1.34, z + dz], 0.19, { segments: 14 });
+      }
+      batch.tube(white, [x - 0.26, 0.86, z + 0.3], [x - 0.26, 1.08, z + 0.3], 0.04, { segments: 8 });
+      batch.tube(white, [x - 0.26, 0.86, z - 0.34], [x - 0.26, 1.02, z - 0.34], 0.04, { segments: 8 });
+    }
+    // The kicking net, toward one end.
+    {
+      const x = side * 33.3, z = sceneZ(side > 0 ? 29.5 : 90.5), w = 1.15, h = 2.7;
+      for (const dz of [-w, w]) {
+        batch.tube(metal, [x, 0, z + dz], [x, h, z + dz], 0.03, { segments: 8 });
+        batch.tube(metal, [x - 0.7, 0.03, z + dz], [x + 0.7, 0.03, z + dz], 0.03, { segments: 8 });
+      }
+      batch.tube(metal, [x, h, z - w], [x, h, z + w], 0.03, { segments: 8 });
+      batch.place(netMaterial(), new THREE.PlaneGeometry(2 * w, h - 0.5), x, 0.5 + (h - 0.5) / 2, z, { yaw: Math.PI / 2 });
+    }
+    // Television: a camera on a tripod on a low cart, an operator behind it.
+    for (const yard of [19, 101]) {
+      const x = side * 33.2, z = sceneZ(yard), aim = Math.atan2(-x, sceneZ(60) - z);
+      batch.box(rubber, x, 0.22, z, 1.5, 0.08, 1.5, aim);
+      for (const [dx, dz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) batch.tube(rubber, [x + dx - 0.05, 0.1, z + dz], [x + dx + 0.05, 0.1, z + dz], 0.1, { segments: 10 });
+      const top = [x, 1.55, z];
+      for (let k = 0; k < 3; k++) {
+        const a = aim + k * Math.PI * 2 / 3;
+        batch.tube(dark, [x + Math.sin(a) * 0.42, 0.26, z + Math.cos(a) * 0.42], top, 0.022, { segments: 6 });
+      }
+      const fx = Math.sin(aim), fz = Math.cos(aim);
+      batch.box(dark, x + fx * 0.05, 1.72, z + fz * 0.05, 0.3, 0.3, 0.62, aim);
+      batch.tube(dark, [x + fx * 0.36, 1.72, z + fz * 0.36], [x + fx * 0.86, 1.72, z + fz * 0.86], 0.085, { top: 0.11, segments: 12 });
+      batch.box(dark, x - fx * 0.2, 1.95, z - fz * 0.2, 0.2, 0.14, 0.22, aim);
+      person(batch, x - fx * 0.75, z - fz * 0.75, fx, fz, '#24272b', '#24272b', yard + (side > 0 ? 3 : 7));
+    }
+  }
+  for (const mesh of batch.build(group)) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  }
+}
+
+let net = null;
+// Knotted cord: mostly holes.
+function netMaterial() {
+  if (!net) {
+    const map = canvasTexture(64, 64, (c, w, h) => {
+      c.clearRect(0, 0, w, h);
+      c.strokeStyle = '#f2f2ee'; c.lineWidth = 5;
+      c.strokeRect(0, 0, w, h);
+    });
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(16, 15);
+    map.anisotropy = 4;
+    net = bowlShaded(new THREE.MeshStandardMaterial({ map, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.8, metalness: 0, emissive: '#8a8a86', emissiveIntensity: 0.2 }));
+  }
+  return net;
+}
+
 // The chain crew: the down box and the two sticks, moved to each new spot.
 function buildChains(group) {
   const crew = [];
@@ -551,6 +647,7 @@ export function buildStadium(lens) {
   frame.build(group, { castShadow: false, receiveShadow: false });
 
   buildSidelines(group);
+  buildKit(group);
   const chains = buildChains(group);
 
   // Four floodlight banks under the roof edge, toward the corners.
