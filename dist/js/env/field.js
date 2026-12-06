@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ, standard } from './common.js';
 import { applyBowlShade } from './bowl.js';
-import { CLUB, FONT, drawMark } from './club.js';
+import { CLUB, drawMark, fitText, lettering, letteredTexture } from './club.js';
 
 // The playing surfaces: one large natural-grass ground whose shader paints the
 // NFL markings of both practice fields analytically (crisp at any distance),
@@ -402,26 +402,28 @@ export function createTurfMaterial(textures) {
 // The stadium field's paint, one atlas: the end zone (53 1/3 x 10 yd) across
 // the top, the midfield mark in a square below it. Premultiplied, so the
 // mark's edge filters cleanly against the grass.
+function drawFieldArt(c, w) {
+  c.fillStyle = CLUB.paint;
+  c.fillRect(0, 0, w, 384);
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = lettering(318);
+  if ('letterSpacing' in c) c.letterSpacing = '10px';
+  c.lineJoin = 'round';
+  c.lineWidth = 18;
+  c.strokeStyle = CLUB.silver;
+  c.fillStyle = CLUB.white;
+  fitText(c, CLUB.name, w / 2 + 6, 206, 1440, true);
+  for (const x of [150, w - 150]) drawMark(c, x, 200, 215);
+  // Midfield: the mark on a navy disc with a silver ring.
+  const cx = 256, cy = 704;
+  c.fillStyle = CLUB.silver; c.beginPath(); c.arc(cx, cy, 236, 0, Math.PI * 2); c.fill();
+  c.fillStyle = CLUB.paint; c.beginPath(); c.arc(cx, cy, 216, 0, Math.PI * 2); c.fill();
+  drawMark(c, cx, cy + 4, 300);
+}
+
 function fieldArt() {
-  const texture = canvasTexture(2048, 1024, (c, w) => {
-    c.fillStyle = CLUB.paint;
-    c.fillRect(0, 0, w, 384);
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.font = `italic 900 264px ${FONT}`;
-    c.lineJoin = 'round';
-    c.lineWidth = 20;
-    c.strokeStyle = CLUB.silver;
-    c.strokeText('NAVY', w / 2, 204);
-    c.fillStyle = CLUB.white;
-    c.fillText('NAVY', w / 2, 204);
-    for (const x of [300, w - 300]) drawMark(c, x, 200, 250);
-    // Midfield: the mark on a navy disc with a silver ring.
-    const cx = 256, cy = 704;
-    c.fillStyle = CLUB.silver; c.beginPath(); c.arc(cx, cy, 236, 0, Math.PI * 2); c.fill();
-    c.fillStyle = CLUB.paint; c.beginPath(); c.arc(cx, cy, 216, 0, Math.PI * 2); c.fill();
-    drawMark(c, cx, cy + 4, 300);
-  });
+  const texture = letteredTexture(canvasTexture(2048, 1024, drawFieldArt), drawFieldArt);
   texture.premultiplyAlpha = true;
   texture.anisotropy = 8;
   return texture;

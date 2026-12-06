@@ -19,7 +19,7 @@ test('invalid saved graphics choices return to auto',()=>{const a=new AdaptiveGr
 test('profiles describe environment props and keep the performance tier light', () => {
   for (const p of PROFILES) {
     for (const key of ['id', 'label', 'pixels', 'dpr', 'shadow', 'props', 'grass', 'detail', 'post']) assert.ok(key in p, `${p.id} has ${key}`);
-    assert.ok(!('crowd' in p), 'the practice facility has no crowd');
+    assert.ok(!('crowd' in p), 'the stadium crowd is drawn by the stands\' shader: no tier has a crowd budget');
   }
   const performance = PROFILES[0];
   assert.equal(performance.id, 'performance');
@@ -300,7 +300,14 @@ const envModules = THREE ? {
   post: await import('../dist/js/env/post.js'),
   atmosphere: await import('../dist/js/env/atmosphere.js'),
   lighting: await import('../dist/js/env/lighting.js'),
+  stadium: await import('../dist/js/env/stadium.js'),
+  bowl: await import('../dist/js/env/bowl.js'),
 } : null;
+// Every preset of both venues, as [name, preset].
+const allPresets = () => {
+  const { PRESETS, STADIUM_PRESETS } = envModules.lighting;
+  return [...Object.entries(PRESETS), ...Object.entries(STADIUM_PRESETS).map(([id, p]) => ['stadium ' + id, p])];
+};
 
 cameraTest('profiles map onto pipeline settings', () => {
   const { postSettings } = envModules.post;
@@ -312,8 +319,7 @@ cameraTest('profiles map onto pipeline settings', () => {
 
 cameraTest('height fog thickens with distance, thins with height and leaves the play clear', () => {
   const { fogAmount } = envModules.atmosphere;
-  const { PRESETS } = envModules.lighting;
-  for (const [id, p] of Object.entries(PRESETS)) {
+  for (const [id, p] of allPresets()) {
     const at = (distance, y = 0) => fogAmount(p.fogDensity, distance, y, 8);
     assert.ok(at(0) === 0 && at(50) < at(150) && at(150) < at(600), `${id}: more haze farther away`);
     assert.ok(at(300, 30) < at(300, 0), `${id}: less haze higher up`);
@@ -324,9 +330,8 @@ cameraTest('height fog thickens with distance, thins with height and leaves the 
 });
 
 cameraTest('every lighting preset carries a broadcast grade that stays inside its bounds', () => {
-  const { PRESETS } = envModules.lighting;
   const luma = hex => { const c = new THREE.Color(hex); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; };
-  for (const [id, p] of Object.entries(PRESETS)) {
+  for (const [id, p] of allPresets()) {
     const g = p.grade;
     assert.ok(g, `${id} has a grade`);
     // Contrast is the slope of an S-curve at mid grey (1 to 1.5); it never clips.
@@ -347,6 +352,81 @@ cameraTest('every lighting preset carries a broadcast grade that stays inside it
   }
 });
 
+// --- the stadium -------------------------------------------------------------------
+
+cameraTest('the stadium keeps every time of day, with the floodlights on from golden hour', () => {
+  const { PRESETS, STADIUM_PRESETS, presetFor } = envModules.lighting;
+  assert.deepEqual(Object.keys(STADIUM_PRESETS), Object.keys(PRESETS));
+  for (const [id, p] of Object.entries(STADIUM_PRESETS)) {
+    assert.equal(presetFor(id, 'stadium'), p);
+    assert.equal(presetFor(id, 'facility'), PRESETS[id]);
+    assert.equal(presetFor(id), PRESETS[id], 'the facility is the default venue');
+    assert.deepEqual(p.sun, PRESETS[id].sun, `${id}: the same sun in both venues`);
+    assert.equal(p.environment.source, 'sky', `${id}: reflections come from the bowl, not the facility's photograph`);
+    const house = p.stadium;
+    assert.ok(house && house.signs > 0.5 && house.signs < 2, `${id}: the boards are lit`);
+    assert.ok(house.flashes >= 0 && house.flashes <= 1 && house.suites >= 0 && house.suites <= 1);
+    assert.ok(new THREE.Color(house.spill).getHSL({}).l > 0.3, `${id}: nobody in the house sits in the dark`);
+  }
+  assert.equal(STADIUM_PRESETS.day.poles, 0);
+  assert.equal(STADIUM_PRESETS.day.stadium.flashes, 0, 'no camera flashes in daylight');
+  assert.ok(STADIUM_PRESETS.sunset.poles > 0 && STADIUM_PRESETS.sunset.poles < STADIUM_PRESETS.night.poles, 'the lamps come on at golden hour');
+  // The lamps hang about twice as far from the play as the facility's poles.
+  assert.ok(STADIUM_PRESETS.night.poles > 2 * PRESETS.night.poles);
+});
+
+cameraTest('the bowl is built front to back without gaps, and its roof shadow matches the roof', () => {
+  const { STADIUM } = envModules.stadium, { BOWL } = envModules.bowl;
+  const ROW = 0.9;
+  let back = 0, top = STADIUM.wall;
+  for (const b of STADIUM.bands) {
+    assert.ok(b.d >= back && b.d - back < 2, `a stand starts where the last one ended (${b.d} after ${back})`);
+    assert.ok(b.y >= top - 0.5, 'and no lower than it');
+    assert.ok(b.slope >= 0.4 && b.slope <= 0.7, 'sight lines: each row sees over the one in front');
+    assert.ok(b.fill > 0.8 && b.fill <= 1);
+    back = b.d + b.rows * ROW;
+    top = b.y + b.rows * ROW * b.slope;
+    // The upper deck starts over the lower one's back rows.
+    if (back > 23 && back < 24.5) { back = 23; top = 18.4; }
+  }
+  const { inner, canopy, centreZ } = STADIUM;
+  assert.ok(canopy.y > top + 4, 'the roof clears the top row');
+  assert.ok(canopy.inner < back && canopy.outer > back, 'and covers the upper deck');
+  // The shadow is cast by the roof's inner edge.
+  assert.deepEqual(BOWL.bowlRim.value.toArray(), [inner.hx + canopy.inner, inner.hz + canopy.inner, inner.r + canopy.inner, canopy.y]);
+  assert.deepEqual(BOWL.bowlCentre.value.toArray(), [0, centreZ]);
+  // The field (with its borders) and both benches fit inside the wall.
+  assert.ok(inner.hx > 26.67 + 6 && inner.hz > 60 + 12);
+  assert.equal(centreZ, -60, 'the bowl is centred on the 50');
+});
+
+cameraTest('every camera stays inside the bowl and above its stands', () => {
+  const { STADIUM } = envModules.stadium;
+  const ROW = 0.9, { inner, centreZ } = STADIUM;
+  // Height of the stands (people included) under a point, or 0 inside the wall.
+  const stand = (x, z) => {
+    const qx = Math.abs(x) - (inner.hx - inner.r), qz = Math.abs(z - centreZ) - (inner.hz - inner.r);
+    const offset = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - inner.r;
+    let height = offset > 0 ? STADIUM.wall : 0;
+    for (const b of STADIUM.bands) if (offset >= b.d && offset <= b.d + b.rows * ROW) height = Math.max(height, b.y + (offset - b.d) * b.slope + 1);
+    return height;
+  };
+  assert.equal(stand(0, -60), 0);
+  assert.ok(stand(-60, -60) > 15, 'the west upper deck is under the broadcast position');
+  for (const offense of ['mesh', 'verts']) {
+    for (const spot of [11, 35, 60, 85, 99]) {
+      const sim = new Simulation(7, { offense, coverage: 'cover3', spot });
+      for (const mode of ['game', 'broadcast', 'all22']) {
+        const { d, camera } = director(mode);
+        run(d, sim.snapshot(), 0.5);
+        const p = camera.position;
+        assert.ok(p.y > stand(p.x, p.z) + 1.5, `${mode} at the ${spot}: ${p.y.toFixed(1)} yd up over stands ${stand(p.x, p.z).toFixed(1)} yd high`);
+        assert.ok(p.y < STADIUM.canopy.y - 4, `${mode} stays under the roof`);
+      }
+    }
+  }
+});
+
 cameraTest('only the title and replay cameras have depth of field, focused beyond the subject', () => {
   const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3' });
   for (const mode of ['game', 'broadcast', 'all22']) {
@@ -361,4 +441,28 @@ cameraTest('only the title and replay cameras have depth of field, focused beyon
     assert.ok(dof.focus > subject + 3, 'the subject and the players around it are in focus');
     assert.ok(dof.range > 20 && dof.blur > 0 && dof.blur <= 12);
   }
+});
+
+test('the stadium is lettered with the game\'s own wordmark, in the interface\'s typeface', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { CLUB, FONT, lettering, fitText, whenLettered } = await import('../dist/js/env/club.js');
+  const page = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  const wordmark = page.match(/class="wordmark">([^<]+)</)[1];
+  assert.equal(CLUB.name, wordmark.toUpperCase(), 'the club has no name of its own');
+  const css = await readFile(new URL('../dist/style.css', import.meta.url), 'utf8');
+  const face = FONT.split(',')[0].replaceAll('"', '').trim();
+  assert.ok(new RegExp(`font-family: '${face}'[^}]*font-weight: 800; font-style: italic`).test(css), `${face} 800 italic is vendored`);
+  assert.ok(lettering(40).startsWith('italic 800 40px'));
+  // Nothing but that name and football's own words is painted on a sign or the field.
+  for (const file of ['stadium.js', 'field.js']) {
+    const source = await readFile(new URL('../dist/js/env/' + file, import.meta.url), 'utf8');
+    const painted = [...source.matchAll(/(?:fillText|fitText)\(c?,?\s*'([A-Z][A-Z' ]+)'/g)].map(m => m[1]);
+    for (const text of painted) assert.ok(['NAVY', 'WHITE'].includes(text), `${file} paints "${text}"`);
+  }
+  // Without a page there is nothing to wait for, and text wider than its box is squeezed into it.
+  assert.doesNotThrow(() => whenLettered(() => assert.fail('no fonts to load')));
+  const calls = [];
+  const c = { measureText: () => ({ width: 400 }), save() {}, restore() {}, translate(x, y) { calls.push(['at', x, y]); }, scale(x, y) { calls.push(['scale', x, y]); }, fillText(t) { calls.push(['fill', t]); }, strokeText(t) { calls.push(['stroke', t]); } };
+  fitText(c, 'FIRST DOWN', 10, 20, 100, true);
+  assert.deepEqual(calls, [['at', 10, 20], ['scale', 0.25, 1], ['stroke', 'FIRST DOWN'], ['fill', 'FIRST DOWN']]);
 });

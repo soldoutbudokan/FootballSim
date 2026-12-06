@@ -2,7 +2,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, sceneZ } from './common.js';
 import { applyBowlShade, bowlShaded } from './bowl.js';
 import { bakeFigure, FIGURE_POSES } from '../athletes/figures.js';
-import { FONT, drawMark } from './club.js';
+import { CLUB, drawMark, figures, fitText, lettering, letteredTexture, whenLettered } from './club.js';
 
 // The stadium: a two-tier bowl around the main field with a ring roof, a full
 // house, LED ribbon and video boards, lamps along the roof edge and both
@@ -12,7 +12,7 @@ import { FONT, drawMark } from './club.js';
 // rounded rectangle, so every stand, wall and fascia is a strip of it. The
 // crowd is not geometry: the stands are four such strips and each spectator
 // is drawn by their shader from the seat's row and number (see CROWD below),
-// which costs the same whether the house holds five people or seventy
+// which costs the same whether the house holds five people or fifty
 // thousand.
 //
 // Scene units are yards. The field runs from scene z = 0 (the back of the
@@ -134,10 +134,14 @@ class Loft {
 
 // --- the crowd -----------------------------------------------------------------
 // uv is (seat, row). Every seat hashes to a spectator: there or not, a shirt
-// (mostly the home colours), a skin tone, perhaps a cap, and a tempo to bob
-// and cheer to. Aisles cut the rows every 26 seats and a vomitory opens under
-// every other aisle. Far away, where a seat is smaller than a pixel, the
-// drawing fades to what it averages to, so the stands do not shimmer.
+// (the home colours for half, dark and plain for many), a skin tone, hair or
+// a cap, a build, and a tempo to bob and cheer to. Someone is drawn from the
+// lap to the top of the head, which is taller than a row: the head shows over
+// the lap of whoever sits behind, so a full house is shoulders and heads with
+// no seats to be seen, as from the field. Aisles cut the rows every 26 seats
+// and a vomitory opens under every other aisle. Far away, where a seat is
+// smaller than a pixel, the drawing fades to what it averages to, so the
+// stands do not shimmer.
 
 const CROWD_PARS = /* glsl */`
 uniform float crowdTime;
@@ -152,40 +156,79 @@ float crowdHash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 vec3 crowdShirt(float h) {
-  if (h < 0.3) return vec3(0.035, 0.085, 0.2);
-  if (h < 0.54) return vec3(0.76, 0.76, 0.74);
-  if (h < 0.64) return vec3(0.4, 0.43, 0.48);
-  if (h < 0.68) return vec3(0.45, 0.035, 0.025);
-  return 0.2 + 0.36 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
+  if (h < 0.3) return vec3(0.024, 0.044, 0.105);
+  if (h < 0.48) return vec3(0.62, 0.62, 0.6);
+  if (h < 0.58) return vec3(0.36, 0.38, 0.42);
+  if (h < 0.74) return vec3(0.04, 0.04, 0.045);
+  if (h < 0.82) return vec3(0.07, 0.1, 0.17);
+  if (h < 0.85) return vec3(0.42, 0.045, 0.035);
+  vec3 any = 0.03 + 0.3 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
+  return mix(vec3(dot(any, vec3(0.3333))), any, 0.5);
+}
+vec3 crowdSkinTone(float h) {
+  return mix(vec3(0.58, 0.36, 0.24), vec3(0.13, 0.065, 0.04), smoothstep(0.3, 0.95, h));
+}
+// What is on top of the head: a cap in the home colours for three in ten, or hair.
+vec3 crowdCrown(float cap, float h) {
+  if (cap < 0.3) return crowdShirt(h * 0.56) * 0.9;
+  return h < 0.6 ? vec3(0.022, 0.016, 0.012) : h < 0.8 ? vec3(0.12, 0.07, 0.035) : h < 0.92 ? vec3(0.36, 0.26, 0.12) : vec3(0.4);
+}
+float crowdTaken(vec2 cell, float fill) {
+  float thin = 0.14 * step(0.72, crowdHash(floor(cell / vec2(11.0, 6.0))));
+  return step(crowdHash(cell), fill - thin) * (1.0 - step(mod(cell.x, 26.0), 1.5));
+}
+// The spectator of seat \`cell\` at p: x across the seat from its middle, y up
+// from the seat in rows. rgb: their colour there; a: whether they are there.
+vec4 crowdPerson(vec2 cell, vec2 p, float fill, float aa) {
+  if (crowdTaken(cell, fill) < 0.5) return vec4(0.0);
+  float h1 = crowdHash(cell), h2 = crowdHash(cell + 17.3), h3 = crowdHash(cell * 1.7 + 4.1), h4 = crowdHash(cell + 3.3);
+  float up = clamp(crowdCheer * (0.5 + h3), 0.0, 1.0);
+  float lift = 0.4 * up + (0.012 + 0.07 * up) * sin(crowdTime * (4.0 + 5.0 * h2) + h1 * 60.0);
+  vec2 q = vec2(p.x - (h3 - 0.5) * 0.1, p.y - lift) / (0.92 + 0.16 * h4);
+  float ax = abs(q.x), wide = 0.42 - 0.07 * (1.0 - clamp(q.y / 0.8, 0.0, 1.0));
+  float torso = (1.0 - smoothstep(-aa, aa, ax - wide)) * (1.0 - smoothstep(-aa, aa, q.y - (0.82 - 0.4 * ax)));
+  float head = 1.0 - smoothstep(1.0 - aa * 5.0, 1.0 + aa * 5.0, length((q - vec2(0.0, 0.99)) / vec2(0.17, 0.215)));
+  // On their feet, a little over half of them throw their arms up, in a V.
+  float reach = 0.72 + 0.7 * smoothstep(0.6, 0.95, up);
+  float arms = step(0.6, up) * step(fract(h1 * 7.0), 0.56) * (1.0 - smoothstep(-aa, aa, abs(ax - 0.31 - 0.2 * (q.y - 0.72)) - 0.045))
+    * step(0.72, q.y) * (1.0 - smoothstep(-aa, aa, q.y - reach));
+  vec3 shirt = crowdShirt(h2) * (0.8 + 0.3 * h3);
+  vec3 skin = crowdSkinTone(h4);
+  vec3 legs = h4 < 0.45 ? vec3(0.05, 0.065, 0.11) : h4 < 0.8 ? vec3(0.028, 0.028, 0.032) : vec3(0.27, 0.22, 0.15);
+  // A trunk is round, the lap is in the shade of the row in front, and below
+  // the belt (which shows only when they stand) are the legs.
+  vec3 color = mix(legs, shirt * (0.72 + 0.4 * clamp(q.y / 0.8, 0.0, 1.0)), smoothstep(0.0, 0.03 + aa, q.y)) * (0.7 + 0.3 * (1.0 - ax * ax / (wide * wide + 1e-3)));
+  color = mix(color, mix(shirt, skin, smoothstep(reach - 0.42, reach - 0.36, q.y)), arms * (1.0 - torso));
+  color = mix(color, mix(skin, crowdCrown(h3, fract(h1 * 13.0)), smoothstep(1.03, 1.03 + aa + 0.03, q.y)), head);
+  return vec4(color, max(torso, max(head, arms)));
 }
 `;
 
 const CROWD_FRAGMENT = /* glsl */`
 vec2 crowdCell = floor(vCrowd), crowdF = fract(vCrowd);
-float crowdH1 = crowdHash(crowdCell), crowdH2 = crowdHash(crowdCell + 17.3), crowdH3 = crowdHash(crowdCell * 1.7 + 4.1);
 float crowdFoot = max(max(abs(dFdx(vCrowd.x)), abs(dFdy(vCrowd.x))), max(abs(dFdx(vCrowd.y)), abs(dFdy(vCrowd.y))));
+float crowdAA = clamp(crowdFoot * 0.75, 0.012, 0.22);
+float crowdH1 = crowdHash(crowdCell), crowdH2 = crowdHash(crowdCell + 17.3), crowdH3 = crowdHash(crowdCell * 1.7 + 4.1);
 float crowdAisle = step(mod(crowdCell.x, 26.0), 1.5);
 float crowdPortal = step(abs(mod(crowdCell.x + 25.0, 52.0) - 25.5), 3.1) * step(2.5, crowdCell.y) * step(crowdCell.y, 5.5);
-float crowdThere = step(crowdH1, vCrowdInfo.y - 0.14 * step(0.72, crowdHash(floor(crowdCell / vec2(11.0, 6.0))))) * (1.0 - crowdAisle);
-float crowdUp = clamp(crowdCheer * (0.5 + 1.0 * crowdH3), 0.0, 1.0);
-float crowdBob = (0.012 + 0.085 * crowdUp) * sin(crowdTime * (4.0 + 5.0 * crowdH2) + crowdH1 * 60.0) + 0.1 * crowdUp;
-float crowdTall = 1.0 + 0.32 * crowdUp;
-vec2 crowdP = crowdF - vec2(0.5 + (crowdH3 - 0.5) * 0.12, 0.0);
-float crowdBody = 1.0 - smoothstep(0.8, 1.0, length((crowdP - vec2(0.0, 0.36 * crowdTall + crowdBob)) / vec2(0.4, 0.33 * crowdTall)));
-float crowdHead = 1.0 - smoothstep(0.72, 1.0, length((crowdP - vec2(0.0, 0.76 * crowdTall + crowdBob)) / vec2(0.19, 0.2)));
-float crowdArms = step(0.55, crowdUp) * (1.0 - smoothstep(0.04, 0.085, abs(abs(crowdP.x) - 0.28 - (crowdP.y - 0.6) * 0.18))) * step(0.62, crowdP.y) * step(crowdP.y, 0.97);
-vec3 crowdSeat = mix(vec3(0.03, 0.045, 0.08), vec3(0.06, 0.1, 0.19), smoothstep(0.5, 0.85, crowdF.y) * step(0.1, crowdF.x) * step(crowdF.x, 0.9));
-vec3 crowdCloth = crowdShirt(crowdH2) * (0.72 + 0.5 * crowdH3);
-vec3 crowdSkin = mix(vec3(0.6, 0.35, 0.21), vec3(0.15, 0.07, 0.04), smoothstep(0.35, 0.95, crowdHash(crowdCell + 3.3)));
-vec3 crowdTop = crowdH3 < 0.3 ? crowdShirt(fract(crowdH2 * 7.0)) * 0.9 : crowdSkin;
-vec3 crowdPerson = mix(mix(crowdCloth, crowdSkin, crowdArms), crowdTop, crowdHead);
-float crowdMask = max(crowdBody, max(crowdHead, crowdArms)) * crowdThere;
-vec3 crowdColor = mix(crowdSeat, crowdPerson, crowdMask);
+float crowdThere = crowdTaken(crowdCell, vCrowdInfo.y);
+// Whoever has this seat, and over their lap the head of whoever sits in front.
+vec4 crowdBack = crowdPerson(crowdCell, vec2(crowdF.x - 0.5, crowdF.y), vCrowdInfo.y, crowdAA);
+vec4 crowdNear = crowdPerson(crowdCell - vec2(0.0, 1.0), vec2(crowdF.x - 0.5, crowdF.y + 1.0), vCrowdInfo.y, crowdAA) * step(0.5, crowdCell.y);
+// An empty seat shows its folded back; between two people it is dark.
+float crowdFold = step(0.08, crowdF.x) * step(crowdF.x, 0.92) * smoothstep(0.12, 0.2, crowdF.y) * (1.0 - smoothstep(0.64, 0.72, crowdF.y));
+vec3 crowdSeat = mix(vec3(0.014, 0.016, 0.022), vec3(0.03, 0.05, 0.11) * (0.7 + 0.6 * crowdF.y), crowdFold);
+vec3 crowdColor = mix(crowdSeat, vec3(0.016, 0.016, 0.02), crowdThere);
+crowdColor = mix(crowdColor, crowdBack.rgb, crowdBack.a);
+crowdColor = mix(crowdColor, crowdNear.rgb, crowdNear.a);
+float crowdMask = max(crowdBack.a, crowdNear.a);
 // A seat under a pixel: its average. Many under one: the average of the house.
-crowdColor = mix(crowdColor, mix(crowdSeat, mix(crowdCloth, crowdTop, 0.2), 0.78 * crowdThere), smoothstep(0.3, 0.9, crowdFoot));
-crowdColor = mix(crowdColor, vec3(0.2, 0.21, 0.24) * (0.8 + 0.4 * crowdHash(floor(crowdCell / 6.0))), smoothstep(1.3, 3.2, crowdFoot));
+vec3 crowdMean = mix(vec3(0.022, 0.032, 0.062),
+  0.5 * crowdShirt(crowdH2) * (0.8 + 0.3 * crowdH3) + 0.11 * mix(crowdSkinTone(crowdHash(crowdCell + 3.3)), crowdCrown(crowdH3, fract(crowdH1 * 13.0)), 0.45), crowdThere);
+crowdColor = mix(crowdColor, crowdMean, smoothstep(0.28, 0.8, crowdFoot));
+crowdColor = mix(crowdColor, vec3(0.115, 0.108, 0.118) * (0.8 + 0.4 * crowdHash(floor(crowdCell / 6.0))), smoothstep(1.3, 3.2, crowdFoot));
 vec3 crowdConcrete = vec3(0.27, 0.28, 0.29) * (0.82 + 0.3 * step(0.8, crowdF.y));
-crowdColor = mix(crowdColor, crowdConcrete, max(crowdAisle, step(vCrowd.y, 0.3)) * (1.0 - smoothstep(1.3, 3.2, crowdFoot) * 0.5));
+crowdColor = mix(crowdColor, crowdConcrete, max(crowdAisle * (1.0 - crowdNear.a), step(vCrowd.y, 0.3)) * (1.0 - smoothstep(1.3, 3.2, crowdFoot) * 0.5));
 crowdColor = mix(crowdColor, vec3(0.012), crowdPortal);
 diffuseColor.rgb = crowdColor * vCrowdInfo.x;
 `;
@@ -206,7 +249,8 @@ const CROWD_EMISSIVE = /* glsl */`
 totalEmissiveRadiance += diffuseColor.rgb * crowdSpill;
 {
   float crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdThere;
-  totalEmissiveRadiance += vec3(20.0, 21.0, 24.0) * crowdPop * mix(crowdHead, 0.5, smoothstep(0.3, 0.9, crowdFoot));
+  float crowdLens = 1.0 - smoothstep(0.05, 0.2, length(crowdF - vec2(0.5, 0.86)));
+  totalEmissiveRadiance += vec3(20.0, 21.0, 24.0) * crowdPop * mix(crowdLens, 0.5, smoothstep(0.3, 0.9, crowdFoot));
 }
 `;
 
@@ -227,7 +271,7 @@ function crowdMaterial() {
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + CROWD_EMISSIVE);
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'crowd-v1';
+  material.customProgramCacheKey = () => 'crowd-v4';
   return material;
 }
 
@@ -240,38 +284,47 @@ function repeating(texture, anisotropy = 4) {
   return texture;
 }
 
-// The LED ribbon round the upper deck's fascia: one repeat is 64 yd.
-function ribbonTexture() {
-  return repeating(canvasTexture(2048, 64, (c, w, h) => {
-    const g = c.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#0b1d36'); g.addColorStop(1, '#122c52');
-    c.fillStyle = g; c.fillRect(0, 0, w, h);
-    c.textBaseline = 'middle'; c.textAlign = 'center';
-    for (let i = 0; i < 4; i++) {
-      const x = (i + 0.5) * w / 4;
-      c.save(); c.translate(x - 190, h / 2); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 44); c.restore();
-      c.fillStyle = '#f4f5f6'; c.font = `italic 900 40px ${FONT}`;
-      c.fillText(i % 2 ? 'FOOTBALLSIM' : 'NAVY', x, h / 2 + 2);
-      c.save(); c.translate(x + 190, h / 2); c.rotate(-Math.PI / 2); drawMark(c, 0, 0, 44); c.restore();
-    }
-    c.fillStyle = '#b4b9c0'; c.fillRect(0, 0, w, 3); c.fillRect(0, h - 3, w, 3);
-  }));
+// The LED ribbon round the upper deck's fascia: one repeat is 64 yd, four
+// messages long. It carries the club's name until the offense gives it
+// something to announce.
+const RIBBON = {
+  idle: [CLUB.name, 'MOVE THE CHAINS', CLUB.name, 'READ THE DEFENSE'],
+  touchdown: ['TOUCHDOWN'],
+  first: ['FIRST DOWN'],
+  good: ["IT'S GOOD"],
+};
+
+function drawRibbon(c, w, h, words, hot) {
+  const g = c.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, hot ? '#eef0f2' : '#0b1d36'); g.addColorStop(1, hot ? '#c6cad0' : '#122c52');
+  c.fillStyle = g; c.fillRect(0, 0, w, h);
+  c.textBaseline = 'middle'; c.textAlign = 'center';
+  const fill = hot ? CLUB.paint : CLUB.silver, edge = hot ? CLUB.navy : '#eef0f2';
+  for (let i = 0; i < 4; i++) {
+    const x = (i + 0.5) * w / 4;
+    c.save(); c.translate(x - 205, h / 2); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 44, fill, edge); c.restore();
+    c.fillStyle = hot ? CLUB.navy : CLUB.white; c.font = lettering(52);
+    fitText(c, words[i % words.length], x, h / 2 + 3, 340);
+    c.save(); c.translate(x + 205, h / 2); c.rotate(-Math.PI / 2); drawMark(c, 0, 0, 44, fill, edge); c.restore();
+  }
+  c.fillStyle = hot ? CLUB.navy : CLUB.silver; c.fillRect(0, 0, w, 3); c.fillRect(0, h - 3, w, 3);
 }
 
 // The padded field wall: one repeat is 32 yd.
+function drawWall(c, w, h) {
+  c.fillStyle = '#0d2038'; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#0a1a2e';
+  for (let x = 0; x < w; x += 64) c.fillRect(x, 0, 2, h);
+  c.fillStyle = '#d9dcdf'; c.fillRect(0, 0, w, 7);
+  c.textBaseline = 'middle'; c.textAlign = 'center';
+  c.fillStyle = '#c8ccd2'; c.font = lettering(40);
+  for (const x of [0.25, 0.75]) fitText(c, CLUB.name, w * x, h * 0.59, 300);
+  c.save(); c.translate(w * 0.5, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
+  c.save(); c.translate(w - 2, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
+}
+
 function wallTexture() {
-  return repeating(canvasTexture(1024, 64, (c, w, h) => {
-    c.fillStyle = '#0d2038'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#0a1a2e';
-    for (let x = 0; x < w; x += 64) c.fillRect(x, 0, 2, h);
-    c.fillStyle = '#d9dcdf'; c.fillRect(0, 0, w, 7);
-    c.textBaseline = 'middle'; c.textAlign = 'center';
-    c.fillStyle = '#c8ccd2'; c.font = `italic 900 30px ${FONT}`;
-    c.fillText('NAVY', w * 0.25, h * 0.58);
-    c.fillText('FOOTBALLSIM', w * 0.75, h * 0.58);
-    c.save(); c.translate(w * 0.5, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
-    c.save(); c.translate(w - 2, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
-  }));
+  return letteredTexture(repeating(canvasTexture(1024, 64, drawWall)), drawWall);
 }
 
 // The roof's underside: panels between trusses, 12 yd a repeat.
@@ -310,24 +363,22 @@ function drawBoard(c, w, h, info) {
   const g = c.createLinearGradient(0, 0, w, h);
   g.addColorStop(0, '#0a1a31'); g.addColorStop(1, '#16335e');
   c.fillStyle = g; c.fillRect(0, 0, w, h);
-  c.textBaseline = 'middle';
+  c.textBaseline = 'middle'; c.textAlign = 'center';
   if (!info) {
-    drawMark(c, w * 0.2, h * 0.5, 230);
-    c.fillStyle = '#f4f5f6'; c.textAlign = 'left';
-    c.font = `italic 900 104px ${FONT}`; c.fillText('NAVY', w * 0.36, h * 0.4);
-    c.fillStyle = '#b4b9c0'; c.font = `italic 900 52px ${FONT}`; c.fillText('FOOTBALLSIM', w * 0.365, h * 0.72);
+    drawMark(c, w * 0.17, h * 0.5, 226);
+    c.fillStyle = CLUB.white; c.font = lettering(168);
+    fitText(c, CLUB.name, w * 0.61, h * 0.53, w * 0.66);
   } else {
-    c.textAlign = 'center';
     drawMark(c, w * 0.09, h * 0.36, 120);
-    c.fillStyle = '#b4b9c0'; c.font = `900 40px ${FONT}`;
+    c.fillStyle = CLUB.silver; c.font = figures(46);
     c.fillText('NAVY', w * 0.25, h * 0.2); c.fillText('WHITE', w * 0.75, h * 0.2);
-    c.fillStyle = '#f4f5f6'; c.font = `900 132px ${FONT}`;
-    c.fillText(String(info.home), w * 0.25, h * 0.55); c.fillText(String(info.away), w * 0.75, h * 0.55);
-    c.fillStyle = '#ffd24a'; c.font = `900 76px ${FONT}`; c.fillText(info.clock || '', w * 0.5, h * 0.42);
-    c.fillStyle = '#f4f5f6'; c.font = `900 34px ${FONT}`; c.fillText(info.quarter || '', w * 0.5, h * 0.16);
-    c.fillStyle = '#c8d2e0'; c.font = `900 38px ${FONT}`; c.fillText(info.line || '', w * 0.5, h * 0.86);
+    c.fillStyle = CLUB.white; c.font = figures(150);
+    c.fillText(String(info.home), w * 0.25, h * 0.57); c.fillText(String(info.away), w * 0.75, h * 0.57);
+    c.fillStyle = '#ffd24a'; c.font = figures(88); c.fillText(info.clock || '', w * 0.5, h * 0.44);
+    c.fillStyle = CLUB.white; c.font = figures(40); c.fillText(info.quarter || '', w * 0.5, h * 0.17);
+    c.fillStyle = '#c8d2e0'; c.font = figures(44); fitText(c, info.line || '', w * 0.5, h * 0.86, w * 0.9);
   }
-  c.fillStyle = '#b4b9c0'; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6);
+  c.fillStyle = CLUB.silver; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6);
 }
 
 function sign(texture, intensity) {
@@ -450,7 +501,10 @@ export function buildStadium(lens) {
   suites.metalness = 0.6;
   suites.color.set('#1a222c');
   group.add(new Loft(samples).strip([e1[0], e1[1]], [e1[0], 17], { uScale: 24, v0: 0, v1: 1 }).mesh(suites, 'stadium:suites'));
-  const ribbon = sign(ribbonTexture(), 1);
+  let ribbonWords = RIBBON.idle;
+  const paintRibbon = (c, w, h) => drawRibbon(c, w, h, ribbonWords, ribbonWords !== RIBBON.idle);
+  const ribbonMap = letteredTexture(repeating(canvasTexture(2048, 64, paintRibbon)), paintRibbon);
+  const ribbon = sign(ribbonMap, 1);
   group.add(new Loft(samples).strip([22.6, 17], [22.6, 18.9], { uScale: 64, v0: 0, v1: 1 }).mesh(ribbon, 'stadium:ribbon'));
 
   // The roof: its underside and the edge that faces the field.
@@ -506,9 +560,22 @@ export function buildStadium(lens) {
   }
 
   group.updateMatrixWorld(true);
-  let cheer = 0.12, boardKey = 'club';
+  let cheer = 0.12, boardKey = 'club', boardInfo = null;
+  const paintBoard = () => {
+    drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, boardInfo);
+    boardTexture.needsUpdate = true;
+  };
+  whenLettered(paintBoard);
+  const announce = words => {
+    if (words === ribbonWords) return;
+    ribbonWords = words;
+    paintRibbon(ribbonMap.image.getContext('2d'), ribbonMap.image.width, ribbonMap.image.height);
+    ribbonMap.needsUpdate = true;
+  };
   return {
     group, heads, crowd, ribbon, screen, suites,
+    // How far the house is out of its seats, 0 to 1.
+    get cheer() { return cheer; },
 
     // Per lighting preset: the lamps' spill on the crowd, camera flashes, how bright the signs are.
     setLighting({ spill = '#000000', flashes = 0, signs = 1, suites: rooms = 0.25 }) {
@@ -518,20 +585,23 @@ export function buildStadium(lens) {
       suites.emissiveIntensity = rooms;
     },
 
-    // The house follows the play: it holds its breath while the ball is in
-    // the air and gets up for a first down or a score.
+    // The house follows the play: it stirs at the snap, rises as a pass goes
+    // up and gets to its feet for a first down or a score, which the ribbon
+    // announces.
     update(state, dt) {
-      const u = crowd.userData.uniforms, r = state.result;
+      const u = crowd.userData.uniforms, r = state.phase === 'dead' ? state.result : null;
       let want = state.phase === 'air' ? 0.45 : state.phase === 'live' ? 0.25 : 0.12;
-      if (state.phase === 'dead' && r) {
-        const good = r.kind === 'touchdown' || r.kind === 'fieldgoal' ? 1 : r.firstDown ? 0.85 : r.completed && r.yards > 3 ? 0.5 : 0.1;
+      const score = r && (r.kind === 'touchdown' || r.kind === 'fieldgoal');
+      if (r) {
+        const good = score ? 1 : r.firstDown ? 0.85 : r.completed && r.yards > 3 ? 0.5 : 0.1;
         want = Math.max(0.12, good * Math.exp(-(state.deadTime || 0) / 4));
       }
+      announce(!r ? RIBBON.idle : r.kind === 'touchdown' ? RIBBON.touchdown : r.kind === 'fieldgoal' ? RIBBON.good : r.firstDown ? RIBBON.first : RIBBON.idle);
       cheer += (want - cheer) * (1 - Math.exp(-dt * (want > cheer ? 6 : 1.2)));
       u.crowdCheer.value = cheer;
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;
       u.crowdFlash.value = (this.flashes || 0) * (0.25 + 1.5 * cheer);
-      ribbon.emissiveMap.offset.x = (ribbon.emissiveMap.offset.x + dt * 0.012) % 1;
+      ribbon.emissiveMap.offset.x = (ribbon.emissiveMap.offset.x + dt * (ribbonWords === RIBBON.idle ? 0.012 : 0.03)) % 1;
     },
 
     // The down box at the ball; the sticks ten yards apart from where the series began.
@@ -552,8 +622,8 @@ export function buildStadium(lens) {
       const key = info ? [info.home, info.away, info.clock, info.quarter, info.line].join('|') : 'club';
       if (key === boardKey) return;
       boardKey = key;
-      drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, info);
-      boardTexture.needsUpdate = true;
+      boardInfo = info;
+      paintBoard();
     },
   };
 }
