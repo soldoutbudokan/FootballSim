@@ -61,7 +61,7 @@ export class FieldScene {
     this.pyroFired = false;
     this.confetti = new Confetti(this.scene);
     this.celebrating = false;
-    this.contact = { tackle: null, ballY: 0, jolt: 0, time: 0, scored: false };
+    this.contact = { mode: '', tackle: null, ballY: 0, jolt: 0, time: 0, scored: false };
     this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize();
   }
@@ -100,6 +100,25 @@ export class FieldScene {
       this.confetti.stop();
       this.environment.stadium?.celebrate(0);
     }
+  }
+
+  // Asks the GPU to say when it has drawn everything sent to it so far, and
+  // `drawn` whether it has (true where it cannot be asked). The first frame
+  // of a new picture can take it a while.
+  markDrawn() {
+    const gl = this.renderer.getContext();
+    if (this.fence) gl.deleteSync(this.fence);
+    this.fence = typeof gl.fenceSync === 'function' ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    gl.flush();
+  }
+
+  get drawn() {
+    if (!this.fence) return true;
+    const gl = this.renderer.getContext();
+    if (gl.clientWaitSync(this.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return false;
+    gl.deleteSync(this.fence);
+    this.fence = null;
+    return true;
   }
 
   // True once after the fountains went off (for their sound).
@@ -190,14 +209,24 @@ export class FieldScene {
   // down on the grass, without the jolt.
   contacts(state, dt, menu, replay = false) {
     const c = this.contact, tackle = state.tackle, key = tackle ? tackle.at : null;
-    // A touchdown in the stadium sets off the fountains behind that end zone
-    // (once, as it is scored; not again in the replay).
-    const scored = !menu && !replay && state.phase === 'dead' && state.result?.kind === 'touchdown';
-    if (scored && !c.scored && this.environment.venue === 'stadium' && !this.calm && !this.celebrating) {
-      this.pyro.fire(PYRO_SITES);
-      this.pyroFired = true;
+    // Into or out of a replay or the menu, what the picture now shows has
+    // already happened: no turf thrown for a tackle long over.
+    const mode = menu ? 'menu' : replay ? 'replay' : 'live';
+    if (mode !== c.mode) {
+      c.mode = mode;
+      c.tackle = key;
+      c.ballY = state.ball.y || 0;
     }
-    c.scored = scored;
+    // A touchdown in the stadium sets off the fountains behind that end zone:
+    // once, as it is scored on the field, not in its replay or after it.
+    if (mode === 'live') {
+      const scored = state.phase === 'dead' && state.result?.kind === 'touchdown';
+      if (scored && !c.scored && this.environment.venue === 'stadium' && !this.calm && !this.celebrating) {
+        this.pyro.fire(PYRO_SITES);
+        this.pyroFired = true;
+      }
+      c.scored = scored;
+    }
     this.pyro.update(dt);
     this.confetti.update(dt);
     if (key !== c.tackle) {

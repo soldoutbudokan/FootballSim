@@ -209,31 +209,43 @@ function leaveComeback() {
   $('practice-mode').value = practiceMode;
 }
 
+// A new picture is uncovered once it has been drawn, not so long after the
+// click: the first frame of a scene can take a while (its shaders are
+// compiled and its textures uploaded when first used), and a fade or a wipe
+// on a timer would be over before the picture it was for. `reveal` is the
+// transition that is waiting: { frames, since, wipe, show }.
+let reveal = null;
+
 // A change of camera (into the game, back to the menu) comes up from black
-// instead of popping.
+// instead of popping: black at once, and the fade when the picture is there.
 function cut() {
+  // A plain cut ends a wipe that is still over the picture.
+  if (held || reveal?.wipe) $('wipe').classList.remove('run', 'out');
   held = null;
   const el = $('cut');
   el.classList.remove('run');
-  void el.offsetWidth;
-  el.classList.add('run');
+  el.classList.add('hold');
+  reveal = { frames: 0, since: performance.now(), wipe: false, show: () => { el.classList.remove('hold'); void el.offsetWidth; el.classList.add('run'); } };
 }
 
-// A replay is cut to, and left, behind a wipe: the club's panel crosses the
-// screen and the picture changes while the panel covers it. The game's own
-// state changes at once; `held` keeps the old picture on screen until then.
-// Call before the change. With reduced motion the cut is plain.
-const WIPE_COVERS = 300;   // ms from the start of the wipe to the cut (style.css: wipe-pass)
+// A replay is cut to, and left, behind a wipe: the club's panel comes across
+// and stops over the picture, the picture changes under it, and it leaves
+// when the new one has been drawn. The game's own state changes at once;
+// `held` keeps the old picture on screen until the panel covers it. Call
+// before the change. With reduced motion the cut is plain.
+const WIPE_IN = 300;   // ms the panel takes to cover the picture (style.css: wipe-in)
 let held = null;
 function wipe() {
-  if (held) return;
+  if (held || reveal?.wipe) return;
   if (view.calm) { view.firstFrame = true; return; }
   const el = $('wipe');
-  el.classList.remove('run');
+  el.classList.remove('run', 'out');
   void el.offsetWidth;
   el.classList.add('run');
-  held = { state: replay ? replayFrame(replay.frames, replay.time) : null, replay: !!replay, until: performance.now() + WIPE_COVERS };
+  // `until`: should the animation never report its end.
+  held = { state: replay ? replayFrame(replay.frames, replay.time) : null, replay: !!replay, covered: false, until: performance.now() + WIPE_IN + 250 };
 }
+$('wipe').addEventListener('animationend', e => { if (held && e.animationName === 'wipe-in') held.covered = true; });
 
 function start() {
   if (!view) return;
@@ -295,7 +307,13 @@ function openDialog(id, returnTo = null) {
   dialogReturn = returnTo;
   if (id === 'pause') renderPause();
   activeDialog.showModal();
-  if (!live) audio.suspend();
+  // A win goes on being heard behind the final score, as it goes on being seen.
+  if (!live && !winOnShow()) audio.suspend();
+}
+
+// The final score of a comeback won is up.
+function winOnShow() {
+  return activeDialog?.id === 'comeback-final' && game()?.over?.result === 'win';
 }
 
 function closeDialog() {
@@ -1406,7 +1424,10 @@ function pauseAway() {
 window.addEventListener('blur', () => {
   clearInput();
   pauseAway();
+  // Behind a dialog that was already open (a win's final score) too.
+  if (paused) audio.suspend();
 });
+window.addEventListener('focus', () => { if (winOnShow()) audio.resume(); });
 
 // ---------- Touch ----------
 const joystick = $('joystick'), thumb = joystick.querySelector('i');
@@ -1497,15 +1518,15 @@ function frame(now) {
   // Behind the final score the picture goes on (the house celebrating a
   // win); the game itself has stopped, like behind any other dialog.
   const finale = paused && activeDialog?.id === 'comeback-final';
-  if (paused && !finale) return;
+  // A cut made as a dialog opens (a comeback's brief) still gets its picture.
+  if (paused && !finale && !reveal) return;
   const dt = Math.min(raw, .1);
 
-  if (!inMenu && !replay && !finale) {
+  if (!inMenu && !replay && !paused) {
     accumulator += dt;
     while (accumulator >= STEP) { sim.step(STEP, movement()); accumulator -= STEP; }
     for (const event of sim.drainEvents()) audio.event(event);
     if (view.takePyro()) audio.event('pyro');
-    audio.setCrowd(view.crowdCheer);
     // A comeback lines up, takes a penalty or ends without a key press.
     if (sim.serial !== seenSerial) syncPlay();
     // The HUD refreshes ten times a second, but a change of phase (the
@@ -1515,7 +1536,7 @@ function frame(now) {
     for (const text of sim.drainNotices()) toast(text);
     showFinal(false);
   }
-  if (replay && replay.playing && !held) {
+  if (replay && replay.playing && !held && !reveal) {
     replay.time = Math.min(replay.duration, replay.time + dt * .5);
     if (replay.time >= replay.duration) setReplayPlaying(false);
   }
@@ -1535,12 +1556,28 @@ function frame(now) {
     $('replay-scrub').value = String(replay.time / replay.duration * 1000);
   }
   // Behind a wipe the old picture stays up until the panel covers the
-  // screen; then the cut. The interface already follows the new state.
-  if (held && performance.now() >= held.until) { held = null; view.firstFrame = true; }
+  // screen; then the cut, and the panel leaves when the new picture is
+  // there. The interface already follows the new state.
+  if (held && (held.covered || performance.now() >= held.until)) {
+    held = null;
+    view.firstFrame = true;
+    // (A fade still waiting for its picture is not left black.)
+    reveal?.show();
+    reveal = { frames: 0, since: performance.now(), wipe: true, show: () => $('wipe').classList.add('out') };
+  }
   // A comeback won is celebrated until the game is left.
   view.celebrate(!inMenu && game()?.over?.result === 'win');
   view.render(held ? held.state || live : state, renderDelta, { menu: inMenu, showArt: showArt && !sim.kick, replay: held ? held.replay : !!replay });
-  graphics.sample(renderDelta * 1000, !inMenu && !replay, ['presnap', 'dead'].includes(sim.phase));
+  // The first frame of the new picture has gone to the GPU; when the GPU has
+  // drawn it (or will not say), what covers it comes off.
+  if (reveal) {
+    if (reveal.frames++ === 0) view.markDrawn();
+    else if (view.drawn || performance.now() - reveal.since > 2000) { const { show } = reveal; reveal = null; show(); }
+  }
+  // The house is heard as it is seen: in the menu and behind a win's final
+  // score too, not only during play.
+  audio.setCrowd(view.crowdCheer);
+  graphics.sample(renderDelta * 1000, !inMenu && !replay && !paused, ['presnap', 'dead'].includes(sim.phase));
   positionMarkers(state);
   updatePassMeter(state, now);
 
@@ -1574,6 +1611,9 @@ document.addEventListener('visibilitychange', () => {
     nextRender = 0;
     accumulator = 0;
     graphics?.reset();
+    // Nothing was paused in the menu, so nothing else would bring its sound
+    // back; nor behind a win's final score.
+    if (!paused || winOnShow()) audio.resume();
     frameId = requestAnimationFrame(frame);
   }
 });
@@ -1598,7 +1638,7 @@ try {
   $('input-device').textContent = isTouch ? 'Touch' : 'Keyboard and mouse';
   frameId = requestAnimationFrame(frame);
   if (debug) {
-    window.footballsim = { sim, view, graphics, start, snap, comeback: startComeback, get paused() { return paused; }, get replay() { return replay; }, get wiping() { return !!held; } };
+    window.footballsim = { sim, view, graphics, start, snap, comeback: startComeback, get paused() { return paused; }, get replay() { return replay; }, get wiping() { return !!held || !!reveal?.wipe; } };
   }
 } catch (error) {
   console.error(error);

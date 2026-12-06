@@ -197,7 +197,7 @@ export class Environment {
     this.time += dt;
     const stadium = this.venue === 'stadium';
     if (camera && !stadium) this.clearView(camera);
-    if (stadium) this.stadium.update(state, dt);
+    if (stadium) this.stadium.update(state, dt, menu);
     this.sky.update(dt);
     const wind = 0.6 + 0.4 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.13 + 1.7);
 

@@ -380,7 +380,11 @@ const MOVING = '#include <dithering_fragment>\ngl_FragColor.a = 0.0;';
 
 // For a material that is not skinned (the ball).
 export function markMoving(material) {
-  material.onBeforeCompile = shader => { shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', MOVING); };
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', MOVING);
+    // In the stadium the roof's shadow falls on the ball as on whoever carries it.
+    applyBowlShade(shader);
+  };
   material.customProgramCacheKey = () => 'moving-' + material.type;
   return material;
 }

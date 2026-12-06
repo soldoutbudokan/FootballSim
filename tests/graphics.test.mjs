@@ -12,6 +12,7 @@ test('high DPI displays respect physical pixel budgets',()=>{for(const p of PROF
 test('sustained overload lowers auto quality; one stall does not',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<180;i++)a.sample(16.67);a.sample(190);assert.equal(a.level,1);for(let i=0;i<210;i++)a.sample(40);assert.equal(a.level,0);});
 test('quality changes wait until a rep boundary',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<200;i++)a.sample(40,true,false);assert.equal(a.level,1);a.sample(40,true,true);assert.equal(a.level,0);});
 test('sustained headroom can raise auto quality',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<1000;i++)a.sample(16.67);assert.equal(a.level,2);});
+test('a tier that did not hold is tried again only after twice as long',()=>{const a=new AdaptiveGraphics(()=>{});const run=(ms,seconds)=>{for(let t=0;t<seconds*1000;t+=ms)a.sample(ms);};run(16.67,15);assert.equal(a.level,2);run(40,7);assert.equal(a.level,1);run(16.67,20);assert.equal(a.level,1,'not after another 12 s of headroom');run(16.67,10);assert.equal(a.level,2);run(40,7);run(16.67,40);assert.equal(a.level,1,'and after a second failure, not for 48 s');});
 test('manual quality cannot be changed by frame rate samples',()=>{const a=new AdaptiveGraphics(()=>{},'ultra');for(let i=0;i<400;i++)a.sample(100);assert.equal(a.profile.id,'ultra');});
 test('paused/menu samples do not downgrade the device',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<300;i++)a.sample(100,false);assert.equal(a.level,1);});
 test('invalid saved graphics choices return to auto',()=>{const a=new AdaptiveGraphics(()=>{},'broken');assert.equal(a.mode,'auto');assert.equal(a.profile.id,'balanced');});
@@ -317,6 +318,17 @@ cameraTest('profiles map onto pipeline settings', () => {
   assert.deepEqual(postSettings({ post: {} }), { msaa: 4, ao: 0, bloom: 0, dof: false, sharpen: true, streak: false, motion: 0, fringe: false });
 });
 
+cameraTest('the HDR target asks for no more samples than the GPU gives a float format', () => {
+  const { msaaSamples } = envModules.post;
+  const gl = counts => ({ RENDERBUFFER: 1, RGBA16F: 2, SAMPLES: 3, getInternalformatParameter: (...args) => (assert.deepEqual(args, [1, 2, 3]), counts) });
+  assert.equal(msaaSamples(gl(new Int32Array([8, 4, 2, 1])), 4), 4);
+  assert.equal(msaaSamples(gl(new Int32Array([2, 1])), 4), 2, 'fewer than the context\'s own limit');
+  assert.equal(msaaSamples(gl(new Int32Array([])), 4), 0, 'none: the target is not multisampled, and is complete');
+  assert.equal(msaaSamples(gl(null), 4), 4, 'a lost context cannot say');
+  assert.equal(msaaSamples(undefined, 4), 4);
+  assert.equal(msaaSamples(gl(new Int32Array([4, 2])), 0), 0);
+});
+
 cameraTest('height fog thickens with distance, thins with height and leaves the play clear', () => {
   const { fogAmount } = envModules.atmosphere;
   for (const [id, p] of allPresets()) {
@@ -460,6 +472,61 @@ cameraTest('the roof\'s shade keeps a share of the sun; helmets mirror the venue
   assert.equal(helmet.envMap, null);
 });
 
+cameraTest('what stands or flies under the roof takes its shade: posts, pylons, the ball, the signs', async () => {
+  const { buildGoalPost, buildPylons } = await import('../dist/js/env/field.js');
+  const { markMoving } = await import('../dist/js/athletes/skin.js');
+  const compiled = material => {
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    material.onBeforeCompile?.(shader);
+    return shader;
+  };
+  const shaded = material => { const shader = compiled(material); return shader.fragmentShader.includes('bowlShade(') && 'bowlSun' in shader.uniforms; };
+  assert.ok(!shaded(new THREE.MeshStandardMaterial()), 'a plain material is not');
+  const parent = new THREE.Group();
+  buildGoalPost(parent, 0, 120, 1);
+  buildPylons(parent, 0);
+  const materials = new Set();
+  parent.traverse(o => { if (o.isMesh) materials.add(o.material); });
+  assert.ok(materials.size >= 4, `post, pad, ribbon and pylon (${materials.size})`);
+  for (const material of materials) assert.ok(shaded(material), `#${material.color.getHexString()} takes the shade`);
+  const ball = compiled(markMoving(new THREE.MeshStandardMaterial()));
+  assert.ok(ball.fragmentShader.includes('bowlShade(') && ball.fragmentShader.includes('gl_FragColor.a = 0.0'), 'the ball is shaded, and still marked as moving');
+  const house = envModules.stadium.buildStadium(new THREE.MeshStandardMaterial());
+  for (const material of [house.suites, house.ribbon, house.screen]) assert.ok(shaded(material), 'glass and signs under the roof');
+  // Smooth glass: a lamp shows in it as a glint, not as a patch of glow.
+  assert.ok(house.suites.roughness <= 0.12);
+});
+
+cameraTest('a score and a tackle are marked once: not again on leaving their replay or the menu', async () => {
+  const { FieldScene } = await import('../dist/js/scene.js');
+  let fountains = 0, turf = 0;
+  const scene = {
+    contact: { mode: '', tackle: null, ballY: 0, jolt: 0, time: 0, scored: false },
+    environment: { venue: 'stadium' }, calm: false, celebrating: false, pyroFired: false,
+    pyro: { fire() { fountains++; }, update() {} }, confetti: { update() {} },
+    debris: { burst() { turf++; }, update() {} },
+    director: { mode: 'game' }, camera: { rotateX() {}, rotateZ() {} },
+  };
+  const draw = (state, { menu = false, replay = false } = {}) => FieldScene.prototype.contacts.call(scene, state, 1 / 60, menu, replay);
+  const run = { phase: 'live', players: [{ id: 'HB', x: 1, z: 108, vx: 0, vz: 3 }], tackle: null, ball: { x: 1, y: 0.9, z: 108 }, carrier: 'HB', result: null };
+  const score = { ...run, phase: 'dead', tackle: { at: 4.2, carrier: 'HB' }, result: { kind: 'touchdown' } };
+  draw(run); draw(score); draw(score);
+  assert.deepEqual([fountains, turf], [1, 1], 'once, as it happens');
+  assert.ok(scene.pyroFired, 'and the fountains are heard');
+  draw(run, { replay: true }); draw(score, { replay: true });
+  assert.deepEqual([fountains, turf], [1, 2], 'the replay shows the tackle again, not the fountains');
+  draw(run, { replay: true });   // scrubbed back to before the tackle, and closed there
+  draw(score);
+  assert.deepEqual([fountains, turf], [1, 2], 'nothing on coming back from the replay');
+  draw(score, { menu: true }); draw(score);
+  assert.deepEqual([fountains, turf], [1, 2], 'nor from the menu');
+  draw({ ...run, phase: 'presnap' }); draw(run); draw(score);
+  assert.deepEqual([fountains, turf], [2, 3], 'the next play has its own');
+  scene.calm = true;
+  draw({ ...run, phase: 'presnap' }); draw(score);
+  assert.equal(fountains, 2, 'none with reduced motion');
+});
+
 cameraTest('a touchdown\'s fountains throw sparks up from their sites, and every spark dies', async () => {
   const { Pyro } = await import('../dist/js/env/debris.js');
   const scene = new THREE.Scene(), pyro = new Pyro(scene);
@@ -532,7 +599,7 @@ cameraTest('a comeback won: confetti falls for twenty seconds, and the house sta
   const shader = { uniforms: {}, vertexShader: points.vertexShader, fragmentShader: points.fragmentShader };
   confetti.points.material.onBeforeCompile(shader);
   assert.equal(shader.uniforms.confettiClock, confetti.clock, 'the pieces fall by one clock, in the shader');
-  assert.ok(shader.vertexShader.includes('size * confettiOut') && shader.fragmentShader.includes('discard'));
+  assert.ok(shader.vertexShader.includes('confettiOut < 0.5 ) gl_Position') && shader.fragmentShader.includes('discard'));
   // Every piece starts under the roof, and is on the grass before the paper is put away.
   const at = confetti.points.geometry.attributes.position, piece = confetti.points.geometry.attributes.piece;
   let last = 0;
@@ -564,6 +631,13 @@ cameraTest('a comeback won: confetti falls for twenty seconds, and the house sta
   house.celebrate(14);
   house.celebrate(0);
   assert.ok(play(score, 4) < 0.2, 'or the game is left');
+  // Behind the title screen nothing is being played: a score left standing
+  // (the simulation's clock has stopped there) does not keep the house up.
+  const left = { phase: 'dead', deadTime: 0.5, result: { kind: 'touchdown', completed: true, firstDown: true, yards: 20 } };
+  for (let t = 0; t < 1.5; t += 1 / 30) house.update(left, 1 / 30);
+  assert.ok(house.cheer > 0.7);
+  for (let t = 0; t < 6; t += 1 / 30) house.update(left, 1 / 30, true);
+  assert.ok(house.cheer < 0.2, `in the menu the house sits (${house.cheer.toFixed(2)})`);
 });
 
 cameraTest('only the title and replay cameras have depth of field, focused beyond the subject', () => {

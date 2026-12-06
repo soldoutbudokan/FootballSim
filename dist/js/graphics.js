@@ -27,12 +27,18 @@ export const PROFILES = [
 export function pixelRatio(w,h,dpr,profile,scale=1) {
   return Math.max(1/Math.max(1,w,h), Math.min(dpr,profile.dpr,Math.sqrt(profile.pixels/Math.max(1,w*h)))*scale);
 }
+// Auto: two slow 2 s windows in a row step down; `patience` fast ones in a row
+// step up (six at first, 12 s). A frame rate capped at the display's cannot
+// show how much is to spare, so a step up is a trial, and one that does not
+// hold costs a hitch and a visible change of picture. Each step down
+// therefore doubles the patience (to five minutes at most): a device between
+// two tiers settles on the lower one instead of going up and down all game.
 export class AdaptiveGraphics {
   constructor(apply,mode='auto') { this.apply=apply; this.select(mode); }
   select(mode) {
     this.mode=['auto',...PROFILES.map(p=>p.id)].includes(mode)?mode:'auto';
     this.level=this.mode==='auto'?1:PROFILES.findIndex(p=>p.id===this.mode);
-    this.scale=1; this.pending=null; this.reset(); this.apply(PROFILES[this.level],this.scale);
+    this.scale=1; this.pending=null; this.patience=6; this.reset(); this.apply(PROFILES[this.level],this.scale);
   }
   reset() { this.warmup=2; this.elapsed=0; this.count=0; this.bad=0; this.good=0; }
   sample(ms,active=true,safeToChange=true) {
@@ -45,11 +51,11 @@ export class AdaptiveGraphics {
       const avg=this.elapsed/this.count;
       this.bad=avg>24?this.bad+1:0; this.good=avg<18?this.good+1:0;
       if(this.bad>=2) this.pending=-1;
-      if(this.good>=6 && this.level<3) this.pending=1;
+      if(this.good>=this.patience && this.level<3) this.pending=1;
       this.elapsed=0;this.count=0;
     }
     if(this.pending!==null&&safeToChange) {
-      if(this.pending<0) { if(this.level>0)this.level--; else this.scale=Math.max(.65,this.scale-.1); }
+      if(this.pending<0) { if(this.level>0)this.level--; else this.scale=Math.max(.65,this.scale-.1); this.patience=Math.min(150,this.patience*2); }
       else if(this.scale<1)this.scale=Math.min(1,this.scale+.1); else this.level=Math.min(3,this.level+1);
       this.pending=null;this.reset();this.apply(PROFILES[this.level],this.scale);
     }

@@ -64,6 +64,9 @@ try {
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await waitFor(() => window.footballsim.sim.phase === 'presnap');
   assert.equal(await visible('#welcome'), false);
+  // Into the game from black: the fade waits for the new picture to be drawn, then runs.
+  const faded = () => { const cut = document.getElementById('cut').classList; return cut.contains('run') && !cut.contains('hold'); };
+  await waitFor(faded);
   assert.equal(await page.locator('#offense').inputValue(), 'random');
   assert.equal(await page.locator('#coverage').inputValue(), 'random');
   assert.equal(await page.locator('#difficulty').inputValue(), 'allpro');
@@ -192,6 +195,8 @@ try {
   assert.equal(await visible('#replay-controls'), false);
   assert.equal(await page.evaluate(() => window.footballsim.replay), null);
   await waitFor(() => !window.footballsim.wiping);
+  // The panel has been sent on its way, off the live picture.
+  assert.equal(await page.evaluate(() => document.getElementById('wipe').classList.contains('out')), true);
 
   // Run play with sprint.
   await page.getByRole('button', { name: 'Call play', exact: true }).click();
@@ -327,9 +332,23 @@ try {
   // Fourth-quarter comeback, from the title menu: a random situation first.
   await page.keyboard.press('Escape');
   await page.locator('#quit-menu').click();
+  await game(() => {
+    const s = window.footballsim.sim, step = s.step;
+    window.stepsSeen = 0;
+    s.step = function (...args) { window.stepsSeen++; return step.apply(this, args); };
+  });
   await page.getByRole('button', { name: 'Comeback', exact: true }).click();
   assert.equal(await visible('#comeback-brief'), true);
   assert.equal(await sim('config.mode'), 'comeback');
+  // The cut into the game is made behind the brief: the picture comes up
+  // from black there too, with the game itself stopped; then nothing more is drawn.
+  await waitFor(faded);
+  assert.equal(await game(() => window.footballsim.paused), true);
+  const behindBrief = await game(() => window.footballsim.view.renderer.info.render.frame);
+  await page.waitForTimeout(300);
+  assert.equal(await game(() => window.footballsim.view.renderer.info.render.frame), behindBrief);
+  assert.equal(await game(() => window.stepsSeen), 0, 'no simulation step behind the brief');
+  await game(() => { delete window.footballsim.sim.step; });
   const random = await sim('game.scenario');
   assert.equal(await page.locator('#brief-need').innerText(), needText(random.deficit));
   assert.equal(Number(await page.locator('#brief-them').innerText()) - Number(await page.locator('#brief-us').innerText()), random.deficit);
@@ -430,6 +449,7 @@ try {
   // The main menu leaves the comeback for the practice format it came from, and the party.
   await page.locator('#final-menu').click();
   assert.equal(await visible('#welcome'), true);
+  await waitFor(faded);
   await waitFor(() => !window.footballsim.view.celebrating && !window.footballsim.view.confetti.falling);
   assert.equal(await sim('config.mode'), 'reps');
   assert.equal(await sim('game'), null);

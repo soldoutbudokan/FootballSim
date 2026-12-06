@@ -38,7 +38,10 @@ export const STADIUM = {
 
 const SEAT = 0.55;        // yards per seat along a row
 const ROW = 0.9;          // yards per row, front to back
-const SEGMENT_U = 512;    // each side and corner numbers its seats from here
+// Each side and corner numbers its seats from a multiple of this. Only the
+// crowd's strips: a textured strip counts from 0, where a float still
+// resolves the texels of a 2048-pixel map.
+const SEGMENT_U = 512;
 
 // The wall's line, sampled round the bowl (east side first, toward scene +z).
 // A sample: the point on the wall, the outward normal, which of the eight
@@ -96,7 +99,7 @@ class Loft {
         for (const [point, v, k] of [[a, v0, 0], [b, v1, 1]]) {
           this.position.push(s.x + s.nx * point[0], point[1], s.z + s.nz * point[0]);
           this.normal.push(-s.nx * dy / length, dd / length, -s.nz * dy / length);
-          this.uv.push(s.seg * SEGMENT_U + along / uScale, v);
+          this.uv.push((info ? s.seg * SEGMENT_U : 0) + along / uScale, v);
           if (info) this.info.push(info[k], info[2], -s.nx, -s.nz);
         }
       }
@@ -382,7 +385,8 @@ function drawBoard(c, w, h, info) {
 }
 
 function sign(texture, intensity) {
-  return new THREE.MeshStandardMaterial({ color: '#000000', roughness: 0.5, metalness: 0, emissive: '#ffffff', emissiveMap: texture, emissiveIntensity: intensity });
+  // Lit from inside; what the sun adds is its glint, which the roof's shadow takes away.
+  return bowlShaded(new THREE.MeshStandardMaterial({ color: '#000000', roughness: 0.5, metalness: 0, emissive: '#ffffff', emissiveMap: texture, emissiveIntensity: intensity }));
 }
 
 // --- the sidelines --------------------------------------------------------------
@@ -603,8 +607,10 @@ export function buildStadium(lens) {
   // The field wall, the suites and the ribbon board.
   const wall = bowlShaded(new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.75, metalness: 0 }));
   group.add(new Loft(samples).strip([0, 0], [0, S.wall], { uScale: 32, v0: 0, v1: 1, dRef: 0 }).mesh(wall, 'stadium:wall'));
+  // Smooth enough that a lamp bank or the low sun shows in the glass as a
+  // glint; any rougher and each one spreads into a patch of glow.
   const suites = sign(suiteTexture(), 0.25);
-  suites.roughness = 0.15;
+  suites.roughness = 0.1;
   suites.metalness = 0.6;
   suites.color.set('#1a222c');
   group.add(new Loft(samples).strip([e1[0], e1[1]], [e1[0], 17], { uScale: 24, v0: 0, v1: 1 }).mesh(suites, 'stadium:suites'));
@@ -703,10 +709,11 @@ export function buildStadium(lens) {
 
     // The house follows the play: it stirs at the snap, rises as a pass goes
     // up and gets to its feet for a first down or a score, which the ribbon
-    // announces.
-    update(state, dt) {
-      const u = crowd.userData.uniforms, r = state.phase === 'dead' ? state.result : null;
-      let want = state.phase === 'air' ? 0.45 : state.phase === 'live' ? 0.25 : 0.12;
+    // announces. Behind the title screen (`menu`) nothing is being played:
+    // the house sits, whatever the last play was.
+    update(state, dt, menu = false) {
+      const u = crowd.userData.uniforms, r = !menu && state.phase === 'dead' ? state.result : null;
+      let want = menu ? 0.12 : state.phase === 'air' ? 0.45 : state.phase === 'live' ? 0.25 : 0.12;
       const score = r && (r.kind === 'touchdown' || r.kind === 'fieldgoal');
       if (r) {
         const good = score ? 1 : r.firstDown ? 0.85 : r.completed && r.yards > 3 ? 0.5 : 0.1;

@@ -54,12 +54,14 @@ kbd {
 /* Legibility shading over the 3D view: a left wash on the title screen, a light top and bottom band in game. */
 .shade { position: absolute; inset: 0; pointer-events: none; transition: opacity .4s; }
 .cut { position: absolute; inset: 0; pointer-events: none; background: #05090f; opacity: 0; }
+/* Black until the new picture has been drawn (.hold), then the fade (app.js: cut). */
+.cut.hold { opacity: 1; }
 .cut.run { animation: cut-up .45s ease-out; }
 @keyframes cut-up { from { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .cut.run { animation: none; } }
-/* The replay wipe: the club's panel crosses the picture, and the cut happens under it (app.js: wipe).
-   The panel is wider than the screen by its slant at each side; it covers the whole picture from about
-   0.24 s to 0.41 s of its pass, and the cut is at 0.3 s. */
+@media (prefers-reduced-motion: reduce) { .cut.hold { opacity: 0; } .cut.run { animation: none; } }
+/* The replay wipe: the club's panel comes across and stops over the picture, the cut happens under it,
+   and it leaves (.out) once the new picture has been drawn (app.js: wipe). The panel is wider than the
+   screen by its slant at each side, so at rest it covers the whole picture. */
 .wipe { --slant: -14deg; --upright: 14deg; position: absolute; inset: 0; pointer-events: none; overflow: hidden; visibility: hidden; }
 .wipe.run { visibility: visible; }
 .wipe-slab {
@@ -70,17 +72,14 @@ kbd {
     linear-gradient(90deg, var(--navy-deep), var(--navy-raised) 50%, var(--navy-deep));
   transform: translateX(-100%) skewX(var(--slant));
 }
-.wipe.run .wipe-slab { animation: wipe-pass .7s linear both; }
+.wipe.run .wipe-slab { animation: wipe-in .3s cubic-bezier(.25, .6, .35, 1) both; }
+.wipe.run.out .wipe-slab { animation: wipe-out .36s cubic-bezier(.65, 0, .75, .4) both; }
 .wipe-mark { width: min(30vh, 24vw); transform: skewX(var(--upright)); filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .35)); }
-@keyframes wipe-pass {
-  0% { transform: translateX(-100%) skewX(var(--slant)); animation-timing-function: cubic-bezier(.25, .6, .35, 1); }
-  37% { transform: translateX(-2.5%) skewX(var(--slant)); animation-timing-function: linear; }
-  55% { transform: translateX(2.5%) skewX(var(--slant)); animation-timing-function: cubic-bezier(.65, 0, .75, .4); }
-  100% { transform: translateX(100%) skewX(var(--slant)); }
-}
+@keyframes wipe-in { from { transform: translateX(-100%) skewX(var(--slant)); } to { transform: translateX(0) skewX(var(--slant)); } }
+@keyframes wipe-out { from { transform: translateX(0) skewX(var(--slant)); } to { transform: translateX(100%) skewX(var(--slant)); } }
 /* A tall screen: less slant, so the same panel still covers it. */
 @media (orientation: portrait) { .wipe { --slant: -5deg; --upright: 5deg; } .wipe-mark { width: 34vw; } }
-@media (prefers-reduced-motion: reduce) { .wipe.run { visibility: hidden; } .wipe.run .wipe-slab { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .wipe.run { visibility: hidden; } .wipe.run .wipe-slab, .wipe.run.out .wipe-slab { animation: none; } }
 .in-menu .shade { background: linear-gradient(90deg, rgba(9, 26, 45, .9) 0%, rgba(9, 26, 45, .66) 30%, rgba(9, 26, 45, 0) 58%), linear-gradient(0deg, rgba(9, 26, 45, .7) 0%, rgba(9, 26, 45, 0) 22%); }
 .in-game .shade { background: linear-gradient(180deg, rgba(9, 26, 45, .4) 0%, rgba(9, 26, 45, 0) 16%, rgba(9, 26, 45, 0) 74%, rgba(9, 26, 45, .5) 100%); }
 

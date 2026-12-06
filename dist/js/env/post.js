@@ -409,6 +409,18 @@ export function postSettings(profile) {
   };
 }
 
+// The most samples, up to `wanted`, that this GPU gives a multisampled
+// half-float target. The context's own limit (MAX_SAMPLES) is for formats in
+// general; a float format may take fewer, or none, and a target asked for
+// more than that is incomplete: a black picture, not an error on screen.
+export function msaaSamples(gl, wanted) {
+  const counts = typeof gl?.getInternalformatParameter === 'function' ? gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) : null;
+  if (!counts) return wanted;
+  let most = 0;
+  for (const count of counts) if (count <= wanted && count > most) most = count;
+  return most;
+}
+
 export class PostPipeline {
   // True when the renderer can draw to the half-float targets the pipeline needs.
   static supported(renderer) {
@@ -483,7 +495,7 @@ export class PostPipeline {
     this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
-      samples: Math.min(settings.msaa, this.renderer.capabilities.maxSamples || 0),
+      samples: msaaSamples(this.renderer.getContext?.(), Math.min(settings.msaa, this.renderer.capabilities.maxSamples || 0)),
       depthBuffer: true, stencilBuffer: false,
       depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
     });

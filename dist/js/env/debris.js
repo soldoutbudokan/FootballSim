@@ -256,7 +256,9 @@ export class Confetti {
           vPaper = vec2(since * (1.1 + 2.0 * fract(piece.w * 7.0)) + piece.w * 12.0, abs(flip));
           vColor.rgb *= 0.55 + 0.45 * step(0.0, flip) * abs(flip);
         `)
-        .replace(CONFETTI_PATCH.vertex[1], 'gl_PointSize = size * confettiOut;');
+        // A piece that is not out is put outside the view (a point of no
+        // size is undefined in WebGL: some drivers draw one pixel).
+        .replace(CONFETTI_PATCH.vertex[1], CONFETTI_PATCH.vertex[1] + '\n\tif ( confettiOut < 0.5 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );');
       shader.fragmentShader = 'varying vec2 vPaper;\n' + shader.fragmentShader
         .replace(CONFETTI_PATCH.fragment[0], /* glsl */`
           vec2 paper = gl_PointCoord - 0.5;

@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
-import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ, standard } from './common.js';
-import { applyBowlShade } from './bowl.js';
+import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ } from './common.js';
+import { applyBowlShade, bowlShaded } from './bowl.js';
 import { CLUB, drawMark, fitText, lettering, letteredTexture } from './club.js';
 
 // The playing surfaces: one large natural-grass ground whose shader paints the
@@ -488,8 +488,16 @@ export function buildGround(parent, material, radius) {
 // ---------------------------------------------------------------------------
 // Goal posts and pylons
 
-const POST_YELLOW = () => standard('#e9c22a', 0.45, 0.2);
-const PAD_NAVY = () => standard('#13263b', 0.85, 0);
+// The posts and pylons stand in the stadium too, where the roof's shadow
+// falls on them: their materials are their own, not the shared cache's.
+const shadedMaterials = new Map();
+function shaded(color, roughness, metalness = 0, extra = {}) {
+  const key = JSON.stringify([color, roughness, metalness, extra]);
+  if (!shadedMaterials.has(key)) shadedMaterials.set(key, bowlShaded(new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra })));
+  return shadedMaterials.get(key);
+}
+const POST_YELLOW = () => shaded('#e9c22a', 0.45, 0.2);
+const PAD_NAVY = () => shaded('#13263b', 0.85, 0);
 
 // NFL gooseneck goal post on the end line at simulation z = `endZ`; `back`
 // is +1 when the post base stands beyond z = 120 and -1 beyond z = 0.
@@ -514,7 +522,7 @@ export function buildGoalPost(parent, centerX, endZ, back) {
   batch.build(parent);
   // Wind ribbons on top of each upright (animated by the environment).
   const ribbons = [];
-  const ribbonMaterial = standard('#e8742c', 0.8, 0, { side: THREE.DoubleSide });
+  const ribbonMaterial = shaded('#e8742c', 0.8, 0, { side: THREE.DoubleSide });
   for (const s of [-1, 1]) {
     const geometry = new THREE.PlaneGeometry(1.15, 0.11, 6, 1);
     geometry.translate(0.575, 0, 0);
@@ -532,7 +540,7 @@ export function buildGoalPost(parent, centerX, endZ, back) {
 // on each end line in line with the hashes.
 export function buildPylons(parent, centerX) {
   const batch = new StaticBatch('pylons');
-  const orange = standard('#ff6a1f', 0.62, 0);
+  const orange = shaded('#ff6a1f', 0.62, 0);
   const s = 0.111, h = 0.5, hw = FIELD.halfWidth;
   for (const z of [0, 10, 110, 120]) {
     const out = z === 0 || z === 10 ? -1 : 1;
