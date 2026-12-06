@@ -273,14 +273,16 @@ test('the performance tier draws without post-processing; each tier above adds p
   for (let i = 1; i < PROFILES.length; i++) {
     const post = PROFILES[i].post, id = PROFILES[i].id;
     assert.ok(post && typeof post === 'object', `${id} uses the post pipeline`);
-    for (const key of ['msaa', 'bloom', 'ao', 'dof']) assert.ok(key in post, `${id}.post has ${key}`);
+    for (const key of ['msaa', 'bloom', 'ao', 'dof', 'sharpen', 'streak', 'motion', 'fringe']) assert.ok(key in post, `${id}.post has ${key}`);
     assert.ok([0, 2, 4, 8].includes(post.msaa), `${id} msaa is a sample count`);
     assert.ok(post.bloom >= 2 && post.bloom <= 7, `${id} bloom pyramid depth`);
     assert.ok(post.ao >= 0 && post.ao <= 16, `${id} ambient-occlusion samples`);
+    assert.ok(post.motion >= 0 && post.motion <= 16, `${id} motion-blur taps`);
+    assert.ok(!post.streak || post.bloom >= 3, `${id}: the lens streak is drawn from the bloom pyramid`);
     if (i > 1) {
       const lower = PROFILES[i - 1].post;
-      for (const key of ['msaa', 'bloom', 'ao']) assert.ok(post[key] >= lower[key], `${id} ${key} is not below the tier under it`);
-      assert.ok(post.dof || !lower.dof, `${id} keeps depth of field`);
+      for (const key of ['msaa', 'bloom', 'ao', 'motion']) assert.ok(post[key] >= lower[key], `${id} ${key} is not below the tier under it`);
+      for (const key of ['dof', 'sharpen', 'streak', 'fringe']) assert.ok(post[key] || !lower[key], `${id} keeps ${key}`);
     }
   }
   // The default (auto starts on Balanced, which is also what CI renders in
@@ -288,6 +290,9 @@ test('the performance tier draws without post-processing; each tier above adds p
   const balanced = PROFILES[1].post;
   assert.equal(balanced.ao, 0);
   assert.equal(balanced.dof, false);
+  assert.equal(balanced.motion, 0);
+  assert.equal(balanced.fringe, false);
+  assert.ok(PROFILES[2].post.motion > 0, 'high has camera motion blur');
   assert.ok(PROFILES[2].post.ao > 0, 'high has ambient occlusion');
 });
 
@@ -302,7 +307,7 @@ cameraTest('profiles map onto pipeline settings', () => {
   assert.equal(postSettings(PROFILES[0]), null);
   assert.equal(postSettings({}), null, 'a profile without the field draws directly');
   for (const p of PROFILES.slice(1)) assert.deepEqual(postSettings(p), p.post);
-  assert.deepEqual(postSettings({ post: {} }), { msaa: 4, ao: 0, bloom: 0, dof: false });
+  assert.deepEqual(postSettings({ post: {} }), { msaa: 4, ao: 0, bloom: 0, dof: false, sharpen: true, streak: false, motion: 0, fringe: false });
 });
 
 cameraTest('height fog thickens with distance, thins with height and leaves the play clear', () => {
@@ -318,15 +323,19 @@ cameraTest('height fog thickens with distance, thins with height and leaves the 
   }
 });
 
-cameraTest('every lighting preset carries a restrained grade', () => {
+cameraTest('every lighting preset carries a broadcast grade that stays inside its bounds', () => {
   const { PRESETS } = envModules.lighting;
   const luma = hex => { const c = new THREE.Color(hex); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; };
   for (const [id, p] of Object.entries(PRESETS)) {
     const g = p.grade;
     assert.ok(g, `${id} has a grade`);
-    assert.ok(g.contrast >= 1 && g.contrast <= 1.12, `${id}: contrast ${g.contrast}`);
-    assert.ok(g.saturation >= 0.85 && g.saturation <= 1.02, `${id}: saturation ${g.saturation}`);
-    assert.ok(g.vignette >= 0 && g.vignette <= 0.3, `${id}: vignette ${g.vignette}`);
+    // Contrast is the slope of an S-curve at mid grey (1 to 1.5); it never clips.
+    assert.ok(g.contrast >= 1 && g.contrast <= 1.3, `${id}: contrast ${g.contrast}`);
+    assert.ok(g.saturation >= 0.9 && g.saturation <= 1.1, `${id}: saturation ${g.saturation}`);
+    assert.ok(g.vibrance >= 0 && g.vibrance <= 0.35, `${id}: vibrance ${g.vibrance}`);
+    assert.ok(g.sharpen >= 0 && g.sharpen <= 0.8, `${id}: sharpen ${g.sharpen}`);
+    assert.ok(g.streak >= 0 && g.streak <= 0.4, `${id}: streak ${g.streak}`);
+    assert.ok(g.vignette >= 0 && g.vignette <= 0.32, `${id}: vignette ${g.vignette}`);
     assert.ok(g.grain >= 0 && g.grain <= 0.025, `${id}: grain ${g.grain}`);
     assert.ok(g.bloom >= 0 && g.bloom <= 0.3, `${id}: bloom ${g.bloom}`);
     assert.ok(g.ao > 0 && g.ao <= 1, `${id}: occlusion ${g.ao}`);

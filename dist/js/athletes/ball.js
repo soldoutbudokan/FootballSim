@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { football, footballLaces, BALL } from './geometry.js';
 import { smoothstep } from './math.js';
+import { markMoving } from './skin.js';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const SNAP_TIME = 0.3;       // shotgun snap flight, seconds after the snap
@@ -14,8 +15,8 @@ export class Football {
   constructor(scene, materials) {
     this.group = new THREE.Group();
     this.group.name = 'athletes:ball';
-    const body = new THREE.Mesh(football(), materials.leather);
-    const laces = new THREE.Mesh(footballLaces(), materials.laces);
+    const body = new THREE.Mesh(football(), markMoving(materials.leather));
+    const laces = new THREE.Mesh(footballLaces(), markMoving(materials.laces));
     body.castShadow = laces.castShadow = true;
     body.receiveShadow = true;
     this.group.add(body, laces);

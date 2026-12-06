@@ -7,14 +7,22 @@ import * as THREE from '../../vendor/three.module.js';
 //      depth-aware separable blur),
 //   2. bloom of what is brighter than paper white (helmet glints, lamp lenses,
 //      the sun) through a small downsample / upsample pyramid,
-//   3. depth of field for the replay and title cameras (far field only),
-//   4. one composite pass: occlusion, bloom, exposure, ACES filmic tone
-//      mapping (the curve the renderer itself uses on the Performance tier), a
-//      restrained per-lighting grade, vignette, sRGB encoding and a little
-//      grain that also dithers away banding.
-// Anti-aliasing is the scene target's multisampling; nothing after it blurs
-// the image, so jersey numbers and field paint stay as sharp as they were.
-// Everything is written here as compact passes; no third-party code.
+//      and from the same pyramid a long horizontal lens streak across the
+//      hottest sources (lamps, the low sun, a glint on a helmet),
+//   3. camera motion blur (High and Ultra): every pixel of the still world is
+//      smeared along the path it took across the frame since the last one,
+//      found by reprojecting its depth with the previous camera. Athletes and
+//      the ball mark themselves in the scene target's alpha (0) and are left
+//      out, so a runner the camera tracks stays sharp over streaking grass,
+//   4. depth of field for the replay and title cameras (far field only),
+//   5. one composite pass: a luminance sharpen, a trace of lateral colour at
+//      the frame edge on the cinematic cameras, occlusion, bloom and streak,
+//      exposure, ACES filmic tone mapping (the curve the renderer itself uses
+//      on the Performance tier), the per-lighting grade (split toning, an
+//      S-curve, saturation and vibrance), vignette, sRGB encoding and a
+//      little grain that also dithers away banding.
+// Anti-aliasing is the scene target's multisampling. Everything is written
+// here as compact passes; no third-party code.
 
 const VERTEX = /* glsl */`
 varying vec2 vUv;
@@ -164,6 +172,66 @@ void main() {
   gl_FragColor = vec4(texture2D(tBase, vUv).rgb + up * 0.25 * spread, 1.0);
 }`;
 
+// Lens streak: three horizontal passes, each wider than the last. The first
+// reads the bloom prefilter at half resolution and keeps only its hot cores
+// (a lamp, the sun, a glint), so a white jersey in sunlight blooms but does
+// not streak; the next two draw those cores out across the frame.
+const STREAK_FRAGMENT = /* glsl */`
+uniform sampler2D tColor;
+uniform vec2 texel;       // one texel of the source, times the tap spacing
+uniform float floorLevel; // luminance below which nothing streaks (first pass)
+varying vec2 vUv;
+vec3 hot(vec2 uv) {
+  vec3 c = texture2D(tColor, uv).rgb;
+  float l = max(c.r, max(c.g, c.b));
+  return c * smoothstep(floorLevel, floorLevel * 3.0 + 0.001, l);
+}
+void main() {
+  vec3 sum = hot(vUv) * 0.2;
+  float total = 0.2;
+  for (int i = 1; i <= 6; i++) {
+    float w = 0.2 * exp(-0.5 * float(i));
+    vec2 d = vec2(texel.x * float(i), 0.0);
+    sum += (hot(vUv + d) + hot(vUv - d)) * w;
+    total += 2.0 * w;
+  }
+  gl_FragColor = vec4(sum / total, 1.0);
+}`;
+
+// Camera motion blur. The scene target's alpha is 1 on the still world and 0
+// on what moves by itself (athletes, the ball): those neither blur nor bleed
+// into the grass behind them.
+const MOTION_FRAGMENT = /* glsl */`
+uniform sampler2D tColor;
+uniform sampler2D tDepth;
+uniform mat4 reproject;   // this frame's clip space -> the last frame's
+uniform float shutter;    // share of the frame-to-frame path that is exposed
+uniform vec2 maxBlur;     // longest blur, in uv
+varying vec2 vUv;
+void main() {
+  vec4 centre = texture2D(tColor, vUv);
+  float still = clamp(centre.a, 0.0, 1.0);
+  vec4 clip = vec4(vUv * 2.0 - 1.0, textureLod(tDepth, vUv, 0.0).x * 2.0 - 1.0, 1.0);
+  vec4 before = reproject * clip;
+  vec2 path = (vUv - (before.xy / before.w * 0.5 + 0.5)) * shutter;
+  // An ellipse of at most maxBlur: the limit is in pixels on both axes.
+  vec2 scaled = path / maxBlur;
+  float over = length(scaled);
+  if (over > 1.0) path /= over;
+  if (still < 0.02 || before.w <= 0.0 || over < 0.03) { gl_FragColor = centre; return; }
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  vec3 sum = centre.rgb;
+  float weight = 1.0;
+  for (int i = 0; i < MOTION_SAMPLES; i++) {
+    float t = (float(i) + 0.5 + jitter) / float(MOTION_SAMPLES) - 0.5;
+    vec4 tap = texture2D(tColor, vUv + path * t);
+    float w = clamp(tap.a, 0.0, 1.0);
+    sum += min(tap.rgb, vec3(16.0)) * w;
+    weight += w;
+  }
+  gl_FragColor = vec4(mix(centre.rgb, sum / weight, still), centre.a);
+}`;
+
 // Depth of field, far field only: a 12-tap disc at half resolution whose
 // radius follows the circle of confusion. Taps nearer than the focal plane do
 // not bleed onto the background.
@@ -197,13 +265,19 @@ const COMPOSITE_FRAGMENT = /* glsl */`
 uniform sampler2D tColor;
 uniform sampler2D tAo;
 uniform sampler2D tBloom;
+uniform sampler2D tStreak;
 uniform sampler2D tDof;
+uniform vec2 texel;
 uniform float exposure;
 uniform float aoStrength;
 uniform vec2 aoOffset;
 uniform float bloomStrength;
+uniform vec3 streakTint;
+uniform float sharpen;
+uniform float fringe;
 uniform float contrast;
 uniform float saturation;
+uniform float vibrance;
 uniform vec3 shadowTint;
 uniform vec3 highlightTint;
 uniform float vignette;
@@ -233,8 +307,27 @@ float hash(vec2 p) {
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
+float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec3 color = texture2D(tColor, vUv).rgb;
+#ifdef USE_SHARPEN
+  // Unsharp mask on luminance, in a compressed range so that a lamp or a
+  // glint does not ring, and bounded so that a white line on dark grass
+  // gains an edge, not a halo. The colour keeps its hue: only its level moves.
+  vec3 around = texture2D(tColor, vUv + vec2(texel.x, 0.0)).rgb + texture2D(tColor, vUv - vec2(texel.x, 0.0)).rgb
+              + texture2D(tColor, vUv + vec2(0.0, texel.y)).rgb + texture2D(tColor, vUv - vec2(0.0, texel.y)).rgb;
+  float lc = lumaOf(color) * exposure, la = lumaOf(around) * 0.25 * exposure;
+  float tc = lc / (1.0 + lc), ta = la / (1.0 + la);
+  float sharper = clamp(tc + clamp((tc - ta) * sharpen, -0.06, 0.06), 0.0, 0.985);
+  color *= (sharper / (1.0 - sharper)) / max(lc, 1e-4);
+#endif
+#ifdef USE_FRINGE
+  // Lateral colour: red and blue part company toward the corners.
+  vec2 fromCentre = vUv - 0.5;
+  vec2 shift = fromCentre * dot(fromCentre, fromCentre) * fringe;
+  color.r = mix(color.r, texture2D(tColor, vUv - shift).r, 0.85);
+  color.b = mix(color.b, texture2D(tColor, vUv + shift).b, 0.85);
+#endif
 #ifdef USE_DOF
   vec4 dof = texture2D(tDof, vUv);
   color = mix(color, dof.rgb, smoothstep(0.05, 0.6, dof.a));
@@ -249,16 +342,22 @@ void main() {
 #ifdef USE_BLOOM
   color += texture2D(tBloom, vUv).rgb * bloomStrength;
 #endif
+#ifdef USE_STREAK
+  color += texture2D(tStreak, vUv).rgb * streakTint;
+#endif
   color = acesFilmic(color);
 
-  // Grade, display-referred: split toning by luminance, contrast about mid
-  // grey, then saturation.
-  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  // Grade, display-referred: split toning by luminance, an S-curve about mid
+  // grey whose slope there is \`contrast\` (it never clips: black stays black
+  // and white white), then saturation, with vibrance lifting the duller
+  // colours more than the vivid ones.
+  float luma = lumaOf(color);
   color *= mix(shadowTint, highlightTint, smoothstep(0.0, 0.75, luma));
   color = toSrgb(color);
-  color = (color - 0.46) * contrast + 0.46;
+  color = mix(color, color * color * (3.0 - 2.0 * color), clamp((contrast - 1.0) * 2.0, 0.0, 1.0));
   float l2 = dot(color, vec3(0.299, 0.587, 0.114));
-  color = mix(vec3(l2), color, saturation);
+  float vivid = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+  color = mix(vec3(l2), color, saturation + vibrance * (1.0 - vivid));
 
   vec2 q = (vUv - 0.5) * vec2(min(aspect, 1.9) / 1.6, 1.0);
   color *= 1.0 - vignette * smoothstep(0.35, 1.05, length(q) * 1.25);
@@ -268,7 +367,18 @@ void main() {
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }`;
 
-const NEUTRAL_GRADE = { contrast: 1, saturation: 1, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1 };
+const NEUTRAL_GRADE = { contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
+// The longest motion blur, in pixels of a 900-pixel-high frame, and the
+// exposure the blur is normalised to (a 180 degree shutter at 60 fps), so the
+// streak is as long at 30 fps as at 60.
+const MOTION = { maxPixels: 22, shutterTime: 1 / 120 };
+// What streaks: only what the bloom prefilter left brighter than this, in
+// units of paper white.
+const STREAK_FLOOR = 1.6;
+// Lateral colour at the corners of the title and replay lenses: about two
+// pixels of a 1600-pixel-wide frame, nothing at its centre.
+const FRINGE = 0.0035;
+const _position = new THREE.Vector3(), _forward = new THREE.Vector3();
 
 function material(fragmentShader, uniforms, defines = {}) {
   return new THREE.ShaderMaterial({
@@ -292,6 +402,10 @@ export function postSettings(profile) {
   if (!post) return null;
   return {
     msaa: post.msaa ?? 4, ao: post.ao ?? 0, bloom: post.bloom ?? 0, dof: !!post.dof,
+    // sharpen and streak are cheap and on wherever the pipeline is; motion is
+    // the number of taps of the camera motion blur (0: off); fringe is the
+    // lateral colour of the title and replay lenses.
+    sharpen: post.sharpen !== false, streak: !!post.streak, motion: post.motion ?? 0, fringe: !!post.fringe,
   };
 }
 
@@ -313,6 +427,16 @@ export class PostPipeline {
     this.bloomDown = [];
     this.bloomUp = [];
     this.dofTarget = null;
+    this.streakTargets = null;
+    this.motionTarget = null;
+    this.variant = '';
+    // The camera of the frame before, for the motion blur.
+    this.viewProjection = new THREE.Matrix4();
+    this.previousViewProjection = new THREE.Matrix4();
+    this.previousPosition = new THREE.Vector3();
+    this.previousForward = new THREE.Vector3();
+    this.previousFov = 0;
+    this.hasPrevious = false;
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -329,11 +453,18 @@ export class PostPipeline {
     this.prefilterMaterial = material(BLOOM_PREFILTER_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, exposure: { value: 1 } });
     this.downMaterial = material(DOWNSAMPLE_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() } });
     this.upMaterial = material(UPSAMPLE_FRAGMENT, { tColor: { value: null }, tBase: { value: null }, texel: { value: new THREE.Vector2() }, spread: { value: 1 } });
+    this.streakMaterial = material(STREAK_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, floorLevel: { value: 0 } });
+    this.motionMaterial = material(MOTION_FRAGMENT, {
+      tColor: { value: null }, tDepth: { value: null }, reproject: { value: new THREE.Matrix4() },
+      shutter: { value: 0.5 }, maxBlur: { value: new THREE.Vector2() },
+    }, { MOTION_SAMPLES: 8 });
     this.dofMaterial = material(DOF_FRAGMENT, { ...depth(), tColor: { value: null }, texel: { value: new THREE.Vector2() }, focus: { value: 20 }, range: { value: 60 }, maxBlur: { value: 5 } });
     this.compositeMaterial = material(COMPOSITE_FRAGMENT, {
-      tColor: { value: null }, tAo: { value: null }, tBloom: { value: null }, tDof: { value: null },
+      tColor: { value: null }, tAo: { value: null }, tBloom: { value: null }, tStreak: { value: null }, tDof: { value: null },
+      texel: { value: new THREE.Vector2() },
       exposure: { value: 1 }, aoStrength: { value: 1 }, aoOffset: { value: new THREE.Vector2() }, bloomStrength: { value: 0 },
-      contrast: { value: 1 }, saturation: { value: 1 },
+      streakTint: { value: new THREE.Color(0, 0, 0) }, sharpen: { value: 0 }, fringe: { value: 0 },
+      contrast: { value: 1 }, saturation: { value: 1 }, vibrance: { value: 0 },
       shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) },
       vignette: { value: 0 }, grain: { value: 0 }, time: { value: 0 }, aspect: { value: 1 },
     });
@@ -368,11 +499,16 @@ export class PostPipeline {
       if (i < settings.bloom - 1) this.bloomUp.push(colorTarget(THREE.HalfFloatType));
     }
     if (settings.dof) this.dofTarget = colorTarget(THREE.HalfFloatType);
-    this.compositeMaterial.defines = {};
-    if (settings.ao) this.compositeMaterial.defines.USE_AO = '';
-    if (settings.bloom) this.compositeMaterial.defines.USE_BLOOM = '';
-    this.compositeMaterial.needsUpdate = true;
-    this.dofActive = false;
+    if (settings.streak && settings.bloom) this.streakTargets = [colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType)];
+    if (settings.motion) {
+      this.motionTarget = colorTarget(THREE.HalfFloatType);
+      if (this.motionMaterial.defines.MOTION_SAMPLES !== settings.motion) {
+        this.motionMaterial.defines.MOTION_SAMPLES = settings.motion;
+        this.motionMaterial.needsUpdate = true;
+      }
+    }
+    this.hasPrevious = false;
+    this.variant = null;
     this.applySize();
   }
 
@@ -398,14 +534,44 @@ export class PostPipeline {
       if (this.bloomUp[i]) this.bloomUp[i].setSize(bw, bh);
     }
     if (this.dofTarget) this.dofTarget.setSize(half(w), half(h));
+    if (this.motionTarget) this.motionTarget.setSize(w, h);
+    if (this.streakTargets) {
+      const qw = half(half(w)), qh = half(half(h));
+      this.streakTargets[0].setSize(qw, qh);
+      this.streakTargets[1].setSize(half(qw), half(qh));
+      this.streakTargets[2].setSize(half(qw), half(qh));
+    }
   }
 
-  // Per-lighting look: { contrast, saturation, shadows, highlights, vignette, grain, bloom, ao }.
+  // The composite's compile-time switches. Each combination is compiled once
+  // and kept by the renderer, so going in and out of a replay costs nothing
+  // after the first time.
+  setVariant({ dof, streak, fringe }) {
+    const s = this.settings;
+    const defines = {};
+    if (s.ao) defines.USE_AO = '';
+    if (s.bloom) defines.USE_BLOOM = '';
+    if (s.sharpen) defines.USE_SHARPEN = '';
+    if (streak) defines.USE_STREAK = '';
+    if (dof) defines.USE_DOF = '';
+    if (fringe) defines.USE_FRINGE = '';
+    const key = Object.keys(defines).join();
+    if (key === this.variant) return;
+    this.variant = key;
+    this.compositeMaterial.defines = defines;
+    this.compositeMaterial.needsUpdate = true;
+  }
+
+  // Per-lighting look: { contrast, saturation, vibrance, shadows, highlights,
+  // vignette, grain, bloom, ao, sharpen, streak, streakTint }.
   setGrade(grade) {
     this.grade = { ...NEUTRAL_GRADE, ...grade };
     const u = this.compositeMaterial.uniforms, g = this.grade;
     u.contrast.value = g.contrast;
     u.saturation.value = g.saturation;
+    u.vibrance.value = g.vibrance;
+    u.sharpen.value = g.sharpen;
+    u.streakTint.value.set(g.streakTint).multiplyScalar(g.streak);
     u.shadowTint.value.set(g.shadows);
     u.highlightTint.value.set(g.highlights);
     u.vignette.value = g.vignette;
@@ -420,8 +586,10 @@ export class PostPipeline {
     this.renderer.render(this.quadScene, this.quadCamera);
   }
 
-  // Renders one frame. `dof`: { focus, range (yards), blur (pixels of a 900-pixel-high frame) }, or null.
-  render(scene, camera, dt = 0, { dof = null } = {}) {
+  // Renders one frame. `dof`: { focus, range (yards), blur (pixels of a
+  // 900-pixel-high frame) }, or null. `cinematic`: the title and replay
+  // lenses, which fringe a little toward the corners.
+  render(scene, camera, dt = 0, { dof = null, cinematic = false } = {}) {
     const renderer = this.renderer, settings = this.settings;
     const exposure = renderer.toneMappingExposure;
     this.time += dt;
@@ -429,7 +597,8 @@ export class PostPipeline {
     renderer.setRenderTarget(this.sceneTarget);
     renderer.render(scene, camera);
 
-    const color = this.sceneTarget.texture, depthTexture = this.sceneTarget.depthTexture;
+    let color = this.sceneTarget.texture;
+    const depthTexture = this.sceneTarget.depthTexture;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const composite = this.compositeMaterial.uniforms;
     const w = this.width, h = this.height;
@@ -452,6 +621,16 @@ export class PostPipeline {
       composite.aoOffset.value.set(0.5 / aw, 0.5 / ah);
     }
 
+    if (this.motionTarget && this.motionBlur(camera, dt)) {
+      const u = this.motionMaterial.uniforms;
+      u.tColor.value = color;
+      u.tDepth.value = depthTexture;
+      const pixels = MOTION.maxPixels * h / 900;
+      u.maxBlur.value.set(pixels / w, pixels / h);
+      this.pass(this.motionMaterial, this.motionTarget);
+      color = this.motionTarget.texture;
+    }
+
     const useDof = !!(dof && this.dofTarget);
     if (useDof) {
       const u = this.dofMaterial.uniforms;
@@ -466,13 +645,8 @@ export class PostPipeline {
       this.pass(this.dofMaterial, this.dofTarget);
       composite.tDof.value = this.dofTarget.texture;
     }
-    if (useDof !== this.dofActive) {
-      this.dofActive = useDof;
-      if (useDof) this.compositeMaterial.defines.USE_DOF = '';
-      else delete this.compositeMaterial.defines.USE_DOF;
-      this.compositeMaterial.needsUpdate = true;
-    }
 
+    let useStreak = false;
     if (this.bloomDown.length && this.grade.bloom > 0) {
       const down = this.bloomDown, up = this.bloomUp;
       const pre = this.prefilterMaterial.uniforms;
@@ -496,23 +670,74 @@ export class PostPipeline {
         smaller = up[i];
       }
       composite.tBloom.value = smaller.texture;
+
+      if (this.streakTargets && this.grade.streak > 0) {
+        // Tap spacing in texels of each pass's source: 2 (half resolution to
+        // quarter), 4 (quarter to eighth) and 3 (eighth).
+        const u = this.streakMaterial.uniforms, targets = this.streakTargets;
+        let source = down[0];
+        [[2, STREAK_FLOOR], [4, 0], [3, 0]].forEach(([spacing, floor], i) => {
+          u.tColor.value = source.texture;
+          u.texel.value.set(spacing / source.width, 0);
+          u.floorLevel.value = floor;
+          this.pass(this.streakMaterial, targets[i]);
+          source = targets[i];
+        });
+        composite.tStreak.value = source.texture;
+        useStreak = true;
+      }
     }
 
+    this.setVariant({ dof: useDof, streak: useStreak, fringe: cinematic && settings.fringe });
     composite.tColor.value = color;
+    composite.texel.value.set(1 / w, 1 / h);
+    composite.fringe.value = FRINGE;
     composite.exposure.value = exposure;
     composite.time.value = this.time % 64;
     composite.aspect.value = w / h;
     this.pass(this.compositeMaterial, null);
   }
 
+  // Sets the motion blur up for this frame from the camera of the last one.
+  // False when there is nothing to blur: the first frame, a still camera, a
+  // cut (the camera jumped: there is no path between the two frames) or a
+  // hitch.
+  motionBlur(camera, dt) {
+    const now = this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const before = this.previousViewProjection;
+    const position = _position.setFromMatrixPosition(camera.matrixWorld);
+    const forward = _forward.setFromMatrixColumn(camera.matrixWorld, 2);
+    let blur = this.hasPrevious && dt > 1e-4 && dt < 0.12;
+    if (blur) {
+      const jump = position.distanceTo(this.previousPosition), turn = forward.dot(this.previousForward);
+      if (jump > Math.max(1.5, 45 * dt) || turn < 0.94 || Math.abs(camera.fov - this.previousFov) > 5) blur = false;
+    }
+    if (blur) {
+      let moved = 0;
+      for (let i = 0; i < 16; i++) moved = Math.max(moved, Math.abs(now.elements[i] - before.elements[i]));
+      if (moved < 1e-6) blur = false;
+    }
+    if (blur) {
+      const u = this.motionMaterial.uniforms;
+      u.reproject.value.copy(now).invert().premultiply(before);
+      u.shutter.value = Math.min(1, MOTION.shutterTime / dt);
+    }
+    before.copy(now);
+    this.previousPosition.copy(position);
+    this.previousForward.copy(forward);
+    this.previousFov = camera.fov;
+    this.hasPrevious = true;
+    return blur;
+  }
+
   disposeTargets() {
-    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget];
+    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget, this.motionTarget, ...(this.streakTargets || [])];
     for (const target of all) {
       if (!target) continue;
       target.depthTexture?.dispose();
       target.dispose();
     }
-    this.sceneTarget = this.dofTarget = this.aoTargets = null;
+    this.sceneTarget = this.dofTarget = this.aoTargets = this.motionTarget = this.streakTargets = null;
     this.bloomDown = [];
     this.bloomUp = [];
   }
@@ -520,6 +745,6 @@ export class PostPipeline {
   dispose() {
     this.disposeTargets();
     this.quad.geometry.dispose();
-    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
+    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.motionMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
   }
 }

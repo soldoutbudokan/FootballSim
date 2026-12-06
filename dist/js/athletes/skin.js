@@ -371,6 +371,19 @@ export function setCharacterLight(light) {
   }
 }
 
+// What moves by itself says so in the alpha it writes (0; the still world
+// writes 1): the camera motion blur leaves those pixels alone, so a runner the
+// camera tracks stays sharp over streaking grass (env/post.js). Opaque
+// surfaces only: nothing reads the alpha but that pass.
+const MOVING = '#include <dithering_fragment>\ngl_FragColor.a = 0.0;';
+
+// For a material that is not skinned (the ball).
+export function markMoving(material) {
+  material.onBeforeCompile = shader => { shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', MOVING); };
+  material.customProgramCacheKey = () => 'moving-' + material.type;
+  return material;
+}
+
 // boneTexture: BoneTexture.texture (it carries the stride of its rows).
 export function skinMaterial(material, boneTexture, { depth = false, detailMap = null, foldMap = null } = {}) {
   const detailed = () => !!detailMap && material.userData.athDetail !== false;
@@ -400,9 +413,10 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAthSurface.y;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT)
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif')
+      .replace('#include <dithering_fragment>', MOVING);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-2-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
   return material;
 }
 

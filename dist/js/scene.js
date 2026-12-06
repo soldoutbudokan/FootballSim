@@ -117,7 +117,7 @@ export class FieldScene {
     this.athletes.update(state, dt, { menu });
     this.renderer.info.reset();
     if (this.post?.enabled) {
-      this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null });
+      this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null, cinematic: menu || replay });
     } else {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);

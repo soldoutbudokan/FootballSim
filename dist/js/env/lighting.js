@@ -20,7 +20,7 @@ export const PRESETS = {
     environment: { source: 'hdr', intensity: 0.4 },
     exposure: 0.85,
     fog: '#a8bfd6', fogDensity: 0.0007,
-    grade: { contrast: 1.09, saturation: 0.92, shadows: '#f3f6ff', highlights: '#fffaf1', vignette: 0.16, grain: 0.012, bloom: 0.12, ao: 1 },
+    grade: { contrast: 1.2, saturation: 1, vibrance: 0.18, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.55, streak: 0.08, streakTint: '#cfe0ff' },
     sky: {
       turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.26, saturation: 1.7,
       cloudCoverage: 0.64, cloudSoftness: 0.17, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
@@ -37,7 +37,7 @@ export const PRESETS = {
     environment: { source: 'sky', intensity: 0.8 },
     exposure: 1.12,
     fog: '#c98d5e', fogDensity: 0.0011,
-    grade: { contrast: 1.05, saturation: 0.94, shadows: '#eef2ff', highlights: '#fff5e8', vignette: 0.22, grain: 0.014, bloom: 0.16, ao: 0.9 },
+    grade: { contrast: 1.18, saturation: 1.02, vibrance: 0.2, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.5, streak: 0.16, streakTint: '#ffd2a0' },
     sky: {
       turbidity: 8, rayleigh: 3.2, mieCoefficient: 0.008, mieDirectionalG: 0.88, gain: 0.4, saturation: 1.35,
       cloudCoverage: 0.58, cloudSoftness: 0.24, cloudOpacity: 0.85, cloudLit: '#ff9e62', cloudShade: '#5b4b60',
@@ -55,7 +55,7 @@ export const PRESETS = {
     environment: { source: 'sky', intensity: 1.0 },
     exposure: 1.15,
     fog: '#141d2a', fogDensity: 0.0016,
-    grade: { contrast: 1.06, saturation: 0.87, shadows: '#e9f0ff', highlights: '#fffdf8', vignette: 0.28, grain: 0.02, bloom: 0.2, ao: 1 },
+    grade: { contrast: 1.2, saturation: 0.98, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.5, streak: 0.3, streakTint: '#b9d0ff' },
     sky: {
       turbidity: 2, rayleigh: 1, mieCoefficient: 0.005, mieDirectionalG: 0.8, gain: 0.3,
       cloudCoverage: 0.6, cloudSoftness: 0.3, cloudOpacity: 0.7, cloudLit: '#3a4252', cloudShade: '#171c25',
