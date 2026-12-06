@@ -1200,6 +1200,7 @@ function buildSettings() {
   $('lighting').value = prefs.lighting;
   $('venue').value = prefs.venue;
   setText('venue-name', VENUES.find(v => v.id === prefs.venue).label);
+  setText('load-status', 'Loading ' + (prefs.venue === 'stadium' ? 'stadium' : 'facility'));
   $('camera').value = prefs.camera;
   $('pass-style').value = prefs.passStyle;
   $('field-strip').value = prefs.fieldStrip ? 'on' : 'off';

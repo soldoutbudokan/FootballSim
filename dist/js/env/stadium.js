@@ -387,13 +387,29 @@ function sign(texture, intensity) {
 
 // --- the sidelines --------------------------------------------------------------
 
-const cloths = new Map();
-// A matte material that the bowl's shadow falls on, lit a little from all
-// round as the players are.
-function cloth(color, roughness = 0.82, glow = 0.18) {
-  const key = color + roughness + glow;
-  if (!cloths.has(key)) cloths.set(key, bowlShaded(new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, emissive: color, emissiveIntensity: glow })));
-  return cloths.get(key);
+// Where the glow goes in three's standard fragment shader (after the vertex colour is in).
+export const MATTE_GLOW = '#include <emissivemap_fragment>';
+
+let matte = null;
+// Everything matte along the sidelines (clothes, skin, plastic, rubber) is
+// one material: each part brings its colour per vertex, so the whole of it
+// is one draw call (and one more in each shadow map). The bowl's shadow
+// falls on it, and it is lit a little from all round, as the players are.
+function paint() {
+  if (!matte) {
+    matte = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, vertexColors: true });
+    matte.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace(MATTE_GLOW, 'totalEmissiveRadiance = diffuseColor.rgb * 0.18;');
+      applyBowlShade(shader);
+    };
+    matte.customProgramCacheKey = () => 'stadium-matte';
+  }
+  return matte;
+}
+const tints = new Map();
+function tint(hex) {
+  if (!tints.has(hex)) tints.set(hex, new THREE.Color(hex));
+  return tints.get(hex);
 }
 
 const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
@@ -402,16 +418,20 @@ const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 function person(batch, x, z, fx, fz, shirt, trousers, index) {
   const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length]);
   const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(1, 1, 1));
-  const materials = {
-    shirt: cloth(shirt), trousers: cloth(trousers), cap: cloth(shirt), skin: cloth(SKINS[index % SKINS.length], 0.7),
-    shoes: cloth('#1b1c1e', 0.7, 0.05), dark: cloth('#221915', 0.8, 0.05), white: cloth('#d8d2c8', 0.6), sheet: cloth('#e8e6df', 0.8),
-  };
-  for (const [kind, geometry] of Object.entries(parts)) if (geometry) batch.add(materials[kind] || materials.dark, geometry, at);
+  const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#d8d2c8', sheet: '#e8e6df' };
+  for (const [kind, geometry] of Object.entries(parts)) if (geometry) batch.add(paint(), geometry, at, tint(colours[kind] || colours.dark));
 }
 
-function buildSidelines(group) {
-  const batch = new StaticBatch('stadium:sideline');
-  const metal = bowlShaded(new THREE.MeshStandardMaterial({ color: '#b9bec4', roughness: 0.42, metalness: 0.7 }));
+let steel = null;
+// Benches, frames and table legs.
+function metalwork() {
+  return steel ||= bowlShaded(new THREE.MeshStandardMaterial({ color: '#b9bec4', roughness: 0.42, metalness: 0.7 }));
+}
+
+// Everything that stands still along the sidelines goes into one batch, so
+// that it is one mesh per material however many things share it.
+function buildSidelines(batch) {
+  const metal = metalwork();
   const random = (() => { let s = 20241; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
   let index = 0;
   for (const side of [1, -1]) {
@@ -438,42 +458,36 @@ function buildSidelines(group) {
   for (const z of [-7, 127]) {
     for (let i = 0; i < 3; i++) person(batch, -16 + i * 16 + random() * 3, sceneZ(z), (random() - 0.5) * 0.5, z < 0 ? -1 : 1, i % 2 ? '#d7c21f' : '#24272b', '#24272b', index++);
   }
-  for (const mesh of batch.build(group)) {
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-  }
 }
 
 // What else stands along a sideline on game day: a marker at every ten
 // yards, the water tables at the ends of the benches, a kicking net, and
 // television's cameras with their operators.
-function buildKit(group) {
-  const batch = new StaticBatch('stadium:kit');
-  const metal = bowlShaded(new THREE.MeshStandardMaterial({ color: '#aeb3b9', roughness: 0.45, metalness: 0.7 }));
-  const dark = cloth('#1a1c20', 0.6, 0.04), white = cloth('#e9e9e4', 0.6), orange = cloth('#e2601a', 0.55, 0.2), rubber = cloth('#0e0f11', 0.9, 0.02);
+function buildKit(batch) {
+  const metal = metalwork();
+  const matte = paint(), dark = tint('#1a1c20'), white = tint('#e9e9e4'), orange = tint('#e2601a'), rubber = tint('#0e0f11');
 
-  // Yard markers: an orange tent with the number on both faces.
-  const face = new THREE.PlaneGeometry(0.62, 0.56);
-  const numbers = new Map();
-  const numbered = n => {
-    if (!numbers.has(n)) {
-      const draw = (c, w, h) => {
-        c.fillStyle = '#e2601a'; c.fillRect(0, 0, w, h);
-        c.fillStyle = '#f4f5f6'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = figures(92);
-        fitText(c, String(n), w / 2, h * 0.54, w * 0.82);
-      };
-      const map = letteredTexture(canvasTexture(128, 128, draw), draw);
-      map.anisotropy = 4;
-      numbers.set(n, bowlShaded(new THREE.MeshStandardMaterial({ map, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.12 })));
-    }
-    return numbers.get(n);
+  // Yard markers: an orange tent with the number on both faces. One texture
+  // carries the five numbers side by side; a face shows its fifth of it.
+  const drawNumbers = (c, w, h) => {
+    c.fillStyle = '#e2601a'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#f4f5f6'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = figures(92);
+    for (let k = 0; k < 5; k++) fitText(c, String(10 * (k + 1)), (k + 0.5) * w / 5, h * 0.54, w / 5 * 0.82);
   };
+  const numbers = letteredTexture(canvasTexture(640, 128, drawNumbers), drawNumbers);
+  numbers.anisotropy = 4;
+  const marker = bowlShaded(new THREE.MeshStandardMaterial({ map: numbers, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveMap: numbers, emissiveIntensity: 0.12 }));
+  const faces = [0, 1, 2, 3, 4].map(k => {
+    const face = new THREE.PlaneGeometry(0.62, 0.56), uv = face.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, (k + uv.getX(i)) / 5);
+    return face;
+  });
   for (const side of [1, -1]) {
     for (let line = 10; line <= 90; line += 10) {
-      const x = side * 29.5, z = sceneZ(10 + line), material = numbered(Math.min(line, 100 - line));
+      const x = side * 29.5, z = sceneZ(10 + line), face = faces[Math.min(line, 100 - line) / 10 - 1];
       // One face to the field, one to the stands, leaning on each other.
-      batch.place(material, face, x - side * 0.09, 0.27, z, { yaw: -side * Math.PI / 2, pitch: -0.32 });
-      batch.place(material, face, x + side * 0.09, 0.27, z, { yaw: side * Math.PI / 2, pitch: -0.32 });
+      batch.place(marker, face, x - side * 0.09, 0.27, z, { yaw: -side * Math.PI / 2, pitch: -0.32 });
+      batch.place(marker, face, x + side * 0.09, 0.27, z, { yaw: side * Math.PI / 2, pitch: -0.32 });
     }
   }
 
@@ -481,14 +495,14 @@ function buildKit(group) {
     // Water: a folding table with three coolers and the cups, at both ends of the benches.
     for (const yard of [35.6, 84.6]) {
       const x = side * 33.4, z = sceneZ(yard);
-      batch.box(white, x, 0.84, z, 0.8, 0.04, 2.1);
+      batch.box(matte, x, 0.84, z, 0.8, 0.04, 2.1, 0, white);
       for (const [dx, dz] of [[-0.34, -0.95], [0.34, -0.95], [-0.34, 0.95], [0.34, 0.95]]) batch.tube(metal, [x + dx, 0, z + dz], [x + dx, 0.82, z + dz], 0.018, { segments: 6 });
       for (const dz of [-0.62, 0, 0.62]) {
-        batch.tube(orange, [x + 0.05, 0.86, z + dz], [x + 0.05, 1.3, z + dz], 0.17, { top: 0.185, segments: 14 });
-        batch.tube(white, [x + 0.05, 1.3, z + dz], [x + 0.05, 1.34, z + dz], 0.19, { segments: 14 });
+        batch.tube(matte, [x + 0.05, 0.86, z + dz], [x + 0.05, 1.3, z + dz], 0.17, { top: 0.185, segments: 14, color: orange });
+        batch.tube(matte, [x + 0.05, 1.3, z + dz], [x + 0.05, 1.34, z + dz], 0.19, { segments: 14, color: white });
       }
-      batch.tube(white, [x - 0.26, 0.86, z + 0.3], [x - 0.26, 1.08, z + 0.3], 0.04, { segments: 8 });
-      batch.tube(white, [x - 0.26, 0.86, z - 0.34], [x - 0.26, 1.02, z - 0.34], 0.04, { segments: 8 });
+      batch.tube(matte, [x - 0.26, 0.86, z + 0.3], [x - 0.26, 1.08, z + 0.3], 0.04, { segments: 8, color: white });
+      batch.tube(matte, [x - 0.26, 0.86, z - 0.34], [x - 0.26, 1.02, z - 0.34], 0.04, { segments: 8, color: white });
     }
     // The kicking net, toward one end.
     {
@@ -503,23 +517,19 @@ function buildKit(group) {
     // Television: a camera on a tripod on a low cart, an operator behind it.
     for (const yard of [19, 101]) {
       const x = side * 33.2, z = sceneZ(yard), aim = Math.atan2(-x, sceneZ(60) - z);
-      batch.box(rubber, x, 0.22, z, 1.5, 0.08, 1.5, aim);
-      for (const [dx, dz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) batch.tube(rubber, [x + dx - 0.05, 0.1, z + dz], [x + dx + 0.05, 0.1, z + dz], 0.1, { segments: 10 });
+      batch.box(matte, x, 0.22, z, 1.5, 0.08, 1.5, aim, rubber);
+      for (const [dx, dz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) batch.tube(matte, [x + dx - 0.05, 0.1, z + dz], [x + dx + 0.05, 0.1, z + dz], 0.1, { segments: 10, color: rubber });
       const top = [x, 1.55, z];
       for (let k = 0; k < 3; k++) {
         const a = aim + k * Math.PI * 2 / 3;
-        batch.tube(dark, [x + Math.sin(a) * 0.42, 0.26, z + Math.cos(a) * 0.42], top, 0.022, { segments: 6 });
+        batch.tube(matte, [x + Math.sin(a) * 0.42, 0.26, z + Math.cos(a) * 0.42], top, 0.022, { segments: 6, color: dark });
       }
       const fx = Math.sin(aim), fz = Math.cos(aim);
-      batch.box(dark, x + fx * 0.05, 1.72, z + fz * 0.05, 0.3, 0.3, 0.62, aim);
-      batch.tube(dark, [x + fx * 0.36, 1.72, z + fz * 0.36], [x + fx * 0.86, 1.72, z + fz * 0.86], 0.085, { top: 0.11, segments: 12 });
-      batch.box(dark, x - fx * 0.2, 1.95, z - fz * 0.2, 0.2, 0.14, 0.22, aim);
+      batch.box(matte, x + fx * 0.05, 1.72, z + fz * 0.05, 0.3, 0.3, 0.62, aim, dark);
+      batch.tube(matte, [x + fx * 0.36, 1.72, z + fz * 0.36], [x + fx * 0.86, 1.72, z + fz * 0.86], 0.085, { top: 0.11, segments: 12, color: dark });
+      batch.box(matte, x - fx * 0.2, 1.95, z - fz * 0.2, 0.2, 0.14, 0.22, aim, dark);
       person(batch, x - fx * 0.75, z - fz * 0.75, fx, fz, '#24272b', '#24272b', yard + (side > 0 ? 3 : 7));
     }
-  }
-  for (const mesh of batch.build(group)) {
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
   }
 }
 
@@ -541,19 +551,20 @@ function netMaterial() {
 }
 
 // The chain crew: the down box and the two sticks, moved to each new spot.
+// Each of the three, with what he carries, is one mesh.
 function buildChains(group) {
   const crew = [];
-  const orange = cloth('#e8641b', 0.7, 0.25), black = cloth('#17191c', 0.8, 0.05);
+  const matte = paint(), orange = tint('#e8641b'), black = tint('#17191c');
   for (let i = 0; i < 3; i++) {
     const member = new THREE.Group();
     member.name = 'stadium:chain';
     const batch = new StaticBatch('stadium:chain');
     person(batch, 0.35, 0, 1, 0, '#f2f2ee', '#17191c', i * 3 + 1);
-    batch.tube(orange, [0, 0, -0.3], [0, 2.3, -0.3], 0.025, { segments: 6 });
-    if (i === 0) batch.box(orange, 0, 2.15, -0.3, 0.06, 0.42, 0.42);
-    else batch.box(orange, 0, 2.2, -0.3, 0.05, 0.5, 0.2);
-    batch.box(black, 0, 0.02, -0.3, 0.16, 0.04, 0.16);
-    for (const mesh of batch.build(member)) mesh.castShadow = true;
+    batch.tube(matte, [0, 0, -0.3], [0, 2.3, -0.3], 0.025, { segments: 6, color: orange });
+    if (i === 0) batch.box(matte, 0, 2.15, -0.3, 0.06, 0.42, 0.42, 0, orange);
+    else batch.box(matte, 0, 2.2, -0.3, 0.05, 0.5, 0.2, 0, orange);
+    batch.box(matte, 0, 0.02, -0.3, 0.16, 0.04, 0.16, 0, black);
+    for (const mesh of batch.build(member, { vertexColors: true })) mesh.castShadow = true;
     group.add(member);
     crew.push(member);
   }
@@ -646,8 +657,13 @@ export function buildStadium(lens) {
   }
   frame.build(group, { castShadow: false, receiveShadow: false });
 
-  buildSidelines(group);
-  buildKit(group);
+  const sidelines = new StaticBatch('stadium:sideline');
+  buildSidelines(sidelines);
+  buildKit(sidelines);
+  for (const mesh of sidelines.build(group, { vertexColors: true })) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  }
   const chains = buildChains(group);
 
   // Four floodlight banks under the roof edge, toward the corners.

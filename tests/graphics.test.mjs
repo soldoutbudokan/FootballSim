@@ -495,6 +495,77 @@ cameraTest('a touchdown\'s fountains throw sparks up from their sites, and every
   assert.ok(alive().length > 0);
 });
 
+cameraTest('the stadium is a handful of draw calls: the sidelines are one mesh per material', () => {
+  const { buildStadium, MATTE_GLOW } = envModules.stadium;
+  const house = buildStadium(new THREE.MeshStandardMaterial());
+  const meshes = [];
+  house.group.traverse(o => { if (o.isMesh) meshes.push(o); });
+  assert.ok(meshes.length <= 22, `${meshes.length} meshes`);
+  // Fifty-odd figures, the benches, the kit: the figures' clothes, skin and
+  // plastic are one material with a colour per vertex.
+  const sideline = meshes.filter(m => m.name === 'stadium:sideline');
+  assert.ok(sideline.length <= 5, `${sideline.length} sideline meshes`);
+  const matte = sideline.filter(m => m.material.vertexColors);
+  assert.equal(matte.length, 1);
+  const colour = matte[0].geometry.attributes.color, seen = new Set();
+  for (let i = 0; i < colour.count; i += 97) seen.add([colour.getX(i), colour.getY(i), colour.getZ(i)].map(v => v.toFixed(3)).join());
+  assert.ok(seen.size >= 8, `shirts, trousers, skin, shoes and the kit keep their colours (${seen.size} of them)`);
+  assert.ok(matte[0].geometry.index.count / 3 > 150000, 'and it holds nearly all the triangles');
+  assert.ok(THREE.ShaderLib.standard.fragmentShader.includes(MATTE_GLOW), 'its glow is patched in where three reads the emissive map');
+  // The chain crew moves, one mesh a man.
+  assert.equal(meshes.filter(m => m.name === 'stadium:chain').length, 3);
+  for (const m of sideline) assert.ok(m.castShadow && m.receiveShadow);
+});
+
+cameraTest('a comeback won: confetti falls for twenty seconds, and the house stays on its feet', async () => {
+  const { Confetti, CONFETTI_PATCH } = await import('../dist/js/env/debris.js');
+  const { STADIUM, buildStadium } = envModules.stadium;
+  // The paper is three's own points material, patched: the lines the patches hang on are still there.
+  const points = THREE.ShaderLib.points;
+  for (const line of CONFETTI_PATCH.vertex) assert.ok(points.vertexShader.includes(line), line);
+  for (const line of CONFETTI_PATCH.fragment) assert.ok(points.fragmentShader.includes(line), line);
+  const scene = new THREE.Scene(), confetti = new Confetti(scene);
+  assert.equal(scene.children.length, 0, 'nothing is built until the first win');
+  assert.doesNotThrow(() => { confetti.update(0.1); confetti.stop(); });
+  confetti.fire();
+  assert.ok(confetti.points.visible && confetti.falling);
+  const shader = { uniforms: {}, vertexShader: points.vertexShader, fragmentShader: points.fragmentShader };
+  confetti.points.material.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.confettiClock, confetti.clock, 'the pieces fall by one clock, in the shader');
+  assert.ok(shader.vertexShader.includes('size * confettiOut') && shader.fragmentShader.includes('discard'));
+  // Every piece starts under the roof, and is on the grass before the paper is put away.
+  const at = confetti.points.geometry.attributes.position, piece = confetti.points.geometry.attributes.piece;
+  let last = 0;
+  for (let i = 0; i < at.count; i++) {
+    assert.ok(at.getY(i) > 1 && at.getY(i) < STADIUM.canopy.y - 2);
+    last = Math.max(last, piece.getX(i) + at.getY(i) / piece.getY(i));
+  }
+  let seconds = 0;
+  while (confetti.falling && seconds < 60) { confetti.update(0.1); seconds += 0.1; }
+  assert.ok(seconds > last && seconds < last + 3, `put away as the last piece lands (${seconds.toFixed(1)} s, last down at ${last.toFixed(1)} s)`);
+  assert.ok(!confetti.points.visible);
+  confetti.fire();
+  assert.equal(confetti.clock.value, 0, 'a second win starts the fall again');
+  confetti.stop();
+  assert.ok(!confetti.falling && !confetti.points.visible);
+
+  // The house: up for a score, down again in a few seconds; after a win it stays up.
+  const house = buildStadium(new THREE.MeshStandardMaterial());
+  const play = (state, seconds) => { for (let t = 0; t < seconds; t += 1 / 30) { if (state.phase === 'dead') state.deadTime += 1 / 30; house.update(state, 1 / 30); } return house.cheer; };
+  const idle = play({ phase: 'presnap', result: null, deadTime: 0 }, 3);
+  assert.ok(idle < 0.2);
+  const score = { phase: 'dead', deadTime: 0, result: { kind: 'touchdown', completed: true, firstDown: true, yards: 20 } };
+  assert.ok(play(score, 1) > 0.7, 'a touchdown brings it to its feet');
+  assert.ok(play(score, 14) < 0.2, 'and it sits again');
+  house.celebrate(14);
+  assert.ok(play(score, 5) > 0.95, 'a win keeps it up');
+  assert.ok(play(score, 6) > 0.5);
+  assert.ok(play(score, 8) < 0.2, 'until the party is over');
+  house.celebrate(14);
+  house.celebrate(0);
+  assert.ok(play(score, 4) < 0.2, 'or the game is left');
+});
+
 cameraTest('only the title and replay cameras have depth of field, focused beyond the subject', () => {
   const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3' });
   for (const mode of ['game', 'broadcast', 'all22']) {
