@@ -199,3 +199,98 @@ export class Pyro {
     }
   }
 }
+
+// Confetti: paper blown over the field when a comeback is won. Every piece
+// falls and flutters in the vertex shader from its own release time, so
+// nothing moves on the CPU. A piece is a point cut down to a strip of paper
+// in the fragment shader: it turns in the picture and flips end over end, so
+// it narrows to its edge and widens to its face, darker when the face looks
+// away.
+
+const PIECES = 14000;
+const CONFETTI_SECONDS = 20;             // the last piece released (2.5 s) and down
+// White and navy twice each, silver and gold once.
+const PAPER = [[0.82, 0.84, 0.88], [0.82, 0.84, 0.88], [0.06, 0.14, 0.36], [0.06, 0.14, 0.36], [0.5, 0.53, 0.58], [0.9, 0.62, 0.12]];
+// What the patches hang on in three's points shaders (tests check they are still there).
+export const CONFETTI_PATCH = { vertex: ['#include <begin_vertex>', 'gl_PointSize = size;'], fragment: ['#include <map_particle_fragment>'] };
+
+export class Confetti {
+  constructor(scene) {
+    this.scene = scene;
+    this.points = null;   // built at the first win
+    this.clock = { value: 0 };
+    this.left = 0;
+  }
+
+  build() {
+    let seed = 11;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const position = new Float32Array(PIECES * 3), piece = new Float32Array(PIECES * 4), color = new Float32Array(PIECES * 3);
+    for (let i = 0; i < PIECES; i++) {
+      // Over the field and both sidelines: blown up from the sidelines to
+      // every height under the roof, more of it low, so the air is full at once.
+      position.set([(random() - 0.5) * 72, 2 + random() ** 1.5 * 36, 8 - random() * 136], i * 3);
+      // Release time, fall speed (yd/s), sway (yd), and a number of its own.
+      piece.set([random() * 2.5, 2.2 + random() * 2.2, 0.4 + random() * 1.1, random()], i * 4);
+      color.set(PAPER[Math.floor(random() * PAPER.length) % PAPER.length], i * 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    geometry.setAttribute('piece', new THREE.BufferAttribute(piece, 4));
+    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -60), 1e5);
+    const material = new THREE.PointsMaterial({ size: 0.34, sizeAttenuation: true, vertexColors: true });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.confettiClock = this.clock;
+      shader.vertexShader = 'uniform float confettiClock;\nattribute vec4 piece;\nvarying vec2 vPaper;\n' + shader.vertexShader
+        .replace(CONFETTI_PATCH.vertex[0], /* glsl */`
+          float since = confettiClock - piece.x;
+          vec3 transformed = vec3(
+            position.x + sin(since * 1.7 + piece.w * 6.2832) * piece.z,
+            position.y - max(since, 0.0) * piece.y,
+            position.z + cos(since * 1.3 + piece.w * 4.1) * piece.z);
+          // Not yet released, or down on the grass: not drawn.
+          float confettiOut = step(0.0, since) * step(0.06, transformed.y);
+          // Its turn in the picture, and how much of its face shows as it flips.
+          float flip = sin(since * (3.0 + 4.0 * piece.w) + piece.w * 31.0);
+          vPaper = vec2(since * (1.1 + 2.0 * fract(piece.w * 7.0)) + piece.w * 12.0, abs(flip));
+          vColor.rgb *= 0.55 + 0.45 * step(0.0, flip) * abs(flip);
+        `)
+        .replace(CONFETTI_PATCH.vertex[1], 'gl_PointSize = size * confettiOut;');
+      shader.fragmentShader = 'varying vec2 vPaper;\n' + shader.fragmentShader
+        .replace(CONFETTI_PATCH.fragment[0], /* glsl */`
+          vec2 paper = gl_PointCoord - 0.5;
+          float paperC = cos(vPaper.x), paperS = sin(vPaper.x);
+          paper = vec2(paperC * paper.x - paperS * paper.y, paperS * paper.x + paperC * paper.y);
+          if (abs(paper.x) > 0.36 || abs(paper.y) > 0.03 + 0.17 * vPaper.y) discard;
+        ` + CONFETTI_PATCH.fragment[0]);
+    };
+    material.customProgramCacheKey = () => 'confetti-v2';
+    this.points = new THREE.Points(geometry, material);
+    this.points.name = 'confetti';
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    this.scene.add(this.points);
+  }
+
+  get falling() { return this.left > 0; }
+
+  fire() {
+    if (!this.points) this.build();
+    this.clock.value = 0;
+    this.left = CONFETTI_SECONDS;
+    this.points.visible = true;
+  }
+
+  stop() {
+    this.left = 0;
+    if (this.points) this.points.visible = false;
+  }
+
+  update(dt) {
+    if (this.left <= 0) return;
+    this.left -= dt;
+    this.clock.value += dt;
+    if (this.left <= 0) this.points.visible = false;
+  }
+}

@@ -57,6 +57,30 @@ kbd {
 .cut.run { animation: cut-up .45s ease-out; }
 @keyframes cut-up { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cut.run { animation: none; } }
+/* The replay wipe: the club's panel crosses the picture, and the cut happens under it (app.js: wipe).
+   The panel is wider than the screen by its slant at each side; it covers the whole picture from about
+   0.24 s to 0.41 s of its pass, and the cut is at 0.3 s. */
+.wipe { --slant: -14deg; --upright: 14deg; position: absolute; inset: 0; pointer-events: none; overflow: hidden; visibility: hidden; }
+.wipe.run { visibility: visible; }
+.wipe-slab {
+  position: absolute; top: -4%; bottom: -4%; left: -20%; width: 140%;
+  display: grid; place-items: center;
+  background:
+    linear-gradient(90deg, var(--accent) 0 1%, var(--paper) 1% 1.7%, transparent 1.7% 98.3%, var(--paper) 98.3% 99%, var(--accent) 99%),
+    linear-gradient(90deg, var(--navy-deep), var(--navy-raised) 50%, var(--navy-deep));
+  transform: translateX(-100%) skewX(var(--slant));
+}
+.wipe.run .wipe-slab { animation: wipe-pass .7s linear both; }
+.wipe-mark { width: min(30vh, 24vw); transform: skewX(var(--upright)); filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .35)); }
+@keyframes wipe-pass {
+  0% { transform: translateX(-100%) skewX(var(--slant)); animation-timing-function: cubic-bezier(.25, .6, .35, 1); }
+  37% { transform: translateX(-2.5%) skewX(var(--slant)); animation-timing-function: linear; }
+  55% { transform: translateX(2.5%) skewX(var(--slant)); animation-timing-function: cubic-bezier(.65, 0, .75, .4); }
+  100% { transform: translateX(100%) skewX(var(--slant)); }
+}
+/* A tall screen: less slant, so the same panel still covers it. */
+@media (orientation: portrait) { .wipe { --slant: -5deg; --upright: 5deg; } .wipe-mark { width: 34vw; } }
+@media (prefers-reduced-motion: reduce) { .wipe.run { visibility: hidden; } .wipe.run .wipe-slab { animation: none; } }
 .in-menu .shade { background: linear-gradient(90deg, rgba(9, 26, 45, .9) 0%, rgba(9, 26, 45, .66) 30%, rgba(9, 26, 45, 0) 58%), linear-gradient(0deg, rgba(9, 26, 45, .7) 0%, rgba(9, 26, 45, 0) 22%); }
 .in-game .shade { background: linear-gradient(180deg, rgba(9, 26, 45, .4) 0%, rgba(9, 26, 45, 0) 16%, rgba(9, 26, 45, 0) 74%, rgba(9, 26, 45, .5) 100%); }
 
@@ -313,6 +337,8 @@ dialog { color: var(--paper); }
   box-shadow: 0 30px 90px rgba(3, 9, 17, .6);
 }
 .modal::backdrop { background: rgba(5, 13, 24, .66); }
+/* A comeback won: the celebration shows through. */
+.modal.win::backdrop { background: rgba(5, 13, 24, .34); }
 .modal-wide { width: min(1040px, 94vw); }
 .modal-mid { width: min(780px, 94vw); }
 .modal-narrow { width: min(420px, 94vw); }

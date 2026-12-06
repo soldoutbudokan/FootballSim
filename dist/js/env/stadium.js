@@ -291,7 +291,7 @@ const RIBBON = {
   idle: [CLUB.name, 'MOVE THE CHAINS', CLUB.name, 'READ THE DEFENSE'],
   touchdown: ['TOUCHDOWN'],
   first: ['FIRST DOWN'],
-  good: ["IT'S GOOD"],
+  good: ["IT'S GOOD"], win: ['VICTORY', CLUB.name],
 };
 
 function drawRibbon(c, w, h, words, hot) {
@@ -657,7 +657,7 @@ export function buildStadium(lens) {
   }
 
   group.updateMatrixWorld(true);
-  let cheer = 0.12, boardKey = 'club', boardInfo = null;
+  let cheer = 0.12, party = 0, boardKey = 'club', boardInfo = null;
   const paintBoard = () => {
     drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, boardInfo);
     boardTexture.needsUpdate = true;
@@ -682,6 +682,9 @@ export function buildStadium(lens) {
       suites.emissiveIntensity = rooms;
     },
 
+    // A game won: the house stays up for `seconds`, and the ribbon says so (0: over).
+    celebrate(seconds) { party = seconds; },
+
     // The house follows the play: it stirs at the snap, rises as a pass goes
     // up and gets to its feet for a first down or a score, which the ribbon
     // announces.
@@ -693,7 +696,12 @@ export function buildStadium(lens) {
         const good = score ? 1 : r.firstDown ? 0.85 : r.completed && r.yards > 3 ? 0.5 : 0.1;
         want = Math.max(0.12, good * Math.exp(-(state.deadTime || 0) / 4));
       }
-      announce(!r ? RIBBON.idle : r.kind === 'touchdown' ? RIBBON.touchdown : r.kind === 'fieldgoal' ? RIBBON.good : r.firstDown ? RIBBON.first : RIBBON.idle);
+      // After a win it is on its feet for eight seconds, and takes six more to sit.
+      if (party > 0) {
+        party = Math.max(0, party - dt);
+        want = Math.max(want, 0.5 + 0.5 * Math.min(1, party / 6));
+      }
+      announce(party > 0 ? RIBBON.win : !r ? RIBBON.idle : r.kind === 'touchdown' ? RIBBON.touchdown : r.kind === 'fieldgoal' ? RIBBON.good : r.firstDown ? RIBBON.first : RIBBON.idle);
       cheer += (want - cheer) * (1 - Math.exp(-dt * (want > cheer ? 6 : 1.2)));
       u.crowdCheer.value = cheer;
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;

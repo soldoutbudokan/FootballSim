@@ -209,13 +209,30 @@ function leaveComeback() {
   $('practice-mode').value = practiceMode;
 }
 
-// A change of camera (into the game, back to the menu, in and out of a
-// replay) comes up from black instead of popping.
+// A change of camera (into the game, back to the menu) comes up from black
+// instead of popping.
 function cut() {
+  held = null;
   const el = $('cut');
   el.classList.remove('run');
   void el.offsetWidth;
   el.classList.add('run');
+}
+
+// A replay is cut to, and left, behind a wipe: the club's panel crosses the
+// screen and the picture changes while the panel covers it. The game's own
+// state changes at once; `held` keeps the old picture on screen until then.
+// Call before the change. With reduced motion the cut is plain.
+const WIPE_COVERS = 300;   // ms from the start of the wipe to the cut (style.css: wipe-pass)
+let held = null;
+function wipe() {
+  if (held) return;
+  if (view.calm) { view.firstFrame = true; return; }
+  const el = $('wipe');
+  el.classList.remove('run');
+  void el.offsetWidth;
+  el.classList.add('run');
+  held = { state: replay ? replayFrame(replay.frames, replay.time) : null, replay: !!replay, until: performance.now() + WIPE_COVERS };
 }
 
 function start() {
@@ -231,7 +248,7 @@ function start() {
 }
 
 function returnToMenu() {
-  if (replay) closeReplay();
+  if (replay) closeReplay(true);
   closeAllDialogs();
   // A rep in progress restarts from the huddle when practice resumes; a
   // comeback is over.
@@ -372,7 +389,7 @@ function toTheLine() {
 // ---------- Comeback ----------
 function startComeback(scenario = null) {
   if (!view) return;
-  if (replay) closeReplay();
+  if (replay) closeReplay(true);
   huddling = false;
   closeAllDialogs();
   if (!['presnap', 'dead'].includes(sim.phase)) sim.reset();
@@ -596,7 +613,7 @@ function cycleCamera() {
 }
 
 function openPlaybook() {
-  if (replay) closeReplay();
+  if (replay) closeReplay(true);
   if (!inMenu && !['presnap', 'dead'].includes(sim.phase)) { toast('Call the next play after this rep'); return; }
   const g = game();
   if (g && (g.over || g.stage === 'pat' || sim.kick)) { toast('No play to call'); return; }
@@ -765,22 +782,21 @@ function openReplay() {
   if (sim.phase !== 'dead' || sim.recording.length < 2) return;
   if (game()?.running) { toast('The clock is running'); return; }
   clearInput();
+  wipe();
   // One frame every 0.05 s, the last ones after the whistle (the simulation clock has stopped there).
-  cut();
   replay = { time: 0, playing: true, frames: sim.recording.slice(), duration: (sim.recording.length - 1) * .05 };
   setReplayPlaying(true);
   $('replay-controls').hidden = false;
   $('result').hidden = true;
-  view.firstFrame = true;
   audio.suspend();
   renderHUD();
 }
 
-function closeReplay() {
-  cut();
+// `plain`: as part of another change of scene (to the menu, to a new game), without the wipe.
+function closeReplay(plain = false) {
+  if (plain) { cut(); view.firstFrame = true; } else wipe();
   replay = null;
   $('replay-controls').hidden = true;
-  view.firstFrame = true;
   audio.resume();
   renderHUD();
 }
@@ -1243,7 +1259,7 @@ $('art-button').onclick = () => {
   $('art-button').setAttribute('aria-pressed', String(showArt));
 };
 $('replay-open').onclick = openReplay;
-$('replay-close').onclick = closeReplay;
+$('replay-close').onclick = () => closeReplay();
 $('replay-play').onclick = () => {
   if (!replay) return;
   if (replay.time >= replay.duration) replay.time = 0;
@@ -1274,7 +1290,7 @@ $('flip-play').onchange = () => {
   syncPlay();
 };
 $('apply-settings').onclick = () => {
-  if (replay) closeReplay();
+  if (replay) closeReplay(true);
   const mode = $('practice-mode').value;
   sim.reset();
   if (mode !== 'comeback') practiceMode = mode;
@@ -1477,10 +1493,13 @@ function frame(now) {
   const raw = Math.max(0, (now - last) / 1000);
   last = now;
   pollGamepad();
-  if (paused) return;
+  // Behind the final score the picture goes on (the house celebrating a
+  // win); the game itself has stopped, like behind any other dialog.
+  const finale = paused && activeDialog?.id === 'comeback-final';
+  if (paused && !finale) return;
   const dt = Math.min(raw, .1);
 
-  if (!inMenu && !replay) {
+  if (!inMenu && !replay && !finale) {
     accumulator += dt;
     while (accumulator >= STEP) { sim.step(STEP, movement()); accumulator -= STEP; }
     for (const event of sim.drainEvents()) audio.event(event);
@@ -1495,7 +1514,7 @@ function frame(now) {
     for (const text of sim.drainNotices()) toast(text);
     showFinal(false);
   }
-  if (replay && replay.playing) {
+  if (replay && replay.playing && !held) {
     replay.time = Math.min(replay.duration, replay.time + dt * .5);
     if (replay.time >= replay.duration) setReplayPlaying(false);
   }
@@ -1508,12 +1527,18 @@ function frame(now) {
   const renderDelta = Math.min(.15, realDelta);
   lastRender = now;
 
-  let state = sim.snapshot();
+  const live = sim.snapshot();
+  let state = live;
   if (replay) {
     state = replayFrame(replay.frames, replay.time);
     $('replay-scrub').value = String(replay.time / replay.duration * 1000);
   }
-  view.render(state, renderDelta, { menu: inMenu, showArt: showArt && !sim.kick, replay: !!replay });
+  // Behind a wipe the old picture stays up until the panel covers the
+  // screen; then the cut. The interface already follows the new state.
+  if (held && performance.now() >= held.until) { held = null; view.firstFrame = true; }
+  // A comeback won is celebrated until the game is left.
+  view.celebrate(!inMenu && game()?.over?.result === 'win');
+  view.render(held ? held.state || live : state, renderDelta, { menu: inMenu, showArt: showArt && !sim.kick, replay: held ? held.replay : !!replay });
   graphics.sample(renderDelta * 1000, !inMenu && !replay, ['presnap', 'dead'].includes(sim.phase));
   positionMarkers(state);
   updatePassMeter(state, now);
@@ -1572,7 +1597,7 @@ try {
   $('input-device').textContent = isTouch ? 'Touch' : 'Keyboard and mouse';
   frameId = requestAnimationFrame(frame);
   if (debug) {
-    window.footballsim = { sim, view, graphics, start, snap, comeback: startComeback, get paused() { return paused; }, get replay() { return replay; } };
+    window.footballsim = { sim, view, graphics, start, snap, comeback: startComeback, get paused() { return paused; }, get replay() { return replay; }, get wiping() { return !!held; } };
   }
 } catch (error) {
   console.error(error);

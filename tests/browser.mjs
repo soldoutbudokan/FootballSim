@@ -181,12 +181,17 @@ try {
   await shot('04-pass-result');
 
   // Replay.
+  // The replay opens at once; the picture is cut to it behind the wipe.
   await page.locator('#replay-open').click();
   assert.equal(await visible('#replay-controls'), true);
+  assert.equal(await page.evaluate(() => document.getElementById('wipe').classList.contains('run')), true);
+  await waitFor(() => !window.footballsim.wiping);
   await page.waitForTimeout(800);
   await shot('05-replay');
   await page.locator('#replay-close').click();
   assert.equal(await visible('#replay-controls'), false);
+  assert.equal(await page.evaluate(() => window.footballsim.replay), null);
+  await waitFor(() => !window.footballsim.wiping);
 
   // Run play with sprint.
   await page.getByRole('button', { name: 'Call play', exact: true }).click();
@@ -414,9 +419,18 @@ try {
   assert.match(await text('#final-reason'), /Field goal from 38 yards/);
   assert.equal(await game(() => JSON.parse(localStorage.getItem('footballsim.preferences.v1')).record.win), 1);
   await shot('15-comeback-final');
-  // The main menu leaves the comeback for the practice format it came from.
+  // Behind the final score the game has stopped and the picture has not: the stadium celebrates the win.
+  assert.equal(await game(() => window.footballsim.paused), true);
+  assert.deepEqual(await game(() => [window.footballsim.view.celebrating, window.footballsim.view.confetti.falling]), [true, true]);
+  const drawn = await game(() => window.footballsim.view.renderer.info.render.frame);
+  await waitFor(drawn => window.footballsim.view.renderer.info.render.frame > drawn + 1, 120000, drawn);
+  const dead = await sim('deadTime');
+  await page.waitForTimeout(300);
+  assert.equal(await sim('deadTime'), dead, 'no simulation step behind the final score');
+  // The main menu leaves the comeback for the practice format it came from, and the party.
   await page.locator('#final-menu').click();
   assert.equal(await visible('#welcome'), true);
+  await waitFor(() => !window.footballsim.view.celebrating && !window.footballsim.view.confetti.falling);
   assert.equal(await sim('config.mode'), 'reps');
   assert.equal(await sim('game'), null);
 

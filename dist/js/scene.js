@@ -5,7 +5,7 @@ import { AthletesLayer } from './characters/layer.js';
 import { pixelRatio, PROFILES } from './graphics.js';
 import { CameraDirector, normalizeCameraMode } from './env/camera.js';
 import { PostPipeline, postSettings } from './env/post.js';
-import { Debris, Pyro } from './env/debris.js';
+import { Confetti, Debris, Pyro } from './env/debris.js';
 
 // The fountains: six along the back of the end zone the offense drives at
 // (scene x, z), between the end line and the wall.
@@ -59,6 +59,8 @@ export class FieldScene {
     this.debris = new Debris(this.scene);
     this.pyro = new Pyro(this.scene);
     this.pyroFired = false;
+    this.confetti = new Confetti(this.scene);
+    this.celebrating = false;
     this.contact = { tackle: null, ballY: 0, jolt: 0, time: 0, scored: false };
     this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize();
@@ -78,6 +80,26 @@ export class FieldScene {
     this.environment.setVenue(venue);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
+  }
+
+  // A comeback won, in the stadium: the fountains, confetti from the roof and
+  // the house on its feet, until the game is left. Called every frame with
+  // whether there is something to celebrate.
+  celebrate(on) {
+    if (on === this.celebrating) return;
+    this.celebrating = on;
+    const stadium = this.environment.venue === 'stadium' ? this.environment.stadium : null;
+    if (on && stadium) {
+      stadium.celebrate(14);
+      if (!this.calm) {
+        this.pyro.fire(PYRO_SITES, 2.6);
+        this.pyroFired = true;
+        this.confetti.fire();
+      }
+    } else if (!on) {
+      this.confetti.stop();
+      this.environment.stadium?.celebrate(0);
+    }
   }
 
   // True once after the fountains went off (for their sound).
@@ -171,12 +193,13 @@ export class FieldScene {
     // A touchdown in the stadium sets off the fountains behind that end zone
     // (once, as it is scored; not again in the replay).
     const scored = !menu && !replay && state.phase === 'dead' && state.result?.kind === 'touchdown';
-    if (scored && !c.scored && this.environment.venue === 'stadium' && !this.calm) {
+    if (scored && !c.scored && this.environment.venue === 'stadium' && !this.calm && !this.celebrating) {
       this.pyro.fire(PYRO_SITES);
       this.pyroFired = true;
     }
     c.scored = scored;
     this.pyro.update(dt);
+    this.confetti.update(dt);
     if (key !== c.tackle) {
       c.tackle = key;
       const carrier = tackle && state.players.find(p => p.id === tackle.carrier);
