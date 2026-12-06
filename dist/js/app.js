@@ -209,8 +209,18 @@ function leaveComeback() {
   $('practice-mode').value = practiceMode;
 }
 
+// A change of camera (into the game, back to the menu, in and out of a
+// replay) comes up from black instead of popping.
+function cut() {
+  const el = $('cut');
+  el.classList.remove('run');
+  void el.offsetWidth;
+  el.classList.add('run');
+}
+
 function start() {
   if (!view) return;
+  cut();
   inMenu = false;
   started = true;
   setMode();
@@ -227,6 +237,7 @@ function returnToMenu() {
   // comeback is over.
   if (!['presnap', 'dead'].includes(sim.phase)) sim.reset();
   if (game()) leaveComeback();
+  cut();
   inMenu = true;
   setMode();
   clearInput();
@@ -755,6 +766,7 @@ function openReplay() {
   if (game()?.running) { toast('The clock is running'); return; }
   clearInput();
   // One frame every 0.05 s, the last ones after the whistle (the simulation clock has stopped there).
+  cut();
   replay = { time: 0, playing: true, frames: sim.recording.slice(), duration: (sim.recording.length - 1) * .05 };
   setReplayPlaying(true);
   $('replay-controls').hidden = false;
@@ -765,6 +777,7 @@ function openReplay() {
 }
 
 function closeReplay() {
+  cut();
   replay = null;
   $('replay-controls').hidden = true;
   view.firstFrame = true;
@@ -1471,6 +1484,7 @@ function frame(now) {
     accumulator += dt;
     while (accumulator >= STEP) { sim.step(STEP, movement()); accumulator -= STEP; }
     for (const event of sim.drainEvents()) audio.event(event);
+    audio.setCrowd(view.crowdCheer);
     // A comeback lines up, takes a penalty or ends without a key press.
     if (sim.serial !== seenSerial) syncPlay();
     // The HUD refreshes ten times a second, but a change of phase (the

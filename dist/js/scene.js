@@ -5,6 +5,7 @@ import { AthletesLayer } from './characters/layer.js';
 import { pixelRatio, PROFILES } from './graphics.js';
 import { CameraDirector, normalizeCameraMode } from './env/camera.js';
 import { PostPipeline, postSettings } from './env/post.js';
+import { Debris } from './env/debris.js';
 
 // Orchestrates the renderer, the camera, the two visual layers (Environment:
 // field, facility, sky and light; AthletesLayer: players and ball, procedural
@@ -47,6 +48,10 @@ export class FieldScene {
     this.projectVector = new THREE.Vector3();
     this.groundFocus = new THREE.Vector3();
     this.helmetPoint = new THREE.Vector3();
+    // The moments of contact: turf spray, and a jolt of the low cameras.
+    this.debris = new Debris(this.scene);
+    this.contact = { tackle: null, ballY: 0, jolt: 0, time: 0 };
+    this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize();
   }
 
@@ -64,6 +69,11 @@ export class FieldScene {
     this.environment.setVenue(venue);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
+  }
+
+  // How far the stadium's crowd is out of its seats (0 to 1); -1 where there is none.
+  get crowdCheer() {
+    return this.environment.venue === 'stadium' ? this.environment.stadium.cheer : -1;
   }
 
   // What the stadium's video boards show (null: the club card).
@@ -127,12 +137,40 @@ export class FieldScene {
     const low = menu || replay || this.director.mode === 'game';
     this.environment.update(state, dt, { menu, focus: this.tuftFocus(), grass: low, camera: this.camera });
     this.athletes.update(state, dt, { menu });
+    this.contacts(state, dt, menu);
     this.renderer.info.reset();
     if (this.post?.enabled) {
       this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null, cinematic: menu || replay });
     } else {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  // A tackle throws up turf and jolts the camera for a moment (the game and
+  // replay cameras fully, the high ones a little); so does a ball that comes
+  // down on the grass, without the jolt.
+  contacts(state, dt, menu) {
+    const c = this.contact, tackle = state.tackle, key = tackle ? tackle.at : null;
+    if (key !== c.tackle) {
+      c.tackle = key;
+      const carrier = tackle && state.players.find(p => p.id === tackle.carrier);
+      if (carrier && !menu && state.phase !== 'presnap') {
+        this.debris.burst(carrier.x, -carrier.z, carrier.vx * 0.5, -carrier.vz * 0.5, 46, 1);
+        c.jolt = tackle.sack ? 1.25 : 1;
+        c.time = 0;
+      }
+    }
+    const y = state.ball.y || 0;
+    if (c.ballY > 0.45 && y <= 0.45 && !menu && (state.phase === 'dead' || state.phase === 'air') && !state.carrier) this.debris.burst(state.ball.x, -state.ball.z, 0, 0, 16, 0.6);
+    c.ballY = y;
+    this.debris.update(dt);
+    if (c.jolt > 0.01 && !this.calm) {
+      c.time += dt;
+      const strength = c.jolt * Math.exp(-c.time / 0.15) * (this.director.mode === 'game' ? 1 : 0.35);
+      this.camera.rotateX(0.0065 * strength * Math.sin(c.time * 58));
+      this.camera.rotateZ(0.004 * strength * Math.sin(c.time * 47 + 1.3));
+      if (c.time > 0.8) c.jolt = 0;
     }
   }
 

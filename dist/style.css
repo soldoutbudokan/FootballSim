@@ -53,6 +53,10 @@ kbd {
 
 /* Legibility shading over the 3D view: a left wash on the title screen, a light top and bottom band in game. */
 .shade { position: absolute; inset: 0; pointer-events: none; transition: opacity .4s; }
+.cut { position: absolute; inset: 0; pointer-events: none; background: #05090f; opacity: 0; }
+.cut.run { animation: cut-up .45s ease-out; }
+@keyframes cut-up { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cut.run { animation: none; } }
 .in-menu .shade { background: linear-gradient(90deg, rgba(9, 26, 45, .9) 0%, rgba(9, 26, 45, .66) 30%, rgba(9, 26, 45, 0) 58%), linear-gradient(0deg, rgba(9, 26, 45, .7) 0%, rgba(9, 26, 45, 0) 22%); }
 .in-game .shade { background: linear-gradient(180deg, rgba(9, 26, 45, .4) 0%, rgba(9, 26, 45, 0) 16%, rgba(9, 26, 45, 0) 74%, rgba(9, 26, 45, .5) 100%); }
 

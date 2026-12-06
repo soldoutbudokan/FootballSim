@@ -1,4 +1,4 @@
-// Short synthesized practice-field sounds. Nothing plays until the player turns
+// Short synthesized field sounds, and in the stadium the crowd. Nothing plays until the player turns
 // sound on; simulation events without a sound here are ignored.
 export class FieldAudio {
   constructor() {
@@ -50,6 +50,35 @@ export class FieldAudio {
     filter.connect(gain);
     gain.connect(this.master);
     this.ambience.start();
+
+    // The stadium's house: one band of noise for its murmur and a brighter
+    // one for the roar, both silent until setCrowd raises them.
+    const house = this.context.createBufferSource();
+    house.buffer = this.noise;
+    house.loop = true;
+    this.crowd = [[520, .5], [1700, .7]].map(([frequency, q]) => {
+      const band = this.context.createBiquadFilter(), level = this.context.createGain();
+      band.type = 'bandpass';
+      band.frequency.value = frequency;
+      band.Q.value = q;
+      level.gain.value = 0;
+      house.connect(band);
+      band.connect(level);
+      level.connect(this.master);
+      return level;
+    });
+    house.start();
+    this.crowdLevel = -1;
+  }
+
+  // How loud the house is: 0 (settled) to 1 (on its feet); below 0 there is
+  // no house (the practice facility).
+  setCrowd(level) {
+    if (!this.context || !this.crowd || Math.abs(level - this.crowdLevel) < 0.02) return;
+    this.crowdLevel = level;
+    const now = this.context.currentTime, there = level >= 0, up = Math.max(0, Math.min(1, level));
+    this.crowd[0].gain.setTargetAtTime(there ? .12 + .5 * up : 0, now, .3);
+    this.crowd[1].gain.setTargetAtTime(there ? .01 + .4 * up * up : 0, now, .25);
   }
 
   suspend() { this.context?.suspend(); }
