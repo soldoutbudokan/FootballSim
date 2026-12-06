@@ -232,33 +232,60 @@ void main() {
   gl_FragColor = vec4(mix(centre.rgb, sum / weight, still), centre.a);
 }`;
 
-// Depth of field, far field only: a 12-tap disc at half resolution whose
-// radius follows the circle of confusion. Taps nearer than the focal plane do
-// not bleed onto the background.
+// Depth of field, far field only, at half resolution and in two passes.
+// The first collects the far field: each texel is the mean of the four pixels
+// under it, each weighted by how far it is beyond the focal plane (nothing
+// for one in focus, so nothing sharp bleeds onto the background), with the
+// mean weight in alpha. Its mipmaps are that picture at coarser scales.
+// The second is a 12-tap disc whose radius follows the circle of confusion.
+// Each tap reads the level whose texels are as wide as the taps are apart:
+// twelve taps of the frame itself leave holes between them, and a camera
+// flash in the crowd came out as a cluster of specks instead of a disc.
+const DOF_FAR_FRAGMENT = /* glsl */`
+${DEPTH_PARS}
+uniform sampler2D tColor;
+uniform vec2 texel;       // one texel of the frame
+uniform float focus;      // yards
+uniform float range;      // yards beyond the focus over which blur reaches its maximum
+varying vec2 vUv;
+vec4 farField(vec2 uv) {
+  float w = smoothstep(0.0, 0.25, clamp((depthAt(uv) - focus) / range, 0.0, 1.0));
+  return vec4(min(texture2D(tColor, uv).rgb, vec3(8.0)) * w, w);
+}
+void main() {
+  vec2 d = texel * 0.5;
+  gl_FragColor = 0.25 * (farField(vUv - d) + farField(vUv + vec2(d.x, -d.y)) + farField(vUv + vec2(-d.x, d.y)) + farField(vUv + d));
+}`;
+
+// Twelve taps spread evenly over a disc are this far apart, in radii:
+// sqrt(pi / 12).
+export const DOF_TAP_SPACING = 0.51;
+
 const DOF_FRAGMENT = /* glsl */`
 ${DEPTH_PARS}
 uniform sampler2D tColor;
+uniform sampler2D tFar;   // the far field, with mipmaps
 uniform vec2 texel;       // one texel of this (half-resolution) target
-uniform float focus;      // yards
-uniform float range;      // yards beyond the focus over which blur reaches its maximum
+uniform float focus;
+uniform float range;
 uniform float maxBlur;    // texels
 varying vec2 vUv;
-float coc(float z) { return clamp((z - focus) / range, 0.0, 1.0); }
 void main() {
-  float c = coc(depthAt(vUv));
-  vec3 sum = texture2D(tColor, vUv).rgb;
-  float weight = 1.0;
+  float c = clamp((depthAt(vUv) - focus) / range, 0.0, 1.0);
+  vec3 color = texture2D(tColor, vUv).rgb;
   if (c > 0.02) {
+    float radius = c * maxBlur;
+    float lod = max(0.0, log2(radius * ${DOF_TAP_SPACING}) + DOF_LOD_BIAS);
+    // (The pixel's own colour, with next to no weight: never a division by zero.)
+    vec4 sum = vec4(color, 1.0) * 0.001 + textureLod(tFar, vUv, lod);
     float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     for (int i = 0; i < 12; i++) {
       float angle = phi + float(i) * 2.3999632;
-      vec2 uv = vUv + vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 12.0) * c * maxBlur * texel;
-      float w = smoothstep(0.0, 0.25, coc(depthAt(uv))) + 0.001;
-      sum += min(texture2D(tColor, uv).rgb, vec3(8.0)) * w;
-      weight += w;
+      sum += textureLod(tFar, vUv + vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 12.0) * radius * texel, lod);
     }
+    color = sum.rgb / sum.a;
   }
-  gl_FragColor = vec4(sum / weight, c);
+  gl_FragColor = vec4(color, c);
 }`;
 
 const COMPOSITE_FRAGMENT = /* glsl */`
@@ -387,10 +414,12 @@ function material(fragmentShader, uniforms, defines = {}) {
   });
 }
 
-function colorTarget(type, filter = THREE.LinearFilter) {
+// `mipmaps`: the renderer makes them each time the target has been drawn to.
+function colorTarget(type, filter = THREE.LinearFilter, mipmaps = false) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
-    minFilter: filter, magFilter: filter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+    minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : filter, magFilter: filter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: mipmaps,
   });
   target.texture.wrapS = target.texture.wrapT = THREE.ClampToEdgeWrapping;
   return target;
@@ -439,6 +468,7 @@ export class PostPipeline {
     this.bloomDown = [];
     this.bloomUp = [];
     this.dofTarget = null;
+    this.dofFar = null;
     this.streakTargets = null;
     this.motionTarget = null;
     this.variant = '';
@@ -470,7 +500,12 @@ export class PostPipeline {
       tColor: { value: null }, tDepth: { value: null }, reproject: { value: new THREE.Matrix4() },
       shutter: { value: 0.5 }, maxBlur: { value: new THREE.Vector2() },
     }, { MOTION_SAMPLES: 8 });
-    this.dofMaterial = material(DOF_FRAGMENT, { ...depth(), tColor: { value: null }, texel: { value: new THREE.Vector2() }, focus: { value: 20 }, range: { value: 60 }, maxBlur: { value: 5 } });
+    this.dofFarMaterial = material(DOF_FAR_FRAGMENT, { ...depth(), tColor: { value: null }, texel: { value: new THREE.Vector2() }, focus: { value: 20 }, range: { value: 60 } });
+    const far = this.dofFarMaterial.uniforms;
+    this.dofMaterial = material(DOF_FRAGMENT, {
+      tDepth: far.tDepth, nearFar: far.nearFar, projScale: far.projScale, tColor: far.tColor, focus: far.focus, range: far.range,
+      tFar: { value: null }, texel: { value: new THREE.Vector2() }, maxBlur: { value: 5 },
+    }, { DOF_LOD_BIAS: '0.5' });
     this.compositeMaterial = material(COMPOSITE_FRAGMENT, {
       tColor: { value: null }, tAo: { value: null }, tBloom: { value: null }, tStreak: { value: null }, tDof: { value: null },
       texel: { value: new THREE.Vector2() },
@@ -510,7 +545,10 @@ export class PostPipeline {
       this.bloomDown.push(colorTarget(THREE.HalfFloatType));
       if (i < settings.bloom - 1) this.bloomUp.push(colorTarget(THREE.HalfFloatType));
     }
-    if (settings.dof) this.dofTarget = colorTarget(THREE.HalfFloatType);
+    if (settings.dof) {
+      this.dofTarget = colorTarget(THREE.HalfFloatType);
+      this.dofFar = colorTarget(THREE.HalfFloatType, THREE.LinearFilter, true);
+    }
     if (settings.streak && settings.bloom) this.streakTargets = [colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType)];
     if (settings.motion) {
       this.motionTarget = colorTarget(THREE.HalfFloatType);
@@ -545,7 +583,10 @@ export class PostPipeline {
       this.bloomDown[i].setSize(bw, bh);
       if (this.bloomUp[i]) this.bloomUp[i].setSize(bw, bh);
     }
-    if (this.dofTarget) this.dofTarget.setSize(half(w), half(h));
+    if (this.dofTarget) {
+      this.dofTarget.setSize(half(w), half(h));
+      this.dofFar.setSize(half(w), half(h));
+    }
     if (this.motionTarget) this.motionTarget.setSize(w, h);
     if (this.streakTargets) {
       const qw = half(half(w)), qh = half(half(h));
@@ -645,14 +686,18 @@ export class PostPipeline {
 
     const useDof = !!(dof && this.dofTarget);
     if (useDof) {
-      const u = this.dofMaterial.uniforms;
-      u.tDepth.value = depthTexture;
-      u.tColor.value = color;
-      u.nearFar.value.set(camera.near, camera.far);
-      u.projScale.value.set(tanHalf * camera.aspect, tanHalf);
+      // (The two passes share the depth, colour and focus uniforms.)
+      const far = this.dofFarMaterial.uniforms, u = this.dofMaterial.uniforms;
+      far.tDepth.value = depthTexture;
+      far.tColor.value = color;
+      far.nearFar.value.set(camera.near, camera.far);
+      far.projScale.value.set(tanHalf * camera.aspect, tanHalf);
+      far.texel.value.set(1 / w, 1 / h);
+      far.focus.value = dof.focus;
+      far.range.value = dof.range;
+      this.pass(this.dofFarMaterial, this.dofFar);
+      u.tFar.value = this.dofFar.texture;
       u.texel.value.set(1 / this.dofTarget.width, 1 / this.dofTarget.height);
-      u.focus.value = dof.focus;
-      u.range.value = dof.range;
       u.maxBlur.value = dof.blur * this.dofTarget.height / 900;
       this.pass(this.dofMaterial, this.dofTarget);
       composite.tDof.value = this.dofTarget.texture;
@@ -743,13 +788,13 @@ export class PostPipeline {
   }
 
   disposeTargets() {
-    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget, this.motionTarget, ...(this.streakTargets || [])];
+    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget, this.dofFar, this.motionTarget, ...(this.streakTargets || [])];
     for (const target of all) {
       if (!target) continue;
       target.depthTexture?.dispose();
       target.dispose();
     }
-    this.sceneTarget = this.dofTarget = this.aoTargets = this.motionTarget = this.streakTargets = null;
+    this.sceneTarget = this.dofTarget = this.dofFar = this.aoTargets = this.motionTarget = this.streakTargets = null;
     this.bloomDown = [];
     this.bloomUp = [];
   }
@@ -757,6 +802,6 @@ export class PostPipeline {
   dispose() {
     this.disposeTargets();
     this.quad.geometry.dispose();
-    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.motionMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
+    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.motionMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
   }
 }

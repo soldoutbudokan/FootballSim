@@ -329,6 +329,56 @@ cameraTest('the HDR target asks for no more samples than the GPU gives a float f
   assert.equal(msaaSamples(gl(new Int32Array([4, 2])), 0), 0);
 });
 
+cameraTest('depth of field: a far field with mipmaps, then the disc, and only for a lens that asks', () => {
+  const { PostPipeline, postSettings, DOF_TAP_SPACING } = envModules.post;
+  const passes = [];
+  const renderer = {
+    capabilities: { maxSamples: 4 }, toneMappingExposure: 1, target: null,
+    setRenderTarget(target) { this.target = target; },
+    render(scene) { passes.push({ target: this.target, material: scene.children[0]?.material }); },
+  };
+  const pipeline = new PostPipeline(renderer);
+  pipeline.configure(postSettings(PROFILES[3]));
+  pipeline.setSize(1601, 901);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 2600);
+  camera.updateMatrixWorld();
+  const scene = new THREE.Scene(), blurs = [pipeline.dofFarMaterial, pipeline.dofMaterial];
+  pipeline.render(scene, camera, 1 / 60);
+  assert.ok(!passes.some(p => blurs.includes(p.material)), 'the game camera has none');
+  assert.equal(passes.at(-1).target, null, 'the last pass draws to the screen');
+
+  passes.length = 0;
+  pipeline.render(scene, camera, 1 / 60, { dof: { focus: 30, range: 90, blur: 6 }, cinematic: true });
+  const far = passes.findIndex(p => p.material === blurs[0]), disc = passes.findIndex(p => p.material === blurs[1]);
+  assert.ok(far > 0 && disc === far + 1, 'the far field is collected, then blurred');
+  const source = passes[far].target;
+  assert.deepEqual([source.width, source.height], [801, 451], 'at half resolution');
+  assert.equal(source.texture.generateMipmaps, true, 'the renderer makes its mipmaps after the pass');
+  assert.equal(source.texture.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(pipeline.dofMaterial.uniforms.tFar.value, source.texture);
+  assert.notEqual(passes[disc].target, source, 'never read and written in one pass');
+  assert.equal(pipeline.compositeMaterial.uniforms.tDof.value, passes[disc].target.texture);
+  assert.equal(pipeline.dofMaterial.uniforms.maxBlur.value, 6 * 451 / 900, 'the same share of the frame at any size');
+  // Each tap reads the level whose texels are as wide as the taps are apart;
+  // taps of the frame itself leave holes that a camera flash shows up.
+  assert.ok(Math.abs(DOF_TAP_SPACING - Math.sqrt(Math.PI / 12)) < 0.005);
+  const shader = pipeline.dofMaterial.fragmentShader;
+  assert.ok(shader.includes(`log2(radius * ${DOF_TAP_SPACING})`) && shader.includes('textureLod(tFar'));
+  assert.equal(shader.split('tColor').length, 3, 'the frame is read once: the pixel itself');
+  // What is in focus has no weight in the far field, so it cannot bleed.
+  assert.ok(pipeline.dofFarMaterial.fragmentShader.includes('smoothstep(0.0, 0.25, clamp((depthAt(uv) - focus) / range, 0.0, 1.0))'));
+  for (const name of ['tDepth', 'nearFar', 'tColor', 'focus', 'range']) assert.equal(pipeline.dofMaterial.uniforms[name], pipeline.dofFarMaterial.uniforms[name], name + ' is shared');
+
+  // Balanced has no depth of field: no targets for it, and no passes.
+  pipeline.configure(postSettings(PROFILES[1]));
+  assert.equal(pipeline.dofTarget, null);
+  assert.equal(pipeline.dofFar, null);
+  passes.length = 0;
+  pipeline.render(scene, camera, 1 / 60, { dof: { focus: 30, range: 90, blur: 6 }, cinematic: true });
+  assert.ok(!passes.some(p => blurs.includes(p.material)));
+  pipeline.dispose();
+});
+
 cameraTest('height fog thickens with distance, thins with height and leaves the play clear', () => {
   const { fogAmount } = envModules.atmosphere;
   for (const [id, p] of allPresets()) {
