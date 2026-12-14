@@ -1134,7 +1134,7 @@ export const defense = {
     // the distance (40 % on first down, 60 % on second); turnovers and sacks
     // never.
     const need = this.down === 1 ? 0.4 : this.down === 2 ? 0.6 : 1;
-    const win = result.kind === 'touchdown' || (result.kind !== 'interception' && result.kind !== 'sack' && result.kind !== 'safety' && (result.firstDown || result.yards >= need * this.toGo));
+    const win = result.kind === 'touchdown' || (result.kind !== 'interception' && result.kind !== 'fumble' && result.kind !== 'sack' && result.kind !== 'safety' && (result.firstDown || result.yards >= need * this.toGo));
     const fam = scout.fam[call.coverage] ||= { n: 0, win: 0 };
     fam.n++; if (win) fam.win++;
   },

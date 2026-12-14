@@ -189,7 +189,8 @@ test('a pro defender reacts to where the carrier was 0.28 s ago and leads him to
 
 test('a well-timed cutback makes a closing defender overrun; a straight runner is tackled',()=>{
   const run=cutAt=>{
-    const s=openField(11),r=s.byId.R;advance(s,1.4,{z:1,sprint:true});
+    // A fumble on the hit is its own test (fumbles.test.mjs); here the tackle is the subject.
+    const s=openField(11),r=s.byId.R;s.config.fumbles=false;advance(s,1.4,{z:1,sprint:true});
     const d=s.byId.SS;d.x=r.x+7;d.z=r.z+11;d.vx=-3;d.vz=-6;d.turned=true;
     let cut=false,closest=Infinity;
     for(let i=0;i<260&&s.phase!=='dead';i++){
@@ -406,7 +407,8 @@ test('trailing pursuers shade to their own side of the carrier while they are st
 test('after a tackle the other defenders pull up beside the pile instead of lining up behind it', () => {
   let reps = 0;
   for (let seed = 1; seed <= 40; seed++) for (const play of ['zone', 'stretch']) {
-    const s = new Simulation(seed, { offense: play, coverage: 'random', difficulty: 'pro', mode: 'reps' });
+    // No fumbles: the pile after a tackle is the subject (fumbles.test.mjs has the loose ball).
+    const s = new Simulation(seed, { offense: play, coverage: 'random', difficulty: 'pro', mode: 'reps', fumbles: false });
     s.snap();
     // Who was still coming when the carrier was wrapped up (not blocked, not
     // already at arm's length).

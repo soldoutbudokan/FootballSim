@@ -319,6 +319,7 @@ export const comeback = {
       return;
     }
     if (r.kind === 'interception') { this.endGame('loss', 'Intercepted'); return; }
+    if (r.kind === 'fumble') { this.endGame('loss', 'Fumble lost'); return; }
     if (r.kind === 'safety') { g.them += 2; this.endGame('loss', 'Safety'); return; }
     if (this.down === 4 && !r.firstDown) { this.endGame('loss', 'Turned over on downs'); return; }
     const spot = clamp(this.spot + r.yards, 11, 109);
