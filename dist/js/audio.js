@@ -136,6 +136,9 @@ const SOUNDS = {
   handoff: a => a.tone(110, .12, .55, 'triangle', 40),
   whistle: a => a.tone(2200, .28, .12, 'sine', 1900),
   interception: a => a.tone(2200, .28, .12, 'sine', 1900),
+  // The ball hits the turf; then a short whistle when somebody falls on it.
+  fumble: a => { a.tone(70, .14, .4, 'sine', 40); a.burst({ duration: .1, volume: .25, type: 'lowpass', freq: 600, end: 150, delay: .05 }); },
+  recovery: a => a.tone(2200, .2, .1, 'sine', 1900),
   touchdown: a => { a.tone(520, .5, .24, 'triangle', 780); a.tone(780, .45, .2, 'triangle', 1040, .18); },
   juke: a => { a.tone(160, .08, .12, 'triangle', 90); a.burst({ duration: .09, volume: .12, type: 'highpass', freq: 2400, end: 1600 }); },
   // Quiet cleat scrape on a plant-and-cut.

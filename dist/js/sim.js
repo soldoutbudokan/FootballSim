@@ -105,6 +105,21 @@ const TACKLE = {
   base: 0.88, speed: 0.1, square: 0.25, min: 0.25, max: 0.97, help: 0.5,
   shaken: 0.38, shakeTime: 0.3, overrun: 0.32, overrunTime: 0.8, missAngle: 40 * DEG,
 };
+// Fumbles: a hit can knock the ball loose. The odds grow with how hard the
+// two men meet (their closing speed, yd/s): none below `soft`, `odds` at
+// `hard` and above, about 1 in 70 carries over a drive. The ball pops out at
+// the pair's shared momentum plus a random `pop`, bounces off its point
+// (`bounce` of the fall back up, the skid turned up to `skew` either way) and
+// rolls to a stop at `friction` yd/s². Anybody on his feet within `chase`
+// runs at it. A man whose hands are within `reach` of a ball below `low`
+// gets one try at it (then none for `retry` s, and nobody tries again for
+// `between` s, as the men in the scrum get in each other's way): he comes up with a rolling
+// ball `held` of the time and a bouncing one `bouncing` of the time, and
+// otherwise knocks it on by up to `knock` yd/s. After `wait` s the nearest
+// man within `late` yd has it.
+// The draws come from a second seeded stream, so a rep with no fumble plays
+// exactly as it did before fumbles existed.
+const FUMBLE = { soft: 5, hard: 14, odds: 0.04, pop: 2.5, up: 2.8, bounce: 0.45, minBounce: 1.5, skid: 0.7, skew: 0.8, friction: 6, reach: 0.8, low: 0.9, chase: 15, scoop: 0.15, held: 0.8, bouncing: 0.35, rolling: 1.5, retry: 0.5, between: 0.25, knock: 3, wait: 4, late: 2 };
 const REPLAY_TAIL = 2;                 // seconds of the dead ball kept in the recording
 const BALL_REST = 0.1;                 // centre height of a ball lying on the turf
 const CATCH_GRACE = 0.35;              // a new carrier runs on through the catch
@@ -524,9 +539,10 @@ const HANDS = { cb: 0.52, s: 0.56, lb: 0.40, dl: 0.18 };
 export class Simulation {
   constructor(seed = Date.now(), options = {}) {
     this.random = seededRandom(seed);
+    this.fumbleRandom = seededRandom((Number(seed) ^ 0x5f3759df) >>> 0);
     this.config = { spot: 35, offense: 'random', coverage: 'random', difficulty: 'allpro', mode: 'drive', flip: false, ...options };
     // td counts every touchdown; passTd only those on a completed pass (for the passer rating).
-    this.stats = { reps: 0, attempts: 0, completions: 0, yards: 0, passing: 0, rushing: 0, td: 0, passTd: 0, ints: 0, sacks: 0 };
+    this.stats = { reps: 0, attempts: 0, completions: 0, yards: 0, passing: 0, rushing: 0, td: 0, passTd: 0, ints: 0, sacks: 0, fumbles: 0 };
     this.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
     this.play = PLAYS[0]; this.events = [];
@@ -568,7 +584,7 @@ export class Simulation {
     this.serial++; this.spike = null;
     this.phase = 'presnap'; this.time = 0; this.deadTime = 0;
     this.pass = null; this.throwIntent = null; this.result = null;
-    this.handoff = false; this.crossedLine = false; this.tackler = null; this.tackle = null; this.holder = null; this.misses = [];
+    this.handoff = false; this.crossedLine = false; this.tackler = null; this.tackle = null; this.holder = null; this.misses = []; this.loose = null;
     this.selected = 'QB'; this.carrier = 'QB'; this.jukeCooldown = 0;
     this.recording = []; this.recordClock = 0;
     this.completed = false; this.threw = false; this.events = [];
@@ -893,7 +909,9 @@ export class Simulation {
     this.jukeCooldown = Math.max(0, this.jukeCooldown - dt);
     if (this.phase === 'dead') { this.stepDead(dt); return; }
     this.time += dt;
-    if (this.scripted) this.stepScripted(dt); else this.stepPlay(dt, input);
+    if (this.scripted) this.stepScripted(dt);
+    else if (this.phase === 'loose') this.stepLoose(dt);
+    else this.stepPlay(dt, input);
     this.recordClock += dt;
     if (this.recordClock >= 0.05) { this.recordClock -= 0.05; this.saveFrame(); }
   }
@@ -1474,6 +1492,7 @@ export class Simulation {
     const controlled = this.carrier || this.selected;
     for (const p of this.players) {
       if (this.phase === 'tackle' && (p.id === this.carrier || p.id === this.tackle.tackler)) continue;
+      if (this.loose?.pile && (p.id === this.loose.from || p.id === this.tackle.tackler)) continue;
       const started = moveBody(p, p.want.x, p.want.z, dt, { brakeScale: p.ease });
       if (!started) continue;
       p.lastMoveAt = this.time;
@@ -1543,6 +1562,10 @@ export class Simulation {
     const toward = q => Math.atan2(q.x - p.x, q.z - p.z);
     const qb = this.byId.QB, live = this.phase === 'live' || this.phase === 'air';
     if (this.phase === 'dead') return speed > 0.5 ? Math.atan2(p.vx, p.vz) : p.facing;
+    if (this.phase === 'loose') {
+      if (this.tackle && p.id === this.tackle.tackler) return toward(this.byId[this.loose.from]);
+      return speed > 0.5 ? Math.atan2(p.vx, p.vz) : toward(this.ball);
+    }
     if (p.engaged && this.byId[p.engaged]) return toward(this.byId[p.engaged]);
     // Pass blockers kick-slide facing their man (or downfield), never turning
     // their backs on the rush.
@@ -1829,6 +1852,139 @@ export class Simulation {
     this.tackle = { tackler: d.id, at: this.time, from: { x: c.x, z: c.z }, helpers: new Set(), sack, hit, joined: [] };
     this.tackler = d.id; this.phase = 'tackle'; this.throwIntent = null;
     this.events.push('tackle');
+    // Drawn on every hit, so the second stream does not depend on how hard.
+    const roll = this.fumbleRandom(), closing = Math.hypot(hit.cvx - hit.dvx, hit.cvz - hit.dvz);
+    if (this.config.fumbles !== false && roll < FUMBLE.odds * clamp((closing - FUMBLE.soft) / (FUMBLE.hard - FUMBLE.soft), 0, 1)) this.fumble(c, d);
+  }
+
+  // ---------------------------------------------------------------------------
+  // A loose ball (FUMBLE): out of the carrier's hands on the hit, then a
+  // scramble until somebody falls on it or it goes out.
+  fumble(c, d) {
+    const b = this.ball, side = (this.fumbleRandom() - 0.5) * 2 * FUMBLE.pop;
+    const fx = Math.sin(c.facing), fz = Math.cos(c.facing);
+    this.ball = { x: b.x, y: b.y, z: b.z, vx: (c.vx + d.vx) / 2 + fz * side, vy: FUMBLE.up, vz: (c.vz + d.vz) / 2 - fx * side };
+    this.loose = { from: c.id, at: this.time, x: c.x, z: c.z, sack: this.tackle.sack, pile: true, tried: {} };
+    this.carrier = null; this.phase = 'loose';
+    this.events.push('fumble');
+  }
+
+  stepLoose(dt) {
+    const L = this.loose;
+    this.tickActions(dt);
+    this.planScramble();
+    this.moveAll(dt);
+    // The fumbler and his tackler go down together (dragTackle), then stay
+    // down; the tackler gets back up once his tackle runs out.
+    if (L.pile) {
+      const c = this.byId[L.from];
+      this.dragTackle(dt, c);
+      if (Math.hypot(c.vx, c.vz) < 0.5 && this.time - this.tackle.at >= TACKLE_HOLD) {
+        L.pile = false;
+        c.action = 'down'; c.actionTime = 60; c.vx = c.vz = 0;
+      }
+    }
+    this.separate();
+    this.updateBodies(dt);
+    this.recordTrails();
+    this.rollBall(dt);
+    this.checkRecovery();
+    if (this.time > 22 && this.phase !== 'dead') this.endRep('Rep complete', 'timeout');
+  }
+
+  // Everybody on his feet near the ball runs at where it will be, flat out;
+  // the rest ease up.
+  planScramble() {
+    const b = this.ball, target = this.looseTarget();
+    for (const p of this.players) {
+      if (['down', 'wrapped', 'tackle', 'stumble'].includes(p.action)) { p.want = ZERO; continue; }
+      const dx = target.x - p.x, dz = target.z - p.z, gap = Math.hypot(dx, dz);
+      if (gap < FUMBLE.chase) { p.want = scaled(dx, dz, speedCap(p)); p.sprinting = true; }
+      else { p.want = scaled(dx, dz, speedCap(p, 0.4)); p.ease = 0.6; }
+    }
+  }
+
+  // Where to run for a loose ball: where it comes down if it is in the air,
+  // a little ahead of it if it is rolling.
+  looseTarget() {
+    const b = this.ball, up = b.y - BALL_REST;
+    if (up <= 0.05) return { x: b.x + b.vx * 0.3, z: b.z + b.vz * 0.3 };
+    const t = (b.vy + Math.sqrt(b.vy * b.vy + 2 * GRAVITY * up)) / GRAVITY;
+    return { x: b.x + b.vx * t, z: b.z + b.vz * t };
+  }
+
+  // A football off the turf bounces high and sideways, then rolls and stops.
+  rollBall(dt) {
+    const b = this.ball;
+    if (b.y <= BALL_REST + 1e-6 && b.vy <= 0) {
+      b.y = BALL_REST; b.vy = 0;
+      const speed = Math.hypot(b.vx, b.vz), left = Math.max(0, speed - FUMBLE.friction * dt);
+      if (left < 0.05) { b.vx = b.vz = 0; return; }
+      b.vx *= left / speed; b.vz *= left / speed;
+      b.x += b.vx * dt; b.z += b.vz * dt;
+      return;
+    }
+    b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt - 0.5 * GRAVITY * dt * dt; b.vy -= GRAVITY * dt;
+    if (b.y > BALL_REST) return;
+    b.y = BALL_REST;
+    if (-b.vy > FUMBLE.minBounce) {
+      const turn = (this.fumbleRandom() - 0.5) * 2 * FUMBLE.skew, cos = Math.cos(turn), sin = Math.sin(turn);
+      const vx = b.vx * FUMBLE.skid, vz = b.vz * FUMBLE.skid;
+      b.vx = vx * cos - vz * sin; b.vz = vx * sin + vz * cos; b.vy = -b.vy * FUMBLE.bounce;
+    } else b.vy = 0;
+  }
+
+  // Out of bounds the offense keeps it, at the spot of the fumble if it went
+  // forward; out of the back of an end zone it is a touchback or a safety.
+  // Otherwise the first man on his feet with his hands on a low ball has it.
+  checkRecovery() {
+    const b = this.ball, L = this.loose;
+    if (this.phase !== 'loose') return;
+    if (b.z < 0) { this.finish('Safety', -this.spot, 'safety'); return; }
+    if (b.z > 120) { this.lose(null, L); return; }
+    if (Math.abs(b.x) > WIDTH / 2) {
+      const z = Math.min(b.z, L.z);
+      if (z <= 10) this.finish('Safety', z - this.spot, 'safety');
+      else this.finish('Fumble out of bounds', z - this.spot, 'out');
+      return;
+    }
+    if (b.y > FUMBLE.low || this.time - L.at < FUMBLE.scoop || this.time < (L.next ?? 0)) return;
+    const late = this.time - L.at > FUMBLE.wait;
+    let best = null, gap = late ? FUMBLE.late : FUMBLE.reach;
+    for (const p of this.players) {
+      if (p.id === L.from || ['down', 'wrapped', 'tackle'].includes(p.action)) continue;
+      if (!late && this.time - (L.tried[p.id] ?? -Infinity) < FUMBLE.retry) continue;
+      const g = Math.hypot(p.x - b.x, p.z - b.z);
+      if (g < gap) { gap = g; best = p; }
+    }
+    if (!best) return;
+    if (!late) {
+      const rolling = b.y <= BALL_REST + 1e-6 && Math.hypot(b.vx, b.vz) < FUMBLE.rolling;
+      L.tried[best.id] = this.time; L.next = this.time + FUMBLE.between;
+      if (this.fumbleRandom() >= (rolling ? FUMBLE.held : FUMBLE.bouncing)) {
+        // Knocked on: the ball squirts away from his hands.
+        const kx = (this.fumbleRandom() - 0.5) * 2 * FUMBLE.knock, kz = (this.fumbleRandom() - 0.5) * 2 * FUMBLE.knock;
+        b.vx = b.vx * 0.5 + kx + best.vx * 0.3; b.vz = b.vz * 0.5 + kz + best.vz * 0.3;
+        if (b.y <= BALL_REST + 1e-6) b.vy = 1.2;
+        best.action = 'catch'; best.actionTime = 0.3;
+        return;
+      }
+    }
+    best.action = 'catch'; best.actionTime = 0.45;
+    if (L.sack) this.stats.sacks++;
+    this.events.push('recovery');
+    if (best.team === 'defense') { this.lose(best, L); return; }
+    this.carrier = this.selected = best.id;
+    this.holdBall(best);
+    if (best.z >= GOAL) { this.stats.td++; this.finish('Touchdown', Math.max(0, GOAL - this.spot), 'touchdown'); }
+    else this.endRep(L.sack ? 'Sacked, fumble recovered' : 'Fumble recovered', L.sack ? 'sack' : 'tackle');
+  }
+
+  // The defense has it: a turnover, scored from where the ball came out.
+  lose(p, L) {
+    this.stats.fumbles++;
+    if (p) { this.holder = p.id; this.holdBall(p); }
+    this.finish('Fumble lost', L.z - this.spot, 'fumble');
   }
 
   brokenTackle(d, c) {
@@ -1844,9 +2000,9 @@ export class Simulation {
 
   // Wrapped up, the carrier keeps going, decelerating at 12 yd/s² plus 6 for
   // each extra defender in on the tackle; the tackler rides him down.
-  dragTackle(dt) {
-    const t = this.tackle, c = this.byId[this.carrier], d = this.byId[t.tackler];
-    for (const q of this.defense) {
+  dragTackle(dt, c = this.byId[this.carrier]) {
+    const t = this.tackle, d = this.byId[t.tackler];
+    if (this.phase === 'tackle') for (const q of this.defense) {
       if (q.id === d.id || t.helpers.has(q.id) || q.engaged || q.action === 'stumble' || dist(q, c) >= REACH) continue;
       t.helpers.add(q.id);
       t.joined.push({ id: q.id, at: this.time });
@@ -1930,7 +2086,7 @@ export class Simulation {
     if (this.game) return this.nextDown();
     if (this.config.mode === 'drive') {
       const r = this.result;
-      if (['touchdown', 'interception', 'safety'].includes(r.kind) || (this.down === 4 && !r.firstDown)) {
+      if (['touchdown', 'interception', 'fumble', 'safety'].includes(r.kind) || (this.down === 4 && !r.firstDown)) {
         this.spot = this.config.spot; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
       } else {
         this.spot = clamp(this.spot + r.yards, 11, 109);
@@ -1954,7 +2110,7 @@ export class Simulation {
       pocket: this.inPocket(),
       // For the animation: the tackle in progress (or the one that ended the
       // rep) and the last few missed tackles.
-      tackle: L ? L.tackle : this.tackle ? { tackler: this.tackle.tackler, carrier: this.carrier, at: this.tackle.at, sack: this.tackle.sack, ...this.tackle.hit, helpers: this.tackle.joined.slice() } : null,
+      tackle: L ? L.tackle : this.tackle ? { tackler: this.tackle.tackler, carrier: this.loose ? this.loose.from : this.carrier, at: this.tackle.at, sack: this.tackle.sack, ...this.tackle.hit, helpers: this.tackle.joined.slice() } : null,
       misses: L ? L.misses : this.misses.slice(),
       ball: { ...this.ball },
       players: this.players.map(p => ({

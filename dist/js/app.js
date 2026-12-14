@@ -36,7 +36,7 @@ const DOWN_NAMES = ['', '1ST', '2ND', '3RD', '4TH'];
 // A W S D Space (plays.js PASS_KEYS): pad A, X, Y, B, RB.
 const PASS_BUTTONS = [0, 2, 3, 1, 5];
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-const BAD_RESULTS = ['interception', 'sack', 'safety', 'nogood'];
+const BAD_RESULTS = ['interception', 'fumble', 'sack', 'safety', 'nogood'];
 // Comeback: dialogs that leave the clock running when it is (a play is
 // called while everybody lines up), how many plays the call sheet lists, and
 // how long the last play stays on screen before the final score.
@@ -944,13 +944,13 @@ function renderPlayCounts() {
 // The controlled player's state line. Every simulation phase has an entry
 // (null: decided by his action and movement below), and so does every
 // action (plan 3.4; null: decided by movement). Unknown values fall through.
-const PHASE_STATES = { presnap: 'READY', live: null, air: 'PASS AWAY', run: null, tackle: 'WRAPPED', dead: null };
+const PHASE_STATES = { presnap: 'READY', live: null, air: 'PASS AWAY', run: null, tackle: 'WRAPPED', loose: 'LOOSE BALL', dead: null };
 const ACTION_STATES = {
   ready: 'READY', run: null, cut: null, juke: 'JUKE', block: 'ENGAGED', throw: 'THROWING', catch: 'CATCH',
   carry: null, wrapped: 'WRAPPED', tackle: 'TACKLING', down: 'DOWN', stumble: 'STUMBLING',
 };
 // After the whistle: how the rep ended for him.
-const DEAD_STATES = { tackle: 'DOWN', sack: 'DOWN', safety: 'DOWN', out: 'OUT OF BOUNDS', touchdown: 'TOUCHDOWN', incomplete: 'INCOMPLETE', interception: 'INTERCEPTED', timeout: 'REP OVER' };
+const DEAD_STATES = { tackle: 'DOWN', sack: 'DOWN', safety: 'DOWN', out: 'OUT OF BOUNDS', touchdown: 'TOUCHDOWN', incomplete: 'INCOMPLETE', interception: 'INTERCEPTED', fumble: 'FUMBLE LOST', timeout: 'REP OVER' };
 
 function playerState(p, pre) {
   const phase = pre ? 'presnap' : sim.phase;
@@ -1033,7 +1033,7 @@ function renderResult(r, drive) {
     if (touchdown) tag = 'SCORE';
     else if (tried) tag = '2-POINT TRY';
     else if (kicked) tag = downAndDistance();
-    else if (r.kind === 'interception') tag = 'TURNOVER';
+    else if (r.kind === 'interception' || r.kind === 'fumble') tag = 'TURNOVER';
     else if (r.firstDown) tag = 'FIRST DOWN';
     else if (sim.down === 4) tag = 'TURNOVER ON DOWNS';
   }
