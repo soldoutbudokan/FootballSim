@@ -3,8 +3,9 @@ import { TAU, SIDES, clamp, lerp, smoothstep, bump, sampleTrack, wrapAngle, damp
 import { armAngles } from './pose.js';
 import { HAND, setHand, aimHand } from './hands.js';
 import { carryArm, tuck, cover, legsOut } from './carry.js';
-import { tackled, tackle, tackleYaw, shrugOff, missFor, knockedDown } from './tackle.js';
+import { tackled, tackle, tackleYaw, shrugOff, stiffArm, missFor, knockedDown } from './tackle.js';
 import { reachForBall, catchBall, giveBall, takeBall } from './ballskills.js';
+import { dive } from './dive.js';
 
 // Action layer: each function modifies the locomotion base pose for one
 // action of plan section 3.4 (plus 'pocket', the quarterback holding the ball
@@ -34,6 +35,11 @@ export function startAction(anim, action, data, p, ctx) {
     case 'juke': plant(anim, data, 0.45); break;
     case 'block':
       data.face = (q, c) => (q.engaged != null ? c.byId.get(q.engaged) : null);
+      break;
+    case 'dive':
+      data.yaw = () => anim.dive?.yaw;
+      anim.carryArm = undefined;
+      carryArm(anim, p);
       break;
     case 'tackled':
       data.yaw = (q, c) => c.tackle?.cyaw;
@@ -125,10 +131,23 @@ function handsUp(pose, d, w, x = 0.14, y = 0.1, z = 0.3) {
   }
 }
 
-// Standing around after the whistle: weight on one leg, eyes on the ball, and
-// a word about the play from the men near it: defenders wave off an
-// incompletion, the offense puts its arms up for a touchdown. Short, and not
-// everyone.
+// What a man does about the play once it is over: the scorer holds the ball
+// up and his teammates near him put both arms up; after a turnover the
+// defender with the ball holds it up and the defenders near him point the
+// way they now go; defenders near an incompletion wave it off. Short, and
+// not everyone. The holder's part is in the carry action.
+export function celebration(anim, p, ctx) {
+  if (!ctx.dead) return null;
+  const kind = ctx.state.result?.kind, defense = anim.spec.team === 'defense', holder = ctx.holderId === p.id;
+  const b = ctx.ball, near = Math.hypot(p.x - b.x, p.z - b.z);
+  if (kind === 'touchdown' && !defense) return holder ? 'score' : near < 16 && anim.seed > 0.35 ? 'arms-up' : null;
+  if ((kind === 'interception' || kind === 'fumble') && defense) return holder ? 'ball-up' : near < 15 && anim.seed > 0.3 ? 'our-ball' : null;
+  if (kind === 'incomplete' && defense && !holder && near < 7 && anim.seed < 0.62) return 'wave-off';
+  return null;
+}
+
+// Standing around after the whistle: weight on one leg, eyes on the ball,
+// and a word about the play from the men near it (celebration).
 function afterWhistle(anim, pose, p, ctx) {
   const still = 1 - smoothstep(0.3, 1.2, anim.speed), t = ctx.deadTime, d = anim.dims;
   if (still <= 0) return;
@@ -137,9 +156,8 @@ function afterWhistle(anim, pose, p, ctx) {
   pose.hips.z += -side * 0.06 * rest; pose.spine.z += side * 0.04 * rest;
   pose.feet[off].z += 0.07 * rest; pose.feet[off].x += SIDES[off] * 0.03 * rest;
   if (ctx.ballScene) anim.lookAt(pose, ctx.ballScene, 0.55 * rest);
-  const kind = ctx.state.result?.kind, defense = anim.spec.team === 'defense';
-  const b = ctx.ball, near = Math.hypot(p.x - b.x, p.z - b.z);
-  if (kind === 'incomplete' && defense && near < 7 && anim.seed < 0.62) {
+  const kind = celebration(anim, p, ctx);
+  if (kind === 'wave-off') {
     // "No good": the arms cross low in front and sweep out, twice.
     const from = 0.25 + 0.5 * anim.seed, u = (t - from) / 1.1, w = smoothstep(0, 0.15, u) * (1 - smoothstep(0.85, 1, u)) * still;
     if (w > 0) {
@@ -152,7 +170,7 @@ function afterWhistle(anim, pose, p, ctx) {
       }
       pose.spine.x += 0.06 * w;
     }
-  } else if (kind === 'touchdown' && !defense && ctx.holderId !== p.id && near < 16 && anim.seed > 0.35) {
+  } else if (kind === 'arms-up') {
     // Both arms straight up.
     const from = 0.35 + 0.8 * (anim.seed - 0.35), u = (t - from) / 1.3, w = smoothstep(0, 0.18, u) * (1 - smoothstep(0.8, 1, u)) * still;
     if (w > 0) {
@@ -161,6 +179,25 @@ function afterWhistle(anim, pose, p, ctx) {
         pose.elbows[i].lerp(_b.set(SIDES[i], -0.2, -0.4), w);
       }
       pose.spine.x -= 0.06 * w; pose.head.x -= 0.12 * w;
+    }
+  } else if (kind === 'our-ball') {
+    // "Our ball": one arm straight out the way the defense now goes (toward
+    // the offense's own goal line, simulation -z), held a moment; the man
+    // looks along it.
+    const from = 0.3 + 0.7 * (anim.seed - 0.3), u = (t - from) / 1.4, w = smoothstep(0, 0.14, u) * (1 - smoothstep(0.82, 1, u)) * still;
+    if (w > 0) {
+      const i = anim.seed < 0.65 ? 1 : 0, arm = 0.97 * (d.upperArm + d.forearm);
+      _c.set(p.x, 1.45, 30 - p.z);
+      anim.worldToChest(pose, _c, _a);
+      _d.set(SIDES[i] * d.shoulder[0], d.shoulder[1], d.shoulder[2]);
+      _a.sub(_d);
+      // Never back across his own body: at most straight out to his side.
+      if (_a.lengthSq() > 1e-6) { _a.normalize(); if (_a.x * SIDES[i] < -0.2) _a.x = -0.2 * SIDES[i]; _a.setLength(arm); }
+      pose.hands[i].lerp(_a.add(_d), w);
+      pose.elbows[i].lerp(_b.set(SIDES[i] * 0.4, -1, -0.3), w);
+      pose.wrists[i].lerp(_b.set(0, 0, 0), w);
+      setHand(pose, i, HAND.FLAT, w);
+      anim.lookAt(pose, _c, 0.6 * w);
     }
   }
 }
@@ -330,11 +367,23 @@ export const ACTIONS = {
       pose.head.x -= 0.1 * brace;
     }
     shrugOff(anim, pose, p, ctx);
-    // A touchdown: the free arm goes up for a moment.
-    if (ctx.dead && ctx.state.result?.kind === 'touchdown') {
-      const j = 1 - i, w = smoothstep(0.25, 0.6, ctx.deadTime) * (1 - smoothstep(1.5, 2.1, ctx.deadTime));
-      pose.hands[j].lerp(_a.set(SIDES[j] * 0.24, 0.78 * anim.dims.k, 0.12), w);
-      pose.elbows[j].lerp(_b.set(SIDES[j], -0.2, -0.3), w);
+    stiffArm(anim, pose, p, ctx);
+    // A touchdown: the ball up over his head and the other arm up beside it,
+    // and a couple of hops once he has pulled up. A defender who has taken
+    // the ball away holds it up. (After a dive, once he is back on his feet.)
+    const kind = celebration(anim, p, ctx);
+    if (kind === 'score' || kind === 'ball-up') {
+      const t = ctx.deadTime - (anim.upAt || 0), k = anim.dims.k, j = 1 - i, score = kind === 'score';
+      const w = smoothstep(0.25, 0.6, t) * (1 - smoothstep(score ? 1.8 : 1.6, score ? 2.4 : 2.2, t));
+      pose.hands[i].lerp(_a.set(SIDES[i] * 0.16, 0.84 * k, 0.1), w);
+      pose.elbows[i].lerp(_b.set(SIDES[i], -0.1, -0.3), w);
+      pose.wrists[i].lerp(_b.set(-0.3, 0, 0), w);
+      if (score) {
+        pose.hands[j].lerp(_a.set(SIDES[j] * 0.24, 0.78 * k, 0.12), w);
+        pose.elbows[j].lerp(_b.set(SIDES[j], -0.2, -0.3), w);
+        const still = 1 - smoothstep(0.3, 1.2, anim.speed);
+        pose.tiltLift += 0.09 * k * Math.max(0, Math.sin(TAU * 1.8 * (t - 0.7))) * smoothstep(0.65, 0.75, t) * (1 - smoothstep(1.7, 1.8, t)) * w * still;
+      }
       pose.spine.x -= 0.08 * w; pose.head.x -= 0.15 * w;
     }
   },
@@ -404,8 +453,10 @@ export const ACTIONS = {
     }
   },
 
-  // Catching, dropping and swatting the ball (ballskills.js).
+  // Catching, dropping and swatting the ball (ballskills.js), and laying
+  // out for one (dive.js).
   catch: catchBall,
+  dive,
 
   cut: plantAndDrive,
   juke: plantAndDrive,

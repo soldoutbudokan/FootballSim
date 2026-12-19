@@ -125,7 +125,7 @@ export class Football {
     const W = rig.world, action = anim?.action;
     // Two hands on the ball only while they are actually together.
     const together = W.hands[0].distanceTo(W.hands[1]) < 0.3;
-    const twoHands = together && (action === 'pocket' || action === 'ready' || (action === 'catch' && anim.age < 0.22));
+    const twoHands = together && (action === 'pocket' || action === 'ready' || (action === 'catch' && anim.age < 0.22) || (action === 'dive' && anim.age < 0.3));
     const yaw = rig.root.rotation.y;
     if (action === 'throw') {
       // Ball sits in the fingers of the right hand, nose toward the target.

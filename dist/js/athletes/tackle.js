@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { SIDES, clamp, lerp, smoothstep, bump, wrapAngle } from './math.js';
+import { SIDES, clamp, lerp, smoothstep, bump, wrapAngle, damp } from './math.js';
 import { carryArm, cover, legsOut, footOnGround, handOnGround } from './carry.js';
 import { HAND, setHand } from './hands.js';
 
@@ -20,6 +20,11 @@ const LANE = 0.64;             // two bodies lying side by side: yards between t
 // Seconds on the ground after landing before each man starts to get up
 // (plus a share of his own seed), and how long getting up takes.
 const RISE = { tackled: [1.25, 0.5, 1.3], tackle: [0.6, 0.35, 1.15], assist: [0.15, 0.3, 0.7] };
+// A fumble's pile: the simulation puts the tackler and the second men back
+// on their feet to chase the ball when their own tackle runs out, whistle or
+// not, so they get up over the last LOOSE_RISE seconds of it instead of
+// lying in the pile while their bodies run.
+const LOOSE_RISE = 0.45;
 
 // Signed angle from facing `yaw` to the direction (ux, uz), positive to his left.
 const angleFrom = (yaw, ux, uz) => Math.atan2(ux * Math.cos(yaw) - uz * Math.sin(yaw), ux * Math.sin(yaw) + uz * Math.cos(yaw));
@@ -100,7 +105,9 @@ const fallCurve = x => { const t = clamp(x, 0, 1); return t ** 1.7; };
 
 // The frame's tackle for Athletes.frameContext: the classification (cached
 // by tackle, so it cannot flip while it plays) plus the clock.
-export function tackleContext(t, phase, clock, byId, cache) {
+// `loose`: the ball came out on this hit (the scramble, and the dead ball
+// after it), so the pile gets up as the simulation lets each man go.
+export function tackleContext(t, phase, clock, byId, cache, loose = false) {
   if (!t || phase === 'presnap') return null;
   const c = byId.get(t.carrier), d = byId.get(t.tackler);
   if (!c || !d) return null;
@@ -110,6 +117,7 @@ export function tackleContext(t, phase, clock, byId, cache) {
   k.T = Math.max(0, clock - t.at);
   k.u = fallCurve((k.T - k.t1) / k.dur);
   k.dead = phase === 'dead';
+  k.loose = loose;
   cache.helpers.clear();
   for (const h of t.helpers || []) cache.helpers.set(h.id, h.at - t.at);
   k.helpers = cache.helpers;
@@ -145,11 +153,13 @@ export function tackleRole(anim, p, tk) {
   if (!tk) return null;
   const role = p.id === tk.carrier ? 'tackled' : p.id === tk.tackler ? 'tackle' : tk.helpers.has(p.id) ? 'assist' : null;
   if (!role) return null;
-  return riseOf(anim, tk, role) >= 1 ? null : role;
+  return riseOf(anim, tk, role, p) >= 1 ? null : role;
 }
 
-// 0 while he is down, rising to 1 as he gets back up after the whistle.
-function riseOf(anim, tk, role) {
+// 0 while he is down, rising to 1 as he gets back up after the whistle (in a
+// fumble's pile, as his own tackle runs out: the fumbler stays down).
+function riseOf(anim, tk, role, p) {
+  if (tk.loose && role !== 'tackled' && p) return p.action !== 'tackle' ? 1 : 1 - clamp(p.actionTime / LOOSE_RISE, 0, 1);
   if (!tk.dead) return 0;
   const [delay, spread, dur] = RISE[role];
   const from = (role === 'assist' ? Math.max(tk.land, (tk.helpers.get(anim.spec.id) ?? 0) + 0.5) : tk.land) + delay + spread * anim.seed;
@@ -162,7 +172,7 @@ function riseOf(anim, tk, role) {
 // the ground pivot, then lays out. Options: holding (the arm with the ball,
 // or -1), flat (legs straight: someone is lying on them), pitch, arch, kick,
 // push (0..1: hands on the turf pushing up).
-function goDown(anim, pose, mode, side, u, o) {
+export function goDown(anim, pose, mode, side, u, o) {
   if (u <= 0) return;
   const d = anim.dims, k = d.k;
   const buckle = smoothstep(0, 0.4, u), f = smoothstep(0.12, 1, u), mid = bump(0, 1, u), flat = smoothstep(0, 0.6, u);
@@ -322,7 +332,7 @@ export function tackle(anim, pose, age, data, p, ctx) {
   }
   if (tk.tackler !== p.id) return assist(anim, pose, p, ctx, tk);
   const T = tk.T, dive = tk.layout === 'dive';
-  const rise = riseOf(anim, tk, 'tackle'), up = smoothstep(0, 1, rise), s = 1 - up;
+  const rise = riseOf(anim, tk, 'tackle', p), up = smoothstep(0, 1, rise), s = 1 - up;
   // He rides the runner down a beat behind him; a diver is out flat at once.
   let fall = dive ? smoothstep(0.02, 0.36, T) : fallCurve((T - tk.t1 - 0.04) / tk.dur);
   // A runner who is pulling away drags him off his feet: the simulation lets
@@ -417,7 +427,7 @@ export function tackle(anim, pose, age, data, p, ctx) {
 function assist(anim, pose, p, ctx, tk) {
   const d = anim.dims, k = d.k, rig = ctx.rigs.get(tk.carrier);
   const Tj = tk.T - (tk.helpers.get(p.id) ?? 0);
-  const up = smoothstep(0, 1, riseOf(anim, tk, 'assist')), s = 1 - up;
+  const up = smoothstep(0, 1, riseOf(anim, tk, 'assist', p)), s = 1 - up;
   const hit = smoothstep(0, 0.16, Tj) * s, down = Math.min(tk.u, smoothstep(0.05, 0.45, Tj)) * s;
   pose.pelvis.y = lerp(pose.pelvis.y, d.hipY - (0.2 + 0.3 * down) * k, hit);
   pose.hips.x = lerp(pose.hips.x, 0.6 + 0.25 * down, hit);
@@ -524,6 +534,54 @@ export function shrugOff(anim, pose, p, ctx) {
     cover(pose, arm, w);
     pose.spine.y += (lx >= 0 ? -0.4 : 0.4) * w;
   }
+}
+
+// Going into contact: a pursuer closing on the runner's free side, beside or
+// a little ahead of him (one dead ahead is braced for instead, contactThreats),
+// gets the free hand locked out into his pads. The simulation's tackle odds
+// are untouched; this is only how the runner meets him. Returns the man
+// ({id, side: the arm, w}) or null.
+const STIFF = { near: 1.1, far: 1.9, close: 0.45 };
+export function stiffArmTarget(anim, p, ctx) {
+  if (ctx.holderId !== p.id || ctx.tackle || ctx.miss || ctx.pocket || !ctx.threats?.size) return null;
+  if (ctx.phase !== 'run' && ctx.phase !== 'live') return null;
+  const free = 1 - carryArm(anim, p);
+  let best = null;
+  for (const [id, threat] of ctx.threats) {
+    const q = ctx.byId.get(id);
+    if (!q) continue;
+    const local = anim.worldToRoot(_c.set(q.x, 0, -q.z), _w), gap = Math.hypot(local.x, local.z);
+    if (gap < STIFF.close || gap > STIFF.far || local.z < -0.3 || Math.abs(local.x) < 0.3 * gap) continue;
+    if ((local.x > 0 ? 0 : 1) !== free) continue;
+    const w = threat * (1 - smoothstep(STIFF.near, STIFF.far, gap));
+    if (w > 0.02 && (!best || w > best.w)) best = { id, side: free, w };
+  }
+  return best;
+}
+
+export function stiffArm(anim, pose, p, ctx) {
+  const t = stiffArmTarget(anim, p, ctx);
+  if (t) anim.stiffId = t.id;
+  anim.stiffW = ctx.reset ? (t ? t.w : 0) : damp(anim.stiffW || 0, t ? t.w : 0, 14, ctx.dt);
+  const w = smoothstep(0, 0.6, anim.stiffW), rig = anim.stiffId ? ctx.rigs.get(anim.stiffId) : null;
+  if (w < 0.01 || !rig) return 0;
+  const side = 1 - carryArm(anim, p), d = anim.dims;
+  // The heel of the hand in his shoulder pad, the arm locked out, the
+  // runner's shoulder behind it and his eyes on the man.
+  _a.copy(rig.world.chest); _a.y += 0.12;
+  anim.worldToChest(pose, _a, _b);
+  const max = 0.97 * (d.upperArm + d.forearm);
+  _d.set(SIDES[side] * d.shoulder[0], d.shoulder[1], d.shoulder[2]);
+  _b.sub(_d); if (_b.length() > max) _b.setLength(max); _b.add(_d);
+  pose.hands[side].lerp(_b, w);
+  pose.elbows[side].lerp(_w.set(SIDES[side] * 0.6, -0.8, -0.2), w);
+  pose.wrists[side].lerp(_w.set(-1.0, 0, 0), w);
+  setHand(pose, side, HAND.PUNCH, w);
+  pose.shoulders[side].y += 0.3 * w;
+  pose.spine.y += SIDES[side] * 0.2 * w;
+  pose.spine.z += SIDES[side] * 0.08 * w;
+  anim.lookAt(pose, rig.world.head, 0.5 * w);
+  return w;
 }
 
 // Which miss (if any) the frame's ball carrier is shrugging off.
