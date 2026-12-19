@@ -5,6 +5,7 @@ import { applyStance } from './stances.js';
 import { ACTIONS, startAction, livePosture, POSTURES } from './actions.js';
 import { tackleRole } from './tackle.js';
 import { HAND, setHand } from './hands.js';
+import { diveFor, diveLength } from './dive.js';
 
 // Seconds each timed action lasts in the simulation (plan section 3.4).
 // How far off downfield a lineman in his pass set may turn to face a rusher.
@@ -18,8 +19,8 @@ function blendTime(from, to) {
   if (to === 'ready') return 0;
   if (to === 'catch') return from === 'run' || from === 'cut' || from === 'juke' ? 0 : 0.07;
   if (from === 'ready') return 0.24;
-  if (from === 'tackled' || from === 'tackle' || from === 'assist') return 0.25;
-  return { throw: 0.07, cut: 0.06, juke: 0.06, tackle: 0.12, tackled: 0.1, assist: 0.14, stumble: 0.08 }[to] ?? 0.16;
+  if (from === 'tackled' || from === 'tackle' || from === 'assist' || from === 'dive') return 0.25;
+  return { throw: 0.07, dive: 0.06, cut: 0.06, juke: 0.06, tackle: 0.12, tackled: 0.1, assist: 0.14, stumble: 0.08 }[to] ?? 0.16;
 }
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _v = new THREE.Vector3();
@@ -88,6 +89,7 @@ export class Animator {
     this.prevAction = null; this.prevAge = 0; this.prevData = {}; this.blend = 1; this.blendDuration = 0.16;
     this.locks = [{ active: false, x: 0, z: 0 }, { active: false, x: 0, z: 0 }];
     this.catchPoint = null;                     // where the hands met the ball (world)
+    this.dive = null;                           // laying out for a ball (dive.js), while it lasts
     this.reach = null;                          // live anticipation of a pass {point, t, dist}
     this.fresh = true;
     this.x = 0; this.z = 0;
@@ -189,8 +191,20 @@ export class Animator {
   }
 
   resolveAction(p, ctx, teleport = false) {
+    // A dive lasts until he is back up, whatever the simulation's action
+    // (it is decided on the frame the catch shows, dive.js); a new play, a
+    // lineup or a replay rewound to before it ends it.
+    const clock = ctx.clock ?? 0;
+    if (ctx.presnap) this.upAt = 0;
+    if (this.dive && (ctx.presnap || ctx.lining || clock < this.dive.at - 1e-6 || clock - this.dive.at >= diveLength(this))) {
+      // Back on his feet: a scorer's celebration starts from here.
+      this.upAt = ctx.dead ? ctx.deadTime : 0;
+      this.dive = null;
+    }
+    if (!this.dive && p.action === 'catch' && this.action !== 'catch' && !ctx.presnap) this.dive = diveFor(this, p, ctx);
     // Before the snap, and set on his spot in a hurry-up lineup.
     if (ctx.presnap || (ctx.lining && p.action === 'ready')) return 'ready';
+    if (this.dive) return 'dive';
     // In a tackle (the runner, the tackler, the second man in) until he is
     // back on his feet after the whistle.
     const role = tackleRole(this, p, ctx.tackle);

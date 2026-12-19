@@ -226,9 +226,13 @@ export class Athletes {
       // the field: while the quarterback holds the ball behind the line and
       // while a pass is in the air.
       protect: state.pocket ?? (pocket || state.phase === 'air'),
-      // Where the ball was when a pass was caught: the snapshot already puts
-      // it in the receiver's hands, the hands still have to meet it there.
-      catchFrom: this.lastPhase === 'air' && state.phase !== 'air' ? this.ball.position.clone() : null,
+      // Where the ball was when a pass was caught (or a loose ball picked
+      // up): the snapshot already puts it in his hands, the hands still have
+      // to meet it there.
+      catchFrom: (this.lastPhase === 'air' && state.phase !== 'air') || this.lastPhase === 'loose' ? this.ball.position.clone() : null,
+      // A fumble on the turf this frame or the last (the ball he falls on).
+      looseBall: state.phase === 'loose' || this.lastPhase === 'loose',
+      clock,
     };
     // Seconds the ball has been in the air (a replay that jumps into the
     // flight has no release to count from: long enough).
@@ -240,7 +244,10 @@ export class Athletes {
     // The tackle in progress (tackle.js): from the snapshot, or worked out
     // from the actions for a simulation that does not publish it.
     const record = state.tackle !== undefined ? state.tackle : inferTackle(state, clock, this.byId, this.tackleMemo);
-    ctx.tackle = tackleContext(record, lining ? 'dead' : state.phase, clock, this.byId, this.tackleCache);
+    // A fumble's pile: the ball came out of the tackled man's hands (it is
+    // loose, or somebody else has fallen on it).
+    const loose = !lining && !!record && (state.phase === 'loose' || (state.phase === 'dead' && state.carrier !== record.carrier));
+    ctx.tackle = tackleContext(record, lining ? 'dead' : state.phase, clock, this.byId, this.tackleCache, loose);
     ctx.miss = holderId ? recentMiss(state, clock, holderId) : null;
     ctx.mesh = handoffMesh(ctx, this.qbId);
     ctx.threats = this.threats;
