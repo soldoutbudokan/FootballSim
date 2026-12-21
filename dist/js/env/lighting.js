@@ -12,12 +12,15 @@ import { setBowlSun } from './bowl.js';
 // bloom strength and how much of the ambient occlusion is applied.
 // `athletes` is the light the players get on top of the scene's (see
 // athletes/skin.js): sky fill from above, the bounce off the grass from
-// below and a rim along their edges, each [colour, strength].
+// below and a rim along their edges, each [colour, strength], and
+// `backRim`, how strongly a light behind a player outlines him.
+// `fillScale` dims the directional light where it is only a fill (the
+// stadium at night), so that both venues keep the same sun.
 export const PRESETS = {
   day: {
     sun: { elevation: 38, azimuth: 276, color: '#fff0da', intensity: 4.3 },
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.25 },
-    athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3] },
+    athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'hdr', intensity: 0.45 },
     exposure: 0.8,
     fog: '#a3bedd', fogDensity: 0.0007,
@@ -34,7 +37,7 @@ export const PRESETS = {
     // fill from the darkening sky, warm haze, lights coming on indoors.
     sun: { elevation: 9, azimuth: 292, color: '#ff9a4e', intensity: 4.4 },
     hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.98 },
-    athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4] },
+    athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4], backRim: 0.5 },
     environment: { source: 'sky', intensity: 0.8 },
     exposure: 1.12,
     fog: '#c98d5e', fogDensity: 0.0011,
@@ -52,7 +55,7 @@ export const PRESETS = {
     // between their pools.
     sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.42, skyElevation: -9 },
     hemisphere: { sky: '#2b3c5c', ground: '#0b100a', intensity: 0.45 },
-    athletes: { fill: ['#5b6f96', 0.45], bounce: ['#38482c', 0.35], rim: ['#dfe8ff', 0.16] },
+    athletes: { fill: ['#5b6f96', 0.45], bounce: ['#38482c', 0.35], rim: ['#dfe8ff', 0.16], backRim: 0.35 },
     environment: { source: 'sky', intensity: 1.0 },
     exposure: 1.28,
     fog: '#18222f', fogDensity: 0.0016,
@@ -89,12 +92,20 @@ const STADIUM_LIGHT = {
     stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05 },
   },
   night: {
-    exposure: 1.2, poles: 15000, turfReflection: 0.45,
-    // The air in a lit bowl glows a little: the far stands lift toward it instead of sinking into the dark.
-    fog: '#263244', fogDensity: 0.0014,
+    // A bright field under a dark bowl: the lamps light the grass about as
+    // brightly as the afternoon sun does, the stands and the roof fall away
+    // into the dark above it, and the sky is black. The moon is only a trace
+    // of fill, and the lenses burn above the bloom threshold.
+    exposure: 1.1, poles: 15000, turfReflection: 0.45, fillScale: 0.25, lamps: 1.35,
+    hemisphere: { sky: '#1d2a44', ground: '#1a2414', intensity: 0.3 },
+    // The air in a lit bowl glows a little, without lifting the far stands into a daytime haze.
+    fog: '#1b2331', fogDensity: 0.0012,
     // Under a full ring of lamps the grass is a rich green, not moonlit.
     grade: { ...PRESETS.night.grade, saturation: 1.05, vibrance: 0.3 },
-    stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9 },
+    // The players are lit from below by the bright grass and hardly at all
+    // by the black sky; the banks behind them outline them.
+    athletes: { fill: ['#5b6f96', 0.2], bounce: ['#55764a', 0.6], rim: ['#e8eeff', 0.35], backRim: 0.35 },
+    stadium: { spill: '#8a92a4', flashes: 1, signs: 1.35, suites: 0.9 },
   },
 };
 export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));
@@ -281,7 +292,7 @@ export class Lighting {
     const el = THREE.MathUtils.degToRad(p.sun.elevation), az = THREE.MathUtils.degToRad(p.sun.azimuth);
     this.sunDirection.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
     this.sun.color.set(p.sun.color);
-    this.sun.intensity = p.sun.intensity;
+    this.sun.intensity = p.sun.intensity * (p.fillScale ?? 1);
     // The bowl shades the real sun only: at night the directional light is a fill.
     setBowlSun(this.sunDirection, this.venue === 'stadium' && !p.sky.night, p.stadium?.bounce);
     this.hemisphere.color.set(p.hemisphere.sky);
