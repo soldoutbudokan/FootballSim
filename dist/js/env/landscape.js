@@ -15,10 +15,13 @@ export const GROUND_RADIUS = 232;
 // volume, vertex colours carry the tint and the darkness inside the crown, and
 // the shader adds the glow of sunlight coming through the leaves.
 
-// One atlas: four leaf clumps on the left (2 x 2), two spruces on the right.
-const ATLAS = { width: 1024, height: 512 };
-const CLUMP_UV = [[0, 0], [0.25, 0], [0, 0.5], [0.25, 0.5]].map(([u, v]) => ({ u0: u, v0: v, u1: u + 0.25, v1: v + 0.5 }));
-const SPRUCE_UV = [{ u0: 0.5, v0: 0, u1: 0.75, v1: 1 }, { u0: 0.75, v0: 0, u1: 1, v1: 1 }];
+// One atlas: four leaf clumps on the left (2 x 2), two spruces, then four
+// whole lobes (2 x 2) for distant crowns.
+const ATLAS = { width: 1536, height: 512 };
+const cell = (x, y, w, h) => ({ u0: x / ATLAS.width, v0: y / ATLAS.height, u1: (x + w) / ATLAS.width, v1: (y + h) / ATLAS.height });
+const CLUMP_UV = [[0, 0], [256, 0], [0, 256], [256, 256]].map(([x, y]) => cell(x, y, 256, 256));
+const SPRUCE_UV = [cell(512, 0, 256, 512), cell(768, 0, 256, 512)];
+const LOBE_UV = [[1024, 0], [1280, 0], [1024, 256], [1280, 256]].map(([x, y]) => cell(x, y, 256, 256));
 const LEAF_MEAN = [96, 128, 62];   // sRGB; also what transparent texels are filled with
 
 function drawClump(c, random, x0, y0, size) {
@@ -39,6 +42,32 @@ function drawClump(c, random, x0, y0, size) {
       c.fillStyle = `rgb(${Math.round(LEAF_MEAN[0] * v)},${Math.round(LEAF_MEAN[1] * v)},${Math.round(LEAF_MEAN[2] * v * (0.9 + random() * 0.2))})`;
       c.beginPath();
       c.ellipse(x, y, size * (0.012 + random() * 0.016), size * (0.007 + random() * 0.008), random() * Math.PI, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+}
+
+// A whole lobe of a crown in one picture, for trees seen from afar: leaf
+// clusters packed into a disc with a ragged rim, lit from above and shaded
+// underneath, so three crossed cards read as a solid, rounded mass.
+function drawLobe(c, random, x0, y0, size) {
+  const clusters = 34 + Math.floor(random() * 8), R = size * 0.45;
+  const cx0 = x0 + size / 2, cy0 = y0 + size / 2;
+  for (let k = 0; k < clusters; k++) {
+    // Lower and inner clusters first; the lit upper rim is painted last.
+    const a = random() * Math.PI * 2, r = Math.sqrt(k / clusters) * R * 0.72;
+    const cx = cx0 + Math.cos(a) * r, cy = cy0 + Math.sin(a) * r * 0.9;
+    const spread = size * (0.07 + random() * 0.04), leaves = 60 + Math.floor(random() * 35);
+    const tone = (0.78 + random() * 0.26) * (0.8 + 0.32 * (cy0 - cy) / R);
+    for (let i = 0; i < leaves; i++) {
+      const la = random() * Math.PI * 2, lr = Math.sqrt(-2 * Math.log(1 - random() * 0.98)) * spread * 0.62;
+      const x = cx + Math.cos(la) * lr, y = cy + Math.sin(la) * lr;
+      if (Math.hypot(x - cx0, y - cy0) > R) continue;
+      const lit = (0.72 + 0.2 * (cy - y) / spread + (random() - 0.5) * 0.3) * tone;
+      const v = Math.max(0.36, Math.min(1.3, lit));
+      c.fillStyle = `rgb(${Math.round(LEAF_MEAN[0] * v)},${Math.round(LEAF_MEAN[1] * v)},${Math.round(LEAF_MEAN[2] * v * (0.9 + random() * 0.2))})`;
+      c.beginPath();
+      c.ellipse(x, y, size * (0.011 + random() * 0.014), size * (0.007 + random() * 0.007), random() * Math.PI, 0, Math.PI * 2);
       c.fill();
     }
   }
@@ -81,6 +110,7 @@ function leafAtlas() {
   for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) drawClump(c, random, i * 256, j * 256, 256);
   drawSpruce(c, random, 512, 0, 256, 512);
   drawSpruce(c, random, 768, 0, 256, 512);
+  for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) drawLobe(c, random, 1024 + i * 256, j * 256, 256);
   // Transparent texels are black in a canvas; filtered and mip-mapped, that
   // black bleeds into every leaf edge as a dark outline. Give them the mean
   // leaf colour instead (alpha stays 0).
@@ -98,19 +128,38 @@ function leafAtlas() {
   return texture;
 }
 
-// A unit card (x and y in -0.5..0.5) showing one atlas cell; v runs down the image.
-function atlasCard(cell) {
-  const card = new THREE.PlaneGeometry(1, 1);
-  const uv = card.attributes.uv;
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, cell.u0 + uv.getX(i) * (cell.u1 - cell.u0), cell.v0 + (1 - uv.getY(i)) * (cell.v1 - cell.v0));
+// A unit card (x and y in -0.5..0.5) showing one atlas cell; v runs down the
+// image. The card is cut to the outline of what is painted in its cell (a
+// convex polygon, a fan): a square card over a round clump spends a third of
+// its pixels on transparent corners, and leaves are where the trees' cost is.
+const OCTAGON = (inner => Array.from({ length: 8 }, (_, k) => {
+  const a = (k + 0.5) * Math.PI / 4, r = inner / Math.cos(Math.PI / 8);
+  return [Math.cos(a) * r, Math.sin(a) * r];
+}));
+const SPRUCE_OUTLINE = [[-0.18, 0.5], [0.18, 0.5], [0.5, -0.2], [0.5, -0.5], [-0.5, -0.5], [-0.5, -0.2]];
+function atlasCard(cell, outline) {
+  const position = [], uv = [], normal = [], index = [];
+  for (const [x, y] of outline) {
+    position.push(x, y, 0);
+    normal.push(0, 0, 1);
+    uv.push(cell.u0 + (x + 0.5) * (cell.u1 - cell.u0), cell.v0 + (0.5 - y) * (cell.v1 - cell.v0));
   }
+  for (let i = 1; i < outline.length - 1; i++) index.push(0, i, i + 1);
+  const card = new THREE.BufferGeometry();
+  card.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  card.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  card.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  card.setIndex(index);
   return card;
 }
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
-function treeGeometry(random, tint, cards) {
+// `far`: the same kinds of tree for the belts no camera comes near: each lobe
+// is two crossed cards and a flat one on top showing a whole lobe, about a
+// quarter of the cards and half the pixels of a near crown. Trees are the facility's dearest
+// pixels, and what they cost is cards drawn over cards.
+function treeGeometry(random, tint, cards, far = false) {
   const parts = [];
   const conifer = random() < 0.2;
   const height = conifer ? 10 + random() * 10 : 7 + random() * 10;
@@ -129,7 +178,7 @@ function treeGeometry(random, tint, cards) {
         new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw + k * Math.PI / 3),
         new THREE.Vector3(width, tall, 1));
       parts.push({ geometry: card, matrix: m, color: dark });
-      crown.push({ centre: new THREE.Vector3(0, height * 0.45, 0), flatten: 0.25, lift: 0.5 });
+      crown.push({ centre: new THREE.Vector3(0, height * 0.45, 0), flatten: 0.25, lift: 0.5, count: card.attributes.position.count });
     }
   } else {
     // Two to four lobes: a main crown and smaller ones pushed out to the sides.
@@ -144,7 +193,20 @@ function treeGeometry(random, tint, cards) {
         radius: radius * (0.55 + random() * 0.25),
       });
     }
-    for (const lobe of lobes) {
+    for (const lobe of far ? lobes : []) {
+      const yaw = random() * Math.PI, size = lobe.radius * 2.3;
+      const up = (lobe.centre.y - main.y + radius) / (2 * radius);
+      const color = tint.clone().multiplyScalar((0.78 + 0.3 * Math.max(0, Math.min(1, up))) * (0.94 + random() * 0.12));
+      for (let k = 0; k < 3; k++) {
+        const card = cards.lobe[Math.floor(random() * cards.lobe.length)];
+        const turn = k < 2 ? new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw + k * Math.PI / 2)
+          : new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, yaw));
+        const at = k < 2 ? lobe.centre : lobe.centre.clone().add(new THREE.Vector3(0, lobe.radius * 0.3, 0));
+        parts.push({ geometry: card, matrix: new THREE.Matrix4().compose(at, turn, new THREE.Vector3(size, size, size).multiplyScalar(k < 2 ? 1 : 0.8)), color });
+        crown.push({ centre: main, flatten: 0.55, lift: 0.55, count: card.attributes.position.count });
+      }
+    }
+    for (const lobe of far ? [] : lobes) {
       const clumps = Math.max(3, Math.round(7 * lobe.radius / radius));
       for (let i = 0; i < clumps; i++) {
         // On the lobe's shell, a few more of them on the upper half.
@@ -161,7 +223,7 @@ function treeGeometry(random, tint, cards) {
           const card = cards.clump[Math.floor(random() * cards.clump.length)];
           const m = new THREE.Matrix4().compose(position, new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw + turn), new THREE.Vector3(size, size, size));
           parts.push({ geometry: card, matrix: m, color: tint.clone().multiplyScalar(shade) });
-          crown.push({ centre: main, flatten: 0.55, lift: 0.55 });
+          crown.push({ centre: main, flatten: 0.55, lift: 0.55, count: card.attributes.position.count });
         }
       }
     }
@@ -173,16 +235,23 @@ function treeGeometry(random, tint, cards) {
   const v = new THREE.Vector3();
   let offset = trunk.attributes.position.count;
   for (const group of crown) {
-    for (let i = offset; i < offset + 4; i++) {
+    for (let i = offset; i < offset + group.count; i++) {
       v.fromBufferAttribute(pos, i).sub(group.centre).normalize();
       v.y = v.y * group.flatten + group.lift;
       v.normalize();
       nor.setXYZ(i, v.x, v.y, v.z);
     }
-    offset += 4;
+    offset += group.count;
   }
   return merged;
 }
+
+// The share of the trees each props level draws (Environment.setQuality).
+export const TREE_TIERS = [0.35, 0.7, 1];
+
+// A tree more than 50 yd outside the main field and its sidelines, where no
+// camera comes near, is drawn from the far templates: about three in four.
+const farSite = site => Math.hypot(Math.max(0, Math.abs(site.x) - 40), Math.max(0, -15 - site.z, site.z - 135)) > 50;
 
 // Positions of trees (simulation coordinates) in belts around the facility.
 function treeSites(random) {
@@ -222,13 +291,27 @@ export function buildTrees(parent) {
   const random = makeRandom(8123);
   const templates = [];
   const tints = ['#a9bd86', '#93ae7c', '#bcc78a', '#839c74', '#c8cc8c', '#9bb583', '#beb87c', '#8ea57f'].map(c => new THREE.Color(c));
-  const cards = { clump: CLUMP_UV.map(atlasCard), spruce: SPRUCE_UV.map(atlasCard) };
+  const cards = {
+    clump: CLUMP_UV.map(c => atlasCard(c, OCTAGON(0.47))), lobe: LOBE_UV.map(c => atlasCard(c, OCTAGON(0.455))),
+    spruce: SPRUCE_UV.map(c => atlasCard(c, SPRUCE_OUTLINE)),
+  };
   for (let i = 0; i < 20; i++) templates.push(treeGeometry(random, tints[i % tints.length], cards));
+  const farRandom = makeRandom(8124), farTemplates = [];
+  for (let i = 0; i < 20; i++) farTemplates.push(treeGeometry(farRandom, tints[i % tints.length], cards, true));
   const sites = treeSites(random);
+  // Each tier draws a prefix of the shuffled sites (TREE_TIERS). Within each
+  // tier's share they go near to far, so a GPU can skip the cards hidden
+  // behind nearer crowns.
+  const fromField = site => Math.hypot(site.x, site.z - 60);
+  for (let k = 0; k < TREE_TIERS.length; k++) {
+    const a = Math.round(sites.length * (TREE_TIERS[k - 1] ?? 0)), b = Math.round(sites.length * TREE_TIERS[k]);
+    sites.splice(a, b - a, ...sites.slice(a, b).sort((p, q) => fromField(p) - fromField(q)));
+  }
   const parts = [], ranges = [];
   let indexCount = 0;
   for (const site of sites) {
-    const template = templates[Math.floor(random() * templates.length)];
+    const set = farSite(site) ? farTemplates : templates;
+    const template = set[Math.floor(random() * set.length)];
     const scale = (0.85 + random() * 0.35) * site.scale;
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(site.x, 0, sceneZ(site.z)),
@@ -266,6 +349,7 @@ export function buildTrees(parent) {
   parent.add(mesh);
   return {
     mesh,
+    // A share of the sites: one of TREE_TIERS.
     setCount(fraction) { geometry.setDrawRange(0, ranges[Math.max(0, Math.round(ranges.length * fraction) - 1)]); },
     // World-space direction to the sun and its colour x intensity (linear).
     setSun(direction, color, intensity) {
