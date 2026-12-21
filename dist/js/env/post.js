@@ -307,11 +307,11 @@ void main() {
 //     (where ACES puts a scene 0.18), rolled off softly into white. Colours
 //     keep their hue and saturation; the old per-channel S-curve about sRGB
 //     0.5 darkened most of the frame, the grass above all, and saturated it;
-//   - saturation and vibrance raise each channel's ratio to the luminance
-//     (in linear light, Rec. 709) to a power and then restore the luminance,
-//     so a colour grows more vivid without changing its hue or brightness,
-//     and no channel is pushed below black (adding chroma linearly turned
-//     the grass yellow as its blue ran out).
+//   - saturation and vibrance push the channels apart in a square-root
+//     encoding (close to how the eye spaces them) and then restore the
+//     luminance (Rec. 709, linear light), so a colour grows more vivid
+//     without changing its brightness or turning its hue: done on linear
+//     values the grass turned yellow as its blue ran out.
 // The same GLSL tone maps every material on the Performance tier, through
 // three's CustomToneMapping with a fixed grade, so the tiers look alike.
 const acesFit = v => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
@@ -337,15 +337,17 @@ vec3 broadcastCurve(vec3 color, float whiteKnee, float contrast) {
   color *= 1.0 + (1.0 / whiteKnee - 1.0) * smoothstep(0.25, whiteKnee, broadcastLuma(color));
   float y = max(broadcastLuma(color), 1e-5);
   float y2 = ${GREY.toFixed(5)} * pow(y / ${GREY.toFixed(5)}, contrast);
-  y2 = y2 > 0.85 ? 0.85 + 0.15 * tanh((y2 - 0.85) / 0.15) : y2;
+  float over = max(y2 - 0.85, 0.0) / 0.15;
+  y2 -= 0.15 * (over - over * inversesqrt(1.0 + over * over));
   return color * (y2 / y);
 }
 vec3 broadcastColour(vec3 color, float saturation, float vibrance) {
   float y = max(broadcastLuma(color), 1e-6);
   vec3 seen = sqrt(max(color, 0.0));   // near display gamma: how vivid it looks
   float vivid = max(seen.r, max(seen.g, seen.b)) - min(seen.r, min(seen.g, seen.b));
-  vec3 c = y * pow(max(color, 0.0) / y, vec3(saturation + vibrance * (1.0 - vivid)));
-  return c * (y / max(broadcastLuma(c), 1e-6));
+  float mid = broadcastLuma(seen);
+  seen = max(mid + (seen - mid) * (saturation + vibrance * (1.0 - vivid)), 0.0);
+  return seen * seen * (y / max(broadcastLuma(seen * seen), 1e-6));
 }`;
 
 // The curve in JavaScript, for a grey of exposed scene level x: the display
@@ -356,10 +358,30 @@ export function toneCurve(x, { white = 0, contrast = 1 } = {}) {
   const t = Math.min(1, Math.max(0, (y - 0.25) / (knee - 0.25)));
   y *= 1 + (1 / knee - 1) * t * t * (3 - 2 * t);
   y = GREY * Math.pow(Math.max(y, 1e-5) / GREY, contrast);
-  if (y > 0.85) y = 0.85 + 0.15 * Math.tanh((y - 0.85) / 0.15);
+  const over = Math.max(y - 0.85, 0) / 0.15;
+  y -= 0.15 * (over - over / Math.sqrt(1 + over * over));
   y = Math.min(1, y);
   return y <= 0.0031308 ? y * 12.92 : 1.055 * Math.pow(y, 1 / 2.4) - 0.055;
 }
+
+function replaceOnce(source, search, replacement) {
+  if (!source.includes(search)) throw new Error('Shader chunk not found: ' + search);
+  return source.replace(search, replacement);
+}
+
+// Performance draws straight to the canvas, and there the materials tone map
+// themselves: three calls CustomToneMapping when the renderer asks for it.
+// It is the broadcast curve with a fixed grade near the presets' average
+// (the only uniform three passes it is the exposure), so a device Auto moves
+// between Balanced and Performance keeps the character of its picture.
+// Patched when this module loads, before anything is compiled.
+export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.16, saturation: 1.03, vibrance: 0.2 };
+THREE.ShaderChunk.tonemapping_pars_fragment = replaceOnce(THREE.ShaderChunk.tonemapping_pars_fragment,
+  'vec3 CustomToneMapping( vec3 color ) { return color; }', `${BROADCAST_GLSL}
+vec3 CustomToneMapping( vec3 color ) {
+  const vec4 grade = vec4(${[whiteKnee(PERFORMANCE_GRADE.white), PERFORMANCE_GRADE.contrast, PERFORMANCE_GRADE.saturation, PERFORMANCE_GRADE.vibrance].map(v => v.toFixed(5)).join(', ')});
+  return broadcastColour(broadcastCurve(color * toneMappingExposure, grade.x, grade.y), grade.z, grade.w);
+}`);
 
 const COMPOSITE_FRAGMENT = /* glsl */`
 ${BROADCAST_GLSL}

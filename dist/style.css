@@ -53,6 +53,9 @@ kbd {
 
 /* Legibility shading over the 3D view: a left wash on the title screen, a light top and bottom band in game. */
 .shade { position: absolute; inset: 0; pointer-events: none; transition: opacity .4s; }
+/* The lens's vignette where the picture is drawn straight to the canvas (Performance); the post pipeline draws its own. */
+.lens { position: absolute; inset: 0; pointer-events: none; display: none; background: radial-gradient(ellipse 80% 75% at 50% 50%, transparent 55%, rgba(0, 0, 0, .15)); }
+#field.direct + .lens { display: block; }
 .cut { position: absolute; inset: 0; pointer-events: none; background: #05090f; opacity: 0; }
 /* Black until the new picture has been drawn (.hold), then the fade (app.js: cut). */
 .cut.hold { opacity: 1; }

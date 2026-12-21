@@ -24,7 +24,9 @@ export class FieldScene {
     this.scene = new THREE.Scene();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'default' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // Only Performance draws to the canvas with the materials' own tone
+    // mapping: the broadcast curve of the post pipeline (see env/post.js).
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.toneMappingExposure = 1;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -150,6 +152,8 @@ export class FieldScene {
     this.environment.setQuality(profile);
     this.athletes.setQuality(profile);
     this.post?.configure(postSettings(profile));
+    // The pipeline's vignette, drawn by the page where there is no pipeline.
+    this.canvas.classList.toggle('direct', !this.post?.enabled);
     this.resize();
   }
 

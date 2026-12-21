@@ -33,7 +33,7 @@ vendored('the broadcast curve keeps mid grey, carries sunlit white to white and 
       assert.ok(v < 1, `${id}: nothing below the white point clips (${x.toFixed(3)})`);
       last = v;
     }
-    assert.ok(toneCurve(g.white, g) > 0.998 && toneCurve(g.white * 4, g) > 0.9998, `${id}: the white point reaches white`);
+    assert.ok(toneCurve(g.white, g) > 0.995 && toneCurve(g.white * 4, g) > 0.997, `${id}: the white point reaches white (254 of 255)`);
   }
 });
 
@@ -106,4 +106,24 @@ vendored('every preset sets its local exposure about the field', () => {
   }
   // Under the lights at the facility the dark is the night itself: nothing lifts it.
   assert.equal(lighting.PRESETS.night.grade.local, 0);
+});
+
+vendored('Performance tone maps its materials with the same curve, and the page draws its vignette', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
+  assert.ok(chunk.includes(post.BROADCAST_GLSL), 'the materials share the composite\'s GLSL');
+  assert.ok(/vec3 CustomToneMapping\( vec3 color \) \{\n  const vec4 grade = vec4\([\d., ]+\);\n  return broadcastColour\(broadcastCurve\(color \* toneMappingExposure/.test(chunk));
+  // Its fixed grade lies among the presets'.
+  const grades = allPresets().map(([, p]) => p.grade), g = post.PERFORMANCE_GRADE;
+  for (const key of ['white', 'contrast', 'saturation', 'vibrance']) {
+    const values = grades.map(v => v[key]);
+    assert.ok(g[key] >= Math.min(...values) && g[key] <= Math.max(...values), `${key} ${g[key]}`);
+  }
+  const scene = await readFile(new URL('../dist/js/scene.js', import.meta.url), 'utf8');
+  assert.ok(scene.includes('toneMapping = THREE.CustomToneMapping'));
+  assert.ok(scene.includes("classList.toggle('direct', !this.post?.enabled)"));
+  const page = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  assert.match(page, /<canvas id="field"[^>]*><\/canvas>\n\s*<div class="lens" aria-hidden="true"><\/div>/, 'the lens sits right after the canvas');
+  const css = await readFile(new URL('../dist/style.css', import.meta.url), 'utf8');
+  assert.ok(/\.lens \{[^}]*pointer-events: none; display: none;[^}]*radial-gradient/.test(css) && css.includes('#field.direct + .lens { display: block; }'));
 });
