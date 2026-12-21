@@ -265,6 +265,17 @@ export class Athletes {
     return out.copy(rig.world.head).setY(rig.world.head.y + 0.255);
   }
 
+  // Read-only accessor for the floodlight shadows (env/floodshadow.js):
+  // calls visit(world, dims) for every athlete in the last update, with his
+  // joints as posed (rig.world) and his build. Returns true.
+  eachSkeleton(visit) {
+    for (const id of this.byId.keys()) {
+      const rig = this.rigs.get(id);
+      if (rig) visit(rig.world, rig.dims);
+    }
+    return true;
+  }
+
   // Removes this layer from the scene and frees its GPU resources (when the
   // skinned athletes replace it). Every geometry, material and texture under
   // the group belongs to this instance.

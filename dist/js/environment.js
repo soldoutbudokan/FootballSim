@@ -10,6 +10,7 @@ import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
+import { FloodShadow } from './env/floodshadow.js';
 
 // The two venues round the main field, plus sky, lighting, fog, exposure and
 // pre-snap overlays. The practice facility: two natural-grass NFL fields, the
@@ -80,6 +81,8 @@ export class Environment {
     scene.add(this.art);
 
     this.grass = new GrassTufts(scene, this.turf.userData.uniforms);
+    // The players' shadows from the lamps (and the sun where there is no shadow map).
+    this.floodShadow = new FloodShadow(scene, renderer, this.lighting);
     this.time = 0;
     this.shadowFocus = new THREE.Vector3(0, 0, -30);
     this.shadowTarget = new THREE.Vector3();
@@ -145,6 +148,7 @@ export class Environment {
 
   setLighting(mode) {
     this.lighting.setPreset(mode, this.venue);
+    this.floodShadow.configure();
     const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
     this.lampGlow.visible = p.lamps > 0.5;
@@ -158,6 +162,7 @@ export class Environment {
   setQuality(profile) {
     this.profile = profile;
     this.lighting.setQuality(profile);
+    this.floodShadow.setQuality(profile);
     const level = profile.props ?? 1;
     this.trees.setCount([0.35, 0.7, 1, 1][Math.min(3, level)]);
     // Leaf cards are double-sided on every tier (a crown is a shell of small
@@ -213,6 +218,7 @@ export class Environment {
     const k = 1 - Math.exp(-dt * 10);
     this.shadowFocus.lerp(target, menu ? 1 : k);
     this.lighting.followFocus(this.shadowFocus);
+    this.floodShadow.follow(this.shadowFocus, menu ? 110 : 64);
 
     if (this.grass.enabled) {
       this.grass.mesh.visible = grass;

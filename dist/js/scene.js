@@ -206,6 +206,7 @@ export class FieldScene {
     this.athletes.update(state, dt, { menu });
     this.contacts(state, dt, menu, replay);
     this.renderer.info.reset();
+    this.environment.floodShadow.draw(this.athletes);
     if (this.post?.enabled) {
       this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null, cinematic: menu || replay });
     } else {
