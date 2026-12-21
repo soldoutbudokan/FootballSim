@@ -62,3 +62,48 @@ vendored('the composite carries the curve and normalises the split-tone tints', 
   assert.equal(u.vignette.value, grade.vignette);
   pipeline.dispose();
 });
+
+vendored('local exposure rides on the bloom pyramid, and runs it even without bloom', () => {
+  const { PostPipeline, postSettings } = post;
+  const passes = [];
+  const renderer = {
+    capabilities: { maxSamples: 4 }, toneMappingExposure: 1, target: null,
+    setRenderTarget(target) { this.target = target; },
+    render(scene) { passes.push({ target: this.target, material: scene.children[0]?.material, keyBase: scene.children[0]?.material.uniforms.keyBase?.value }); },
+  };
+  const pipeline = new PostPipeline(renderer);
+  pipeline.configure(postSettings({ post: { bloom: 4 } }));
+  pipeline.setSize(640, 360);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 2600);
+  camera.updateMatrixWorld();
+  const scene = new THREE.Scene(), defines = () => Object.keys(pipeline.compositeMaterial.defines);
+  pipeline.setGrade({ bloom: 0, local: 0.3, key: 0.1 });
+  pipeline.render(scene, camera, 1 / 60);
+  assert.ok(passes.some(p => p.material === pipeline.prefilterMaterial), 'the pyramid runs for the key alone');
+  assert.ok(defines().includes('USE_LOCAL'));
+  assert.equal(pipeline.compositeMaterial.uniforms.localKey.value, Math.log2(0.1));
+  // The key at the top level is its neighbourhood's, not the pixel's own.
+  const ups = passes.filter(p => p.material === pipeline.upMaterial);
+  assert.equal(ups.at(-1).target, pipeline.bloomUp[0]);
+  assert.equal(ups.at(-1).keyBase, 0);
+  assert.ok(ups.slice(0, -1).every(p => p.keyBase > 0 && p.keyBase < 1));
+  // The composite guards edges and caps the change.
+  const shader = pipeline.compositeMaterial.fragmentShader;
+  assert.ok(shader.includes('clamp((localKey - bloomTap.a) * localStrength, -0.6, 0.6)') && shader.includes('smoothstep(1.0, 2.5, abs(own - bloomTap.a))'));
+  passes.length = 0;
+  pipeline.setGrade({ bloom: 0, local: 0 });
+  pipeline.render(scene, camera, 1 / 60);
+  assert.ok(!passes.some(p => p.material === pipeline.prefilterMaterial), 'neither: no pyramid');
+  assert.ok(!defines().includes('USE_LOCAL'));
+  pipeline.dispose();
+});
+
+vendored('every preset sets its local exposure about the field', () => {
+  for (const [id, p] of allPresets()) {
+    const g = p.grade;
+    assert.ok(g.local >= 0 && g.local <= 0.4, `${id}: local exposure ${g.local}`);
+    assert.ok(g.key > 0.03 && g.key < 0.3, `${id}: key ${g.key}`);
+  }
+  // Under the lights at the facility the dark is the night itself: nothing lifts it.
+  assert.equal(lighting.PRESETS.night.grade.local, 0);
+});

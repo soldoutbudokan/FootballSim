@@ -21,8 +21,10 @@ export const PRESETS = {
     environment: { source: 'hdr', intensity: 0.45 },
     exposure: 0.8,
     fog: '#a3bedd', fogDensity: 0.0007,
-    // white: the exposed level the tone curve carries to display white (post.js).
-    grade: { white: 2, contrast: 1.15, saturation: 1, vibrance: 0.18, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff' },
+    // white: the exposed level the tone curve carries to display white;
+    // local: how strongly the local exposure pulls each neighbourhood toward
+    // key, the exposed luminance of the field (post.js).
+    grade: { white: 2, local: 0.2, key: 0.17, contrast: 1.15, saturation: 1, vibrance: 0.18, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff' },
     sky: {
       turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.29, saturation: 1.95,
       cloudCoverage: 0.59, cloudSoftness: 0.19, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
@@ -39,7 +41,7 @@ export const PRESETS = {
     environment: { source: 'sky', intensity: 0.8 },
     exposure: 1.12,
     fog: '#c98d5e', fogDensity: 0.0011,
-    grade: { white: 3, contrast: 1.18, saturation: 1.02, vibrance: 0.2, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0' },
+    grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.02, vibrance: 0.2, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0' },
     sky: {
       turbidity: 8, rayleigh: 3.2, mieCoefficient: 0.008, mieDirectionalG: 0.88, gain: 0.4, saturation: 1.35,
       cloudCoverage: 0.58, cloudSoftness: 0.24, cloudOpacity: 0.85, cloudLit: '#ff9e62', cloudShade: '#5b4b60',
@@ -57,7 +59,7 @@ export const PRESETS = {
     environment: { source: 'sky', intensity: 1.0 },
     exposure: 1.28,
     fog: '#18222f', fogDensity: 0.0016,
-    grade: { white: 4, contrast: 1.2, saturation: 1, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.65, streak: 0.3, streakTint: '#b9d0ff' },
+    grade: { white: 4, local: 0, key: 0.17, contrast: 1.2, saturation: 1, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.65, streak: 0.3, streakTint: '#b9d0ff' },
     sky: {
       turbidity: 2, rayleigh: 1, mieCoefficient: 0.005, mieDirectionalG: 0.8, gain: 0.3,
       cloudCoverage: 0.6, cloudSoftness: 0.3, cloudOpacity: 0.7, cloudLit: '#3a4252', cloudShade: '#171c25',
@@ -81,12 +83,15 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
     environment: { source: 'sky', intensity: 0.7 },
     fogDensity: 0.001,
+    // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
+    grade: { ...PRESETS.day.grade, local: 0.3, key: 0.1 },
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
   },
   sunset: {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
+    grade: { ...PRESETS.sunset.grade, local: 0.3, key: 0.085 },
     stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05 },
   },
   night: {
@@ -94,7 +99,8 @@ const STADIUM_LIGHT = {
     // The air in a lit bowl glows a little: the far stands lift toward it instead of sinking into the dark.
     fog: '#263244', fogDensity: 0.0014,
     // Under a full ring of lamps the grass is a rich green, not moonlit.
-    grade: { ...PRESETS.night.grade, saturation: 1.1, vibrance: 0.3 },
+    // The local exposure lifts the tiers and the roof's underside toward the lit field.
+    grade: { ...PRESETS.night.grade, saturation: 1.1, vibrance: 0.3, local: 0.3, key: 0.13 },
     stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9 },
   },
 };

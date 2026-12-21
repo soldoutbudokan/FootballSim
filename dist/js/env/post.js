@@ -128,25 +128,27 @@ void main() {
 }`;
 
 // Bloom prefilter: 2x2 box of the scene, keeping only what exceeds the knee.
+// The alpha carries the mean log2 of the exposed luminance of the same four
+// pixels (a geometric mean, so a lamp cannot dominate it): the pyramid
+// blurs it into the local exposure's key.
 const BLOOM_PREFILTER_FRAGMENT = /* glsl */`
 uniform sampler2D tColor;
 uniform vec2 texel;
 uniform float threshold;
 uniform float exposure;
 varying vec2 vUv;
-vec3 bright(vec2 uv) {
+vec4 bright(vec2 uv) {
   vec3 c = min(texture2D(tColor, uv).rgb * exposure, vec3(24.0));
   float l = max(c.r, max(c.g, c.b));
   // Soft knee; weighting by 1 / (1 + l) keeps single hot texels from flickering.
   float k = smoothstep(threshold * 0.6, threshold * 1.6, l);
-  return c * k / (1.0 + l);
+  return vec4(c * k / (1.0 + l), log2(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4)));
 }
 void main() {
-  vec3 sum = bright(vUv + texel * vec2(-1.0, -1.0)) + bright(vUv + texel * vec2(1.0, -1.0))
-           + bright(vUv + texel * vec2(-1.0, 1.0)) + bright(vUv + texel * vec2(1.0, 1.0));
-  sum *= 0.25;
+  vec4 sum = 0.25 * (bright(vUv + texel * vec2(-1.0, -1.0)) + bright(vUv + texel * vec2(1.0, -1.0))
+                   + bright(vUv + texel * vec2(-1.0, 1.0)) + bright(vUv + texel * vec2(1.0, 1.0)));
   float l = max(sum.r, max(sum.g, sum.b));
-  gl_FragColor = vec4(sum / max(1.0 - l, 0.04), 1.0);
+  gl_FragColor = vec4(sum.rgb / max(1.0 - l, 0.04), sum.a);
 }`;
 
 const DOWNSAMPLE_FRAGMENT = /* glsl */`
@@ -154,23 +156,27 @@ uniform sampler2D tColor;
 uniform vec2 texel;       // one texel of the source
 varying vec2 vUv;
 void main() {
-  vec3 sum = texture2D(tColor, vUv + texel * vec2(-1.0, -1.0)).rgb + texture2D(tColor, vUv + texel * vec2(1.0, -1.0)).rgb
-           + texture2D(tColor, vUv + texel * vec2(-1.0, 1.0)).rgb + texture2D(tColor, vUv + texel * vec2(1.0, 1.0)).rgb;
-  gl_FragColor = vec4(sum * 0.25, 1.0);
+  gl_FragColor = 0.25 * (texture2D(tColor, vUv + texel * vec2(-1.0, -1.0)) + texture2D(tColor, vUv + texel * vec2(1.0, -1.0))
+                       + texture2D(tColor, vUv + texel * vec2(-1.0, 1.0)) + texture2D(tColor, vUv + texel * vec2(1.0, 1.0)));
 }`;
 
-// Tent upsample of the smaller level added to the level above it.
+// Tent upsample of the smaller level added to the level above it. In the
+// alpha, the key of the local exposure: this level's own log luminance
+// weighted by keyBase, the coarser levels' by the rest, so the key is mostly
+// the light of the neighbourhood, not of the pixel.
 const UPSAMPLE_FRAGMENT = /* glsl */`
 uniform sampler2D tColor;  // smaller level
 uniform sampler2D tBase;   // this level's downsample
 uniform vec2 texel;        // one texel of the smaller level
 uniform float spread;
+uniform float keyBase;
 varying vec2 vUv;
 void main() {
   vec2 d = texel * 0.75;
-  vec3 up = texture2D(tColor, vUv + vec2(-d.x, -d.y)).rgb + texture2D(tColor, vUv + vec2(d.x, -d.y)).rgb
-          + texture2D(tColor, vUv + vec2(-d.x, d.y)).rgb + texture2D(tColor, vUv + vec2(d.x, d.y)).rgb;
-  gl_FragColor = vec4(texture2D(tBase, vUv).rgb + up * 0.25 * spread, 1.0);
+  vec4 up = 0.25 * (texture2D(tColor, vUv + vec2(-d.x, -d.y)) + texture2D(tColor, vUv + vec2(d.x, -d.y))
+                  + texture2D(tColor, vUv + vec2(-d.x, d.y)) + texture2D(tColor, vUv + vec2(d.x, d.y)));
+  vec4 base = texture2D(tBase, vUv);
+  gl_FragColor = vec4(base.rgb + up.rgb * spread, mix(up.a, base.a, keyBase));
 }`;
 
 // Lens streak: three horizontal passes, each wider than the last. The first
@@ -370,6 +376,8 @@ uniform float bloomStrength;
 uniform vec3 streakTint;
 uniform float sharpen;
 uniform float fringe;
+uniform float localKey;
+uniform float localStrength;
 uniform float whiteKnee;
 uniform float contrast;
 uniform float saturation;
@@ -431,8 +439,25 @@ void main() {
   color *= mix(1.0, ao, aoStrength * (1.0 - 0.35 * lit));
 #endif
   color *= exposure;
+#ifdef USE_LOCAL
+  // Local exposure, as a broadcast camera's knee and a colourist's windows
+  // would give it. The bloom pyramid's alpha is the log luminance of the
+  // neighbourhood, blurred from a quarter to the coarsest level. Where that
+  // is darker than the preset's key (the roof's shade on the stands and the
+  // sideline, the dark tiers at night) the picture is lifted, where brighter
+  // (a sunlit upper deck) lowered, by at most 0.6 EV. A pixel far from its
+  // neighbourhood (a white line on the grass, a player in shade against the
+  // light, the roof's edge on the sky) is left as it is: lines stay bright
+  // and edges get no halo.
+  vec4 bloomTap = texture2D(tBloom, vUv);
+  float own = log2(max(lumaOf(color), 1e-4));
+  color *= exp2(clamp((localKey - bloomTap.a) * localStrength, -0.6, 0.6) * (1.0 - smoothstep(1.0, 2.5, abs(own - bloomTap.a))));
+#endif
 #ifdef USE_BLOOM
-  color += texture2D(tBloom, vUv).rgb * bloomStrength;
+#ifndef USE_LOCAL
+  vec4 bloomTap = texture2D(tBloom, vUv);
+#endif
+  color += bloomTap.rgb * bloomStrength;
 #endif
 #ifdef USE_STREAK
   color += texture2D(tStreak, vUv).rgb * streakTint;
@@ -454,7 +479,7 @@ void main() {
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }`;
 
-const NEUTRAL_GRADE = { white: 0, contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
+const NEUTRAL_GRADE = { white: 0, local: 0, key: 0.1, contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
 // The longest motion blur, in pixels of a 900-pixel-high frame, and the
 // exposure the blur is normalised to (a 180 degree shutter at 60 fps), so the
 // streak is as long at 30 fps as at 60.
@@ -468,6 +493,10 @@ const FRINGE = 0.0035;
 // A broadcast lens barely vignettes: the game, broadcast and all-22 cameras
 // take this share of the preset's vignette, the title and replay lenses all of it.
 const PLAY_VIGNETTE = 0.4;
+// The local exposure's key: each pyramid level's own share of it, the rest
+// from the levels below. The half-resolution level takes none, so a line or
+// a jersey does not count as its own neighbourhood.
+const KEY_BASE = 0.4;
 const _position = new THREE.Vector3(), _forward = new THREE.Vector3();
 
 function material(fragmentShader, uniforms, defines = {}) {
@@ -557,7 +586,7 @@ export class PostPipeline {
     this.aoBlurMaterial = material(AO_BLUR_FRAGMENT, { tAo: { value: null }, axis: { value: new THREE.Vector2(1, 0) }, nearFar: this.aoMaterial.uniforms.nearFar });
     this.prefilterMaterial = material(BLOOM_PREFILTER_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, exposure: { value: 1 } });
     this.downMaterial = material(DOWNSAMPLE_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() } });
-    this.upMaterial = material(UPSAMPLE_FRAGMENT, { tColor: { value: null }, tBase: { value: null }, texel: { value: new THREE.Vector2() }, spread: { value: 1 } });
+    this.upMaterial = material(UPSAMPLE_FRAGMENT, { tColor: { value: null }, tBase: { value: null }, texel: { value: new THREE.Vector2() }, spread: { value: 1 }, keyBase: { value: 0 } });
     this.streakMaterial = material(STREAK_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, floorLevel: { value: 0 } });
     this.motionMaterial = material(MOTION_FRAGMENT, {
       tColor: { value: null }, tDepth: { value: null }, reproject: { value: new THREE.Matrix4() },
@@ -574,7 +603,7 @@ export class PostPipeline {
       texel: { value: new THREE.Vector2() },
       exposure: { value: 1 }, aoStrength: { value: 1 }, aoOffset: { value: new THREE.Vector2() }, bloomStrength: { value: 0 },
       streakTint: { value: new THREE.Color(0, 0, 0) }, sharpen: { value: 0 }, fringe: { value: 0 },
-      whiteKnee: { value: 1 }, contrast: { value: 1 }, saturation: { value: 1 }, vibrance: { value: 0 },
+      localKey: { value: 0 }, localStrength: { value: 0 }, whiteKnee: { value: 1 }, contrast: { value: 1 }, saturation: { value: 1 }, vibrance: { value: 0 },
       shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) },
       vignette: { value: 0 }, grain: { value: 0 }, time: { value: 0 }, aspect: { value: 1 },
     });
@@ -662,11 +691,12 @@ export class PostPipeline {
   // The composite's compile-time switches. Each combination is compiled once
   // and kept by the renderer, so going in and out of a replay costs nothing
   // after the first time.
-  setVariant({ dof, streak, fringe }) {
+  setVariant({ dof, streak, fringe, local }) {
     const s = this.settings;
     const defines = {};
     if (s.ao) defines.USE_AO = '';
     if (s.bloom) defines.USE_BLOOM = '';
+    if (local) defines.USE_LOCAL = '';
     if (s.sharpen) defines.USE_SHARPEN = '';
     if (streak) defines.USE_STREAK = '';
     if (dof) defines.USE_DOF = '';
@@ -678,11 +708,15 @@ export class PostPipeline {
     this.compositeMaterial.needsUpdate = true;
   }
 
-  // Per-lighting look: { white, contrast, saturation, vibrance, shadows,
-  // highlights, vignette, grain, bloom, ao, sharpen, streak, streakTint }.
+  // Per-lighting look: { white, local, key, contrast, saturation, vibrance,
+  // shadows, highlights, vignette, grain, bloom, ao, sharpen, streak,
+  // streakTint }. `local` is the strength of the local exposure and `key`
+  // the exposed luminance it pulls the neighbourhoods toward.
   setGrade(grade) {
     this.grade = { ...NEUTRAL_GRADE, ...grade };
     const u = this.compositeMaterial.uniforms, g = this.grade;
+    u.localKey.value = Math.log2(g.key);
+    u.localStrength.value = g.local;
     u.whiteKnee.value = whiteKnee(g.white);
     u.contrast.value = g.contrast;
     u.saturation.value = g.saturation;
@@ -769,8 +803,10 @@ export class PostPipeline {
       composite.tDof.value = this.dofTarget.texture;
     }
 
-    let useStreak = false;
-    if (this.bloomDown.length && this.grade.bloom > 0) {
+    // The pyramid also carries the local exposure's key: it runs for either.
+    let useStreak = false, useLocal = false;
+    if (this.bloomDown.length && (this.grade.bloom > 0 || this.grade.local > 0)) {
+      useLocal = this.grade.local > 0;
       const down = this.bloomDown, up = this.bloomUp;
       const pre = this.prefilterMaterial.uniforms;
       pre.tColor.value = color;
@@ -789,6 +825,7 @@ export class PostPipeline {
         u.tColor.value = smaller.texture;
         u.tBase.value = down[i].texture;
         u.texel.value.set(1 / smaller.width, 1 / smaller.height);
+        u.keyBase.value = i > 0 ? KEY_BASE : 0;
         this.pass(this.upMaterial, up[i]);
         smaller = up[i];
       }
@@ -811,7 +848,7 @@ export class PostPipeline {
       }
     }
 
-    this.setVariant({ dof: useDof, streak: useStreak, fringe: cinematic && settings.fringe });
+    this.setVariant({ dof: useDof, streak: useStreak, fringe: cinematic && settings.fringe, local: useLocal });
     composite.tColor.value = color;
     composite.texel.value.set(1 / w, 1 / h);
     composite.fringe.value = FRINGE;
