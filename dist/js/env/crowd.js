@@ -52,6 +52,7 @@ uniform float crowdFalloff;
 uniform vec4 crowdLife;
 uniform sampler2D crowdWeights;
 uniform sampler2D crowdForm;
+uniform sampler2D crowdFar;
 varying vec2 vCrowd;
 varying vec4 vCrowdInfo;
 // Feet up per foot out of the stand's slope.
@@ -64,6 +65,8 @@ varying float vCrowdSlope;
 #define CROWD_SM ${(SEAT * 0.9144).toFixed(4)}
 // How far the seat is above the slope where the row's people are drawn.
 #define CROWD_LAP 0.13
+// Seats a pixel from which people come from the small picture.
+#define CROWD_SMALL 0.12
 // Per pixel, for the people drawn there: their block (see crowdBlock) and how far the wave lifts them.
 vec2 crowdHere;
 float crowdWaveHere;
@@ -153,8 +156,9 @@ float crowdTaken(vec2 cell, float fill, float h, float thin, out float steps) {
 // The spectator of seat \`cell\` at p: metres across from the middle of the
 // seat and up from it, with p's change per pixel across (px) and down (py)
 // the screen. Premultiplied colour (rgb) and coverage; \`side\` is how much
-// that point faces along the row.
-vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 px, vec2 py, inout float side) {
+// that point faces along the row. \`small\`: a few pixels wide, one look at
+// the atlas's small picture instead of two at the large ones.
+vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 px, vec2 py, bool small, inout float side) {
   float steps, h0 = crowdHash(cell);
   if (crowdTaken(cell, fill, h0, crowdHere.y, steps) < 0.5) return vec4(0.0);
   vec4 h = crowdHash4(cell + 17.3), g = crowdHash4(cell * 1.7 + 4.1);
@@ -187,26 +191,32 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 px, vec2 py, inout float si
   float tall = stands ? 256.0 : 160.0;
   vec2 at = vec2(q.x * flip / 1.1 + 0.5, (q.y + 0.35) * ${(128 / 1.1).toFixed(4)});
   if (at.x < 0.008 || at.x > 0.992 || at.y < 0.5) return vec4(0.0);
-  vec4 cloth = vec4(0.0);
+  vec4 cloth = vec4(0.0), tiny = vec4(0.0);
   vec3 form = vec3(0.0);
   if (at.y < tall - 1.0) {
     vec2 uv = vec2((mod(pick, 16.0) + at.x) / 16.0, ((stands ? 480.0 : 0.0) + floor(pick / 16.0) * tall + at.y) / 1024.0);
     vec2 scale = vec2(flip / (1.1 * 16.0), ${(128 / 1.1 / 1024).toFixed(6)}) / size;
-    cloth.rgb = textureGrad(crowdWeights, uv, px * scale, py * scale).rgb;
-    form = textureGrad(crowdForm, uv, px * scale, py * scale).rgb;
-    cloth.a = form.z;
+    if (small) tiny = textureGrad(crowdFar, uv, px * scale, py * scale);
+    else {
+      cloth.rgb = textureGrad(crowdWeights, uv, px * scale, py * scale).rgb;
+      form = textureGrad(crowdForm, uv, px * scale, py * scale).rgb;
+      cloth.a = form.z;
+    }
   }
-  float cover = min(dot(cloth, vec4(1.0)), 1.0);
+  float cover = small ? tiny.a : min(dot(cloth, vec4(1.0)), 1.0);
   // Their clothes. The lower half of the picture's third region is trousers.
   vec3 shirt = steps > 0.5 && h0 < 0.017 ? vec3(0.40, 0.33, 0.04) : crowdShirt(h.x, fan ? 1.0 : 0.0, kind);
   vec3 skin = crowdSkinTone(h.z), crown = crowdCrown(h.w, h.z, shirt);
   vec3 legs = h.y < 0.5 ? vec3(0.032, 0.05, 0.095) : h.y < 0.8 ? vec3(0.018, 0.018, 0.021) : vec3(0.23, 0.18, 0.115);
   vec3 accent = dot(shirt, vec3(0.3333)) < 0.18 ? vec3(0.45) : kind > 1.5 ? vec3(0.24, 0.02, 0.022) : vec3(0.018, 0.032, 0.075);
   float below = stands ? 0.74 : 0.33;
-  vec3 color = shirt * cloth.r + skin * cloth.g + mix(legs, crown, step(below, q.y)) * cloth.b + accent * cloth.a;
-  float inside = max(cover, 1e-3);
-  color *= form.x / inside * 1.9;
-  side = mix(side, flip * (form.y / inside * 2.0 - 1.0), step(0.05, cover));
+  vec3 third = mix(legs, crown, step(below, q.y)), color;
+  if (small) color = (shirt * tiny.r + skin * tiny.g + third * tiny.b) * 1.9;
+  else {
+    float inside = max(cover, 1e-3);
+    color = (shirt * cloth.r + skin * cloth.g + third * cloth.b + accent * cloth.a) * (form.x / inside * 1.9);
+    side = mix(side, flip * (form.y / inside * 2.0 - 1.0), step(0.05, cover));
+  }
 #ifndef CROWD_LITE
   if (towel) {
     float swing = crowdLife.w * sin(crowdTime * 8.0 + h0 * 20.0);
@@ -266,10 +276,11 @@ vec4 crowdCard(float k, vec2 uv, float ratio, float climb, vec2 dU, vec2 dV, vec
     // shoulder may reach over: every other one sits a little forward.
     float cell = floor(at.x), x = at.x - cell - 0.5, near = x < 0.0 ? -1.0 : 1.0, front = mod(cell, 2.0) < 0.5 ? 0.0 : near;
     vec2 px = vec2(du.x * CROWD_SM, dh.x), py = vec2(du.y * CROWD_SM, dh.y);
-    result = crowdPerson(vec2(cell + front, k), vec2((x - front) * CROWD_SM, h), fill, px, py, side);
+    bool small = foot.x > CROWD_SMALL;
+    result = crowdPerson(vec2(cell + front, k), vec2((x - front) * CROWD_SM, h), fill, px, py, small, side);
     if (result.a < 0.98) {
       float back = near - front, turned = 0.0;
-      vec4 other = crowdPerson(vec2(cell + back, k), vec2((x - back) * CROWD_SM, h), fill, px, py, turned);
+      vec4 other = crowdPerson(vec2(cell + back, k), vec2((x - back) * CROWD_SM, h), fill, px, py, small, turned);
       side = mix(turned, side, result.a);
       result += (1.0 - result.a) * other;
     }
@@ -399,16 +410,16 @@ if (crowdFlash > 0.0) {
 }
 `;
 
-// The atlas's two pictures. Both are data, not colour; a mip level coarser
+// The atlas's pictures. They are data, not colour; a mip level coarser
 // than a few pixels a person would mix neighbours, and by then the shader
 // draws the average of the row instead.
-function atlas(name, manager) {
+function atlas(name, manager, anisotropy = 2) {
   const canLoad = typeof document !== 'undefined' && typeof document.createElementNS === 'function';
   const texture = canLoad ? new THREE.TextureLoader(manager).load(`./art/crowd-${name}.png`) : new THREE.Texture();
   texture.colorSpace = THREE.NoColorSpace;
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.anisotropy = 2;
+  texture.anisotropy = anisotropy;
   return texture;
 }
 
@@ -417,7 +428,7 @@ export function crowdMaterial(field, manager) {
   const uniforms = {
     crowdTime: { value: 0 }, crowdCheer: { value: 0.12 }, crowdFlash: { value: 0 },
     crowdSpill: { value: new THREE.Color(0, 0, 0) }, crowdFalloff: { value: 0 }, crowdLife: { value: new THREE.Vector4(0, 0, 0, 1) },
-    crowdWeights: { value: atlas('weights', manager) }, crowdForm: { value: atlas('form', manager) },
+    crowdWeights: { value: atlas('weights', manager) }, crowdForm: { value: atlas('form', manager) }, crowdFar: { value: atlas('far', manager, 1) },
   };
   const material = new THREE.MeshStandardMaterial({ name: 'crowd', color: '#ffffff', roughness: 0.92, metalness: 0 });
   material.userData.uniforms = uniforms;
@@ -431,6 +442,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v9' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v10' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

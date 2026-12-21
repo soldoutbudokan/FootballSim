@@ -8,13 +8,17 @@
 //
 //   dist/art/crowd-weights.png   r shirt, g skin, b hair (above) or trousers (below)
 //   dist/art/crowd-form.png      r shade, g sideways normal, b accent
+//   dist/art/crowd-far.png       both at a quarter of the size, for people a
+//                                few pixels wide: r shirt, g skin, b hair or
+//                                trousers, each shaded; a how much is covered
 //
-// The game loads the two pictures; this script is only needed to change them.
+// The game loads the pictures; this script is only needed to change them.
 // It needs Playwright's Chromium (a software renderer is fine: about a minute).
 import { createRequire } from 'node:module';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { FRAGMENT, VERTEX } from './bake/crowd.glsl.mjs';
 import { SEATED, STANDING, person } from './bake/crowd-people.mjs';
+import { decodePng, encodePng } from './bake/png.mjs';
 
 const require = createRequire(import.meta.url);
 let playwright;
@@ -93,3 +97,22 @@ for (const [i, name] of ['crowd-weights.png', 'crowd-form.png'].entries()) {
   await writeFile(new URL(name, dir), bytes);
   console.log(name, Math.round(bytes.length / 1024) + ' kB');
 }
+
+// The small picture, from the two large ones.
+const [weights, form] = await Promise.all(['crowd-weights.png', 'crowd-form.png'].map(async name => decodePng(await readFile(new URL(name, dir)))));
+const N = 4, far = new Uint8Array(W / N * (H / N) * 4);
+for (let y = 0; y < H / N; y++) {
+  for (let x = 0; x < W / N; x++) {
+    const sum = [0, 0, 0, 0];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const at = (y * N + j) * W + x * N + i, a = at * weights.channels, b = at * form.channels;
+      const shirt = weights.data[a], skin = weights.data[a + 1], third = weights.data[a + 2], accent = form.data[b + 2], cover = Math.min(255, shirt + skin + third + accent);
+      const shade = form.data[b] / Math.max(cover, 1);
+      sum[0] += (shirt + accent) * shade; sum[1] += skin * shade; sum[2] += third * shade; sum[3] += cover;
+    }
+    far.set(sum.map(v => Math.min(255, Math.round(v / (N * N)))), (y * W / N + x) * 4);
+  }
+}
+const small = encodePng(W / N, H / N, 4, far);
+await writeFile(new URL('crowd-far.png', dir), small);
+console.log('crowd-far.png', Math.round(small.length / 1024) + ' kB');

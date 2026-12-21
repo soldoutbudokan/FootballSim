@@ -350,7 +350,12 @@ float paint = fieldPaint(fp + spray, wfw) * step(0.001, onField);
 float paint = fieldPaint(fp, wfw) * step(0.001, onField);
 #endif
 float paintWear = 0.86 + 0.14 * mottled - 0.35 * wear * (0.6 + 0.4 * wearSample.b);
-float paintCover = mix(0.93, clamp(0.5 + 0.55 * detail, 0.45, 1.0), nearPaint);
+// The troughs between the painted blades are darker, and only a little green
+// (read from the finer of the lawn's two scales: the coarse one has blades a
+// foot long).
+float fine = luma(g1) / luma(turfMean);
+float paintCover = mix(0.94, clamp(0.74 + 0.26 * fine, 0.8, 0.98), nearPaint);
+float paintTone = mix(0.96, clamp(0.62 + 0.38 * fine, 0.66, 1.08), nearPaint);
 // Cleats chew the paint where they tear the grass.
 paint *= clamp(paintWear, 0.0, 1.0) * paintCover * clamp(1.0 - 0.3 * played.r - 0.55 * played.g, 0.0, 1.0);
 float turfCoat = paint;   // how much of the grass is under paint (for its sheen)
@@ -371,13 +376,13 @@ float turfCoat = paint;   // how much of the grass is under paint (for its sheen
   if (inZone > 0.0) art = textureGrad(turfArt, ezUv, ezDx, ezDy) * inZone;
   if (inMark > 0.0) art += textureGrad(turfArt, lgUv, lgDx, lgDy);
   float artCover = clamp(paintWear, 0.0, 1.0) * paintCover;
-  grass = grass * (1.0 - art.a * artCover) + art.rgb * artCover * (0.8 + 0.2 * clamp(detail, 0.0, 1.4));
+  grass = grass * (1.0 - art.a * artCover) + art.rgb * artCover * paintTone;
   turfCoat = max(turfCoat, art.a * artCover);
 }
 #endif
 // The paint is sprayed on the blades, so it leans with them: a line is a
-// little brighter across a light band than across a dark one.
-vec3 albedo = mix(grass, turfPaint * (0.8 + 0.2 * clamp(detail, 0.0, 1.4)) * (1.0 + 0.5 * turfStripe * clamp(nap, -1.0, 1.0)), paint);
+// touch brighter across a light band than across a dark one.
+vec3 albedo = mix(grass, turfPaint * paintTone * (1.0 + 0.16 * turfStripe * clamp(nap, -1.0, 1.0)), paint);
 // Under the drawn blades it is the floor between them: in their shade and
 // without their gloss.
 float turfUnder = turfBlades * (1.0 - smoothstep(8.0, 14.0, eyeDistance)) * onField;
@@ -445,7 +450,7 @@ export function createTurfMaterial(textures) {
       vec3 mapN = texture2D(turfNormal, wp / 2.19).xyz * 2.0 - 1.0;
       // Blade detail fades as it drops under a pixel; the mown bands lean.
       mapN.xy *= turfNormalScale * (1.0 - 0.7 * smoothstep(0.02, 0.15, turfFoot)) * (1.0 + 1.5 * played.r);
-      mapN.xy -= turfLean * turfTilt;
+      mapN.xy -= turfLean * turfTilt * (1.0 - 0.75 * turfCoat);
       mat3 turfTbn = mat3(
         normalize((viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz),
         normalize((viewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz),
@@ -455,7 +460,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v9-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v10-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 

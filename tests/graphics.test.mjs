@@ -141,16 +141,39 @@ cameraTest('a tackle swings the game camera away from the tackler and up', () =>
   assert.ok(camera.position.y > before.y + 0.6, 'and higher');
 });
 
-cameraTest('a dead ball holds the framing and pushes in slowly', () => {
+cameraTest('after the whistle the camera cranes in on the ball, clear of the banner, then backs off to the huddle', () => {
   const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3' });
+  for (const aspect of [16 / 9, 390 / 844]) {
+    const { d, camera } = director('game');
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    run(d, sim.snapshot(), 1);
+    const state = { ...sim.snapshot(), phase: 'dead', deadTime: 0 }, b = state.ball, ball = new THREE.Vector3(b.x, b.y, -b.z);
+    const start = camera.position.distanceTo(ball);
+    let last = camera.position.clone(), fastest = 0;
+    const until = (from, to) => {
+      for (let t = from; t < to; t += 1 / 60) {
+        d.update({ ...state, deadTime: t }, 1 / 60, { aspect });
+        fastest = Math.max(fastest, camera.position.distanceTo(last) * 60);
+        last.copy(camera.position);
+      }
+      camera.updateMatrixWorld();
+    };
+    until(0, 4.6);
+    const near = camera.position.distanceTo(ball), seen = ball.clone().project(camera);
+    assert.ok(near < start - 4 && near > 8, `close to the ball (${start.toFixed(1)} -> ${near.toFixed(1)} yd)`);
+    assert.ok(camera.position.y < 5, 'and lower');
+    assert.ok(seen.y > -0.1 && seen.y < 0.6 && Math.abs(seen.x) < 0.4, `the ball stands clear of the banner (${seen.x.toFixed(2)}, ${seen.y.toFixed(2)})`);
+    until(4.6, 12);
+    assert.ok(camera.position.distanceTo(ball) > near + 5 && camera.position.y > 6, 'backed off to the huddle');
+    assert.ok(fastest < 9, `a crane, not a jump (${fastest.toFixed(1)} yd/s)`);
+  }
+  // A kick keeps the posts in view.
   const { d, camera } = director('game');
-  const state = { ...sim.snapshot(), phase: 'dead', deadTime: 0 };
   run(d, sim.snapshot(), 1);
-  const start = camera.position.clone();
-  for (let t = 0; t < 3; t += 1 / 60) d.update({ ...state, deadTime: t }, 1 / 60, { aspect: 16 / 9 });
-  const moved = camera.position.distanceTo(start);
-  assert.ok(moved > 0.5 && moved < 6, `slow push-in (${moved.toFixed(2)} yd)`);
-  assert.ok(-camera.position.z > -start.z, 'toward the play');
+  const height = camera.position.y;
+  run(d, { ...sim.snapshot(), phase: 'dead', deadTime: 4, result: { kind: 'fieldgoal' } }, 3);
+  assert.ok(camera.position.y > height - 0.8, 'the camera stays up for a kick');
 });
 
 cameraTest('the title menu frames the players right of centre on wide screens and high on phones', () => {

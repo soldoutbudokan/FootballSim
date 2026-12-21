@@ -109,6 +109,8 @@ varying float vTuftHeight;
 varying float vTuftBand;
 varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
 varying vec2 vTuftAcross;    // the card's direction along the ground (scene x, z)
+uniform sampler2D tuftArt;   // the stadium's painted end zones and mark (premultiplied, field.js)
+varying vec4 vTuftArt;       // the paint of that this tuft stands in
 `;
 
 const FRAGMENT_PARS = /* glsl */`
@@ -122,6 +124,7 @@ varying float vTuftHeight;
 varying float vTuftBand;
 varying vec3 vTuftField;
 varying vec2 vTuftAcross;
+varying vec4 vTuftArt;
 `;
 
 const BEGIN_VERTEX = /* glsl */`
@@ -137,10 +140,19 @@ vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, 
 // Paint weighs the blades down, and the lines are cut short before they are
 // sprayed: a tuft rooted in a line barely stands out of it, so the line keeps
 // a soft edge, overhung by the green beside it, rather than a crest of white.
-fade *= 1.0 - 0.82 * tuftPaintCover(local, false);
-// The stadium's paint: no green blades through the end zones or the mark.
-fade *= 1.0 - tuftVenue * step(abs(local.x), 26.8) * (step(local.y, 10.0) * step(0.0, local.y) + step(110.0, local.y) * step(local.y, 120.0));
-fade *= 1.0 - tuftVenue * step(length(local - vec2(0.0, 60.0)), 7.2);
+// In the six-foot border there is room for them to stand.
+float tuftWide = step(26.7, abs(local.x)) + step(local.y, -0.05) + step(120.05, local.y);
+fade *= 1.0 - mix(0.82, 0.45, min(tuftWide, 1.0)) * tuftPaintCover(local, false);
+// In the stadium's end zones and its mark at midfield each tuft takes the
+// colour sprayed on it (the turf shader's own art, at the same place).
+vTuftArt = vec4(0.0);
+if (tuftVenue > 0.5 && fade > 0.0) {
+  vec2 end = local.y > 60.0 ? vec2((local.x + 26.666667) / 53.333333, (local.y - 110.0) / 10.0) : vec2((26.666667 - local.x) / 53.333333, (10.0 - local.y) / 10.0);
+  vec2 mark = vec2(local.x + 7.5, local.y - 52.5) / 15.0;
+  if (end == clamp(end, 0.0, 1.0)) vTuftArt = textureLod(tuftArt, vec2(clamp(end.x, 0.002, 0.998), 0.625 + 0.375 * clamp(end.y, 0.006, 0.994)), 1.0);
+  else if (mark == clamp(mark, 0.0, 1.0)) vTuftArt = textureLod(tuftArt, vec2(0.25 * clamp(mark.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(mark.y, 0.004, 0.996)), 1.0);
+  fade *= 1.0 - 0.4 * vTuftArt.a;
+}
 // The mown band this tuft stands in (the turf shader's stripes), so the
 // blades are as light or dark as the grass under them.
 bool tuftMid = local.y > 10.0 && local.y < 110.0;
@@ -212,6 +224,7 @@ export class GrassTufts {
       tuftSpecTint: turfUniforms.turfSpecTint,
       tuftRaked: turfUniforms.turfRaked,
       tuftNumbers: turfUniforms.turfNumbers,
+      tuftArt: turfUniforms.turfArt,
     };
     const material = new THREE.MeshStandardMaterial({
       map: tuftTexture(), roughness: 0.84, metalness: 0, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide,
@@ -250,13 +263,16 @@ export class GrassTufts {
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
         tuftCoat *= mix(0.55, 1.0, vTuftHeight);
+        float tuftSprayed = mix(0.7, 1.0, vTuftHeight);
+        tuftAlbedo = tuftAlbedo * (1.0 - tuftSprayed * vTuftArt.a) + tuftSprayed * vTuftArt.rgb * (0.55 + 0.5 * tuft.r);
         tuftAlbedo = mix(tuftAlbedo, tuftPaint * (0.6 + 0.4 * tuft.r), tuftCoat);
+        tuftCoat = max(tuftCoat, tuftSprayed * vTuftArt.a);
         diffuseColor = vec4(tuftAlbedo, tuft.a);
         `,
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v6';
+    material.customProgramCacheKey = () => 'grass-tufts-v7';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

@@ -46,6 +46,8 @@ export const DEAD_RIG = {
   away: { delay: 4.8, time: 3.6, distance: 21, height: 7.6, party: 0.25 },
 };
 
+const KICKS = ['fieldgoal', 'nogood'];
+
 const smoothstep = t => { const k = clamp(t, 0, 1); return k * k * (3 - 2 * k); };
 
 // Critically damped spring toward `target` (Unity-style SmoothDamp).
@@ -263,7 +265,7 @@ export class CameraDirector {
       position.x += this.hold.side * (swung ? 1 : 2.5) * settle;
       position.y += (swung ? 0.5 : 1.4) * settle;
     }
-    if (this.mode === 'game' && !state.kick) {
+    if (this.mode === 'game' && !KICKS.includes(state.result?.kind)) {
       const R = DEAD_RIG, crane = smoothstep((t - R.delay) / R.time);
       const dx = position.x - focus.x, dz = position.z - focus.z, flat = Math.hypot(dx, dz) || 1;
       const away = smoothstep((t - R.away.delay) / R.away.time) * (state.result?.kind === 'touchdown' ? R.away.party : 1);
