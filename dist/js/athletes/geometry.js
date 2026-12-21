@@ -476,16 +476,16 @@ export function helmetHardware({ low = false, cage = false } = {}) {
 export function chinStrap() {
   const parts = [], band = '#dcdcd6', snap = '#23272c';
   // A flat webbing: a tube pressed thin across the side of the head.
-  const web = points => { const g = tube(points, 0.0072, 6, 10), p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - 0.0048 * n.getX(i)); return tint(g, band); };
+  const web = points => { const g = tube(points, 0.0072, 5, 7), p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - 0.0048 * n.getX(i)); return tint(g, band); };
   for (const s of [-1, 1]) {
     parts.push(web([[s * 0.1235, -0.05, 0.05], [s * 0.1125, -0.108, 0.088], [s * 0.078, -0.15, 0.112], [s * 0.034, -0.166, 0.126]]));
     parts.push(web([[s * 0.1125, -0.112, 0.004], [s * 0.1, -0.143, 0.05], [s * 0.07, -0.166, 0.092], [s * 0.032, -0.176, 0.116]]));
-    parts.push(tint(ellipsoid(s * 0.125, -0.049, 0.05, 0.004, 0.0085, 0.0085, 8, 5), snap));
-    parts.push(tint(ellipsoid(s * 0.1135, -0.111, 0.004, 0.004, 0.0085, 0.0085, 8, 5), snap));
+    parts.push(tint(ellipsoid(s * 0.125, -0.049, 0.05, 0.004, 0.0085, 0.0085, 6, 4), snap));
+    parts.push(tint(ellipsoid(s * 0.1135, -0.111, 0.004, 0.004, 0.0085, 0.0085, 6, 4), snap));
   }
   // The cup, open toward the chin, with a darker pad's edge above it.
-  parts.push(tint(ellipsoid(0, -0.171, 0.112, 0.04, 0.0185, 0.025, 14, 8), '#e6e6e0'));
-  parts.push(tint(ellipsoid(0, -0.1605, 0.111, 0.037, 0.0085, 0.022, 12, 5), '#4a4f55'));
+  parts.push(tint(ellipsoid(0, -0.171, 0.112, 0.04, 0.0185, 0.025, 12, 6), '#e6e6e0'));
+  parts.push(tint(ellipsoid(0, -0.1605, 0.111, 0.037, 0.0085, 0.022, 10, 4), '#4a4f55'));
   return mergeGeometries(parts);
 }
 
@@ -624,7 +624,7 @@ export function eyeballs() {
   // Rings round the axis of sight: angle, colour.
   const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#7c726b'], [50, '#857a73'], [88, '#54463f']];
   for (const s of [-1, 1]) {
-    const positions = [], colors = [], indices = [], around = 14, toe = -s * 0.05;
+    const positions = [], colors = [], indices = [], around = 10, toe = -s * 0.05;
     for (const [deg, hex] of rings) for (let j = 0; j <= around; j++) {
       const a = j / around * TAU, r = Math.sin(deg * DEG), x0 = r * Math.cos(a), y = r * Math.sin(a), z0 = Math.cos(deg * DEG);
       const x = x0 * Math.cos(toe) + z0 * Math.sin(toe), z = z0 * Math.cos(toe) - x0 * Math.sin(toe);
@@ -648,7 +648,7 @@ export function eyeballs() {
 // The lids: shells over the balls that leave an almond between them. The
 // upper one ends in the dark line of the lashes. They take the skin's colour.
 export function eyelids() {
-  const azimuths = [-1.5, -1.15, -0.8, -0.45, -0.15, 0.15, 0.45, 0.8, 1.15, 1.5], almond = az => Math.max(0, Math.cos(az * 1.12));
+  const azimuths = [-1.5, -1.05, -0.65, -0.22, 0.22, 0.65, 1.05, 1.5], almond = az => Math.max(0, Math.cos(az * 1.12));
   const upper = eyePatch(EYE.radius * 1.1, 5, azimuths, (r, az) => { const edge = 0.2 * almond(az) - 0.05; return r < 0.19 ? edge + 0.02 * r : edge + (1.45 - edge) * (r - 0.12) / 0.88; }, r => (r < 0.21 ? '#2c1d18' : '#d8c6be'));
   const lower = eyePatch(EYE.radius * 1.09, 4, azimuths, (r, az) => { const edge = -0.3 * almond(az) - 0.05; return -1.45 + (edge + 1.45) * r; }, r => (r > 0.95 ? '#b08c80' : '#e2d2ca'));
   return mergeGeometries([upper, lower]);

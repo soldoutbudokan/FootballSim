@@ -102,7 +102,8 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
     if (r / top > 0.9 && gr / top > 0.9 && b / top < 0.1) return 'shoes';
     if (r / top > 0.9 && gr / top < 0.1) return 'shirt';
     if (gr / top > 0.9 && r / top < 0.1) return 'trousers';
-    return top > 0.3 ? 'white' : 'dark';
+    // The whites of the eyes are a grey, shaded under the lid.
+    return top > 0.3 || (top > 0.06 && Math.min(r, gr, b) > 0.6 * top) ? 'white' : 'dark';
   };
   const neck = rig.world.neck.y;
   for (let i = 0; i < g.index.count; i += 3) {

@@ -323,7 +323,7 @@ rigTest('the close-up level: a finer body baked for one athlete from any pose, d
     assert.ok(ol.world.hands[0].distanceTo(hand) < 1e-9, 'and the joints in the pose they were in');
     // Twice the triangles of his full body and more, within the budget for a few men.
     const { base, detail } = g.userData.ranges[ol.index], full = (base[1] + detail[1]) / 3, fine = geometry.index.count / 3;
-    assert.ok(fine > 1.8 * full && fine < 32000, `close-up body: ${fine} triangles against ${full}`);
+    assert.ok(fine > 1.8 * full && fine < 33500, `close-up body: ${fine} triangles against ${full}`);
     // The same man in the same place: skinned, the two bodies fill the same box.
     const box = new THREE.Box3(), fineBox = new THREE.Box3();
     each(ol, p => box.expandByPoint(p));

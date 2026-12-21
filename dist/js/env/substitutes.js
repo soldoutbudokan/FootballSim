@@ -13,6 +13,11 @@ import { buildJerseyAtlas, helmetTexture, SKIN_TONES } from '../athletes/uniform
 // painter at half its scale: fifteen men in navy on the home side and fifteen
 // in white across the field, each number worn by two at most.
 //
+// A man who stands less than a fourteenth of the picture tall, as nearly all
+// do from the game camera, is drawn from a coarse copy of his pose: its
+// vertices gathered into cells of about four inches, body and
+// helmet in one mesh, under a third of the triangles.
+//
 // Nobody is posed per frame. A man shifts his weight in the vertex shader,
 // each in his own time, and when his side has something to cheer he is drawn
 // from the pose with both arms up and hops. Which men the camera sees is
@@ -73,6 +78,48 @@ uniform float subTime;
 varying vec2 vSubSurface;
 `;
 
+// A coarse copy of one man: the vertices of each part that fall in the same
+// cell of space, and in the same third of their piece of the jersey atlas (so
+// that no triangle runs across a seam of it), become one at their middle.
+// The helmet joins the body as navy paint, its bars as they are.
+const SHELL = new THREE.Color('#0e2440');
+export function coarsen(body, helmet, cell = 0.11) {
+  const seen = new Map(), out = { position: [], normal: [], uv: [], color: [], surface: [], open: [] }, counts = [], index = [];
+  for (const g of helmet ? [body, helmet] : [body]) {
+    const a = g.attributes, to = new Int32Array(a.position.count);
+    for (let i = 0; i < to.length; i++) {
+      const hard = g === helmet, shell = hard && a.surface.getX(i) < 0.25;
+      const x = a.position.getX(i), y = a.position.getY(i), z = a.position.getZ(i), u = hard ? 0.5 : a.uv.getX(i), v = hard ? -1 : a.uv.getY(i);
+      const key = [Math.round(x / cell), Math.round(y / cell), Math.round(z / cell), Math.floor(u * 3), v < 0 ? 0 : v < 0.365 ? 1 : 2, a.open.getX(i), hard ? (shell ? 1 : 2) : 0].join();
+      let at = seen.get(key);
+      if (at === undefined) {
+        seen.set(key, at = counts.length);
+        counts.push(0);
+        for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['surface', 2], ['open', 1]]) for (let k = 0; k < size; k++) out[name].push(0);
+        out.open[at] = a.open.getX(i);
+      }
+      to[i] = at;
+      counts[at]++;
+      const tone = shell ? SHELL : { r: a.color.getX(i), g: a.color.getY(i), b: a.color.getZ(i) };
+      [x, y, z].forEach((c, k) => { out.position[at * 3 + k] += c; });
+      [a.normal.getX(i), a.normal.getY(i), a.normal.getZ(i)].forEach((c, k) => { out.normal[at * 3 + k] += c; });
+      [tone.r, tone.g, tone.b].forEach((c, k) => { out.color[at * 3 + k] += c; });
+      [u, v].forEach((c, k) => { out.uv[at * 2 + k] += c; });
+      [a.surface.getX(i), a.surface.getY(i)].forEach((c, k) => { out.surface[at * 2 + k] += c; });
+    }
+    for (let i = 0; i < g.index.count; i += 3) {
+      const [p, q, r] = [0, 1, 2].map(k => to[g.index.getX(i + k)]);
+      if (p !== q && q !== r && r !== p) index.push(p, q, r);
+    }
+  }
+  for (const [name, size] of [['position', 3], ['uv', 2], ['color', 3], ['surface', 2]]) counts.forEach((n, at) => { for (let k = 0; k < size; k++) out[name][at * size + k] /= n; });
+  const g = new THREE.BufferGeometry();
+  for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['surface', 2], ['open', 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(out[name], size));
+  g.setIndex(index);
+  g.normalizeNormals();
+  return g;
+}
+
 function dress(material, uniforms, helmet) {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -111,7 +158,7 @@ function dress(material, uniforms, helmet) {
   return material;
 }
 
-const _frustum = new THREE.Frustum(), _view = new THREE.Matrix4(), _sphere = new THREE.Sphere(new THREE.Vector3(), 1.45), _matrix = new THREE.Matrix4(), _colour = new THREE.Color();
+const _frustum = new THREE.Frustum(), _view = new THREE.Matrix4(), _sphere = new THREE.Sphere(new THREE.Vector3(), 1.45), _matrix = new THREE.Matrix4(), _colour = new THREE.Color(), _eye = new THREE.Vector3();
 
 // `benches`: the scene z of the middle of each bench. `shadowOnly` and
 // `caster` are how the stadium draws the stand-ins that cast the shadows.
@@ -143,20 +190,24 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
   for (const name of SUBSTITUTE_POSES) {
     const { body, helmet, proxy } = bakeSubstitute(name, low);
     const crowd = name === 'cheering' ? men.filter(m => m.pose !== 'seated').length : men.filter(m => m.pose === name).length;
-    const cells = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4), skins = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4);
-    const meshes = [];
-    for (const [geometry, material] of [[body, cloth], [helmet, shell]]) {
-      if (!geometry) continue;
-      geometry.setAttribute('subCell', cells);
-      geometry.setAttribute('subSkin', skins);
-      const mesh = new THREE.InstancedMesh(geometry, material, crowd);
-      mesh.name = 'stadium:substitutes';
-      mesh.count = 0;
-      mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-      meshes.push(mesh);
-    }
+    // Two sets: near men (body, helmet) and far ones (one coarse mesh).
+    const sets = [[[body, cloth], [helmet, shell]], [[coarsen(body, helmet), cloth]]].map(parts => {
+      const cells = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4), skins = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4);
+      const meshes = [];
+      for (const [geometry, material] of parts) {
+        if (!geometry) continue;
+        geometry.setAttribute('subCell', cells);
+        geometry.setAttribute('subSkin', skins);
+        const mesh = new THREE.InstancedMesh(geometry, material, crowd);
+        mesh.name = 'stadium:substitutes';
+        mesh.count = 0;
+        mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        meshes.push(mesh);
+      }
+      return { meshes, cells, skins };
+    });
     // The stand-ins cast for everybody, seen or not: a hundred and fifty
     // triangles each, into the sun's shadow map alone.
     const cast = shadowOnly(new THREE.InstancedMesh(proxy, caster, Math.max(1, crowd)));
@@ -164,7 +215,7 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
     cast.matrixAutoUpdate = false; cast.frustumCulled = false;
     cast.count = 0;
     group.add(cast);
-    poses[name] = { meshes, cast, cells, skins };
+    poses[name] = { near: sets[0], far: sets[1], cast };
   }
   for (const g of Object.values(low)) g.dispose();
 
@@ -177,21 +228,25 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
   const seen = new Uint8Array(men.length);
   const poseOf = m => cheering && m.side > 0 && m.pose !== 'seated' ? 'cheering' : m.pose;
   const fill = () => {
-    for (const [name, { meshes, cast, cells, skins }] of Object.entries(poses)) {
-      let n = 0, all = 0;
-      men.forEach((m, i) => {
-        if (poseOf(m) !== name || (level < 1 && m.thin)) return;
-        cast.setMatrixAt(all++, m.matrix);
-        if (!seen[i]) return;
-        for (const mesh of meshes) mesh.setMatrixAt(n, m.matrix);
-        cells.setXYZW(n, m.cell[0], m.cell[1], m.phase, name === 'cheering' && !CALM ? 1 : 0);
-        _colour.set(m.skin);
-        skins.setXYZW(n, _colour.r, _colour.g, _colour.b, (m.glove ? 1 : 0) + (m.cleat ? 2 : 0));
-        n++;
-      });
-      for (const mesh of meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; }
+    for (const [name, { near, far, cast }] of Object.entries(poses)) {
+      let all = 0;
+      const here = men.map((m, i) => i).filter(i => poseOf(men[i]) === name && !(level < 1 && men[i].thin));
+      for (const i of here) cast.setMatrixAt(all++, men[i].matrix);
       cast.count = all; cast.visible = all > 0; cast.instanceMatrix.needsUpdate = true;
-      cells.needsUpdate = skins.needsUpdate = true;
+      for (const [set, { meshes, cells, skins }] of [[1, near], [2, far]]) {
+        let n = 0;
+        for (const i of here) {
+          const m = men[i];
+          if (seen[i] !== set) continue;
+          for (const mesh of meshes) mesh.setMatrixAt(n, m.matrix);
+          cells.setXYZW(n, m.cell[0], m.cell[1], m.phase, name === 'cheering' && !CALM ? 1 : 0);
+          _colour.set(m.skin);
+          skins.setXYZW(n, _colour.r, _colour.g, _colour.b, (m.glove ? 1 : 0) + (m.cleat ? 2 : 0));
+          n++;
+        }
+        for (const mesh of meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; }
+        cells.needsUpdate = skins.needsUpdate = true;
+      }
     }
   };
   return {
@@ -206,9 +261,11 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
         camera.updateMatrixWorld();
         _frustum.setFromProjectionMatrix(_view.multiplyMatrices(camera.projectionMatrix, _matrix.copy(camera.matrixWorld).invert()));
       }
+      // 0 out of view, 1 near, 2 far: under a fourteenth of the picture's height.
+      const reach = camera ? 14 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) : Infinity;
       men.forEach((m, i) => {
         _sphere.center.set(m.x, 1, m.z);
-        seen[i] = !camera || _frustum.intersectsSphere(_sphere) ? 1 : 0;
+        seen[i] = camera && !_frustum.intersectsSphere(_sphere) ? 0 : camera && _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_sphere.center) > reach ? 2 : 1;
       });
       const next = level + ':' + cheering + ':' + seen.join('');
       if (next === key) return;

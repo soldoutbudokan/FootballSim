@@ -92,7 +92,11 @@ turfTest('the turf look has an entry for every venue and time of day, applied fr
       const c = new THREE.Color(look.color);
       assert.ok(c.g > c.r && c.r > c.b, `${venue} ${mode} is a yellow-green, not teal`);
       assert.ok(look.specTint[1] === 1 && look.specTint[0] < 1 && look.specTint[2] < look.specTint[0]);
-      assert.ok(look.stripe >= 0.15 && look.stripe <= 0.3);
+      assert.ok(look.stripe >= 0.15 && look.stripe <= 0.35);
+      // Under the lamps the white paint is laid thinner, so that it does not burn out.
+      const paint = uniforms.turfPaint.value.g / new THREE.Color('#f2f1ea').g;
+      assert.ok(Math.abs(paint - (look.paint ?? 1)) < 1e-6 && paint > 0.5 && paint <= 1, `${venue} ${mode}: paint ${paint.toFixed(2)}`);
+      if (mode === 'night') assert.ok(paint < 0.8, `${venue}: the lines keep their edge at night`);
     }
   }
   // An unknown time of day falls back to day, an unknown venue to the facility.

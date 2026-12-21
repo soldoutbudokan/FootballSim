@@ -20,11 +20,11 @@ import { setBowlSun } from './bowl.js';
 // stadium at night), so that both venues keep the same sun.
 export const PRESETS = {
   day: {
-    sun: { elevation: 38, azimuth: 276, color: '#fff0da', intensity: 4.3 },
+    sun: { elevation: 38, azimuth: 276, color: '#fff1dc', intensity: 4.6 },
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.25 },
     athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'hdr', intensity: 0.45 },
-    exposure: 0.84,
+    exposure: 0.79,
     fog: '#a3bedd', fogDensity: 0.0007,
     // white: the exposed level the tone curve carries to display white;
     // local: how strongly the local exposure pulls each neighbourhood toward
@@ -32,7 +32,7 @@ export const PRESETS = {
     // halo the lamps throw (post.js). Saturation and vibrance stand in for
     // what the old per-channel contrast curve added: the broadcast curve's
     // contrast works on luminance and leaves colours as they are.
-    grade: { white: 2.4, local: 0.2, key: 0.17, contrast: 1.14, saturation: 1, vibrance: 0.14, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
+    grade: { white: 2.3, local: 0.2, key: 0.17, contrast: 1.145, saturation: 1, vibrance: 0.14, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
     sky: {
       turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.29, saturation: 1.95,
       cloudCoverage: 0.59, cloudSoftness: 0.19, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
@@ -98,9 +98,8 @@ const STADIUM_LIGHT = {
     // to dissolve, and thicker haze would only veil the field in blue.
     fogDensity: 0.00045,
     exposure: 0.98,
-    sun: { ...PRESETS.day.sun, color: '#fff1dc', intensity: 4.6 },
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
-    grade: { ...PRESETS.day.grade, white: 2.6, local: 0.3, key: 0.13, contrast: 1.12, saturation: 1.0, vibrance: 0.14 },
+    grade: { ...PRESETS.day.grade, white: 2.4, local: 0.3, key: 0.13, contrast: 1.15, saturation: 1.0, vibrance: 0.14 },
     air: { sun: 0.0005 },
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },

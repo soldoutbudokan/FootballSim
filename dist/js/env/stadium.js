@@ -821,7 +821,7 @@ const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 function person(site, x, z, fx, fz, shirt, trousers, index, far = false) {
   const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length], { far });
   const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(1, 1, 1));
-  const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#d8d2c8', sheet: '#e8e6df' };
+  const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#a89f96', sheet: '#e8e6df' };
   for (const [kind, geometry] of Object.entries(parts)) if (geometry) site.figures.add(paint(), geometry, at, tint(colours[kind] || colours.dark));
   site.shadows.add(shadowCaster(), parts.proxy, at);
 }

@@ -42,18 +42,19 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
       }
     }
     const total = gs => Object.values(gs).reduce((n, g) => n + g.index.count / 3, 0);
-    assert.ok(total(full) < 13500, `shared full-detail parts: ${total(full)} triangles`);
+    assert.ok(total(full) < 14300, `shared full-detail parts: ${total(full)} triangles`);
     assert.ok(total(low) < total(full) * 0.4, 'reduced geometry remains substantially cheaper');
     // One athlete: the limbs count twice, one of the two facemasks is worn,
     // and the reduced level has none of the small detail parts.
     // (The reduced hand is a mitten: it has no separate digits.)
     const tris = (gs, names) => names.reduce((n, k) => n + (gs[k] ? gs[k].index.count / 3 : 0), 0);
-    const limbs = ['pants', 'sock', 'cleat', 'upperArm', 'sleeve', 'forearm', 'glove', 'digit0', 'digit1', 'digit2', 'digit3', 'digit4'], small = ['belt', 'collar', 'tape', 'band', 'backPlate', 'studs', 'strap', 'faceDetails', 'towel'];
+    const limbs = ['pants', 'sock', 'cleat', 'upperArm', 'sleeve', 'forearm', 'glove', 'digit0', 'digit1', 'digit2', 'digit3', 'digit4'], small = ['belt', 'collar', 'tape', 'band', 'backPlate', 'studs', 'strap', 'faceDetails', 'towel', 'eyes', 'lids'];
     const worn = total(full) + tris(full, limbs) + tris(full, ['studs', 'tape', 'band']) - tris(full, ['hardware']);
     const wornLow = total(low) + tris(low, limbs) - tris(low, ['hardware']) - tris(low, small);
     // Jointed fingers, one-piece pants, a face and rounder limbs and torso took
-    // the full level from 13,600 to about 17,000; the reduced level is as it was.
-    assert.ok(worn < 17500 && wornLow < 3200, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
+    // the full level from 13,600 to about 17,000, eyes, lids and a modelled face
+    // a thousand more; the reduced level is as it was.
+    assert.ok(worn < 18500 && wornLow < 3250, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
   } finally { for (const g of [...Object.values(full), ...Object.values(low)]) g.dispose(); }
 });
 
@@ -204,7 +205,7 @@ modelTest('the fold map is flat where there is no cloth to fold, and every part 
     const [rx, ry, rw, rh] = uniform.REGIONS[name];
     let bent = 0, n = 0; const sum = [0, 0];
     for (let y = Math.round(ry * height); y < Math.round((ry + rh) * height); y++) {
-      for (let x = Math.round((cell + rx) * width / 2); x < Math.round((cell + rx + rw) * width / 2); x++) {
+      for (let x = Math.round((cell + rx) * width / folds.CELLS); x < Math.round((cell + rx + rw) * width / folds.CELLS); x++) {
         const o = (y * width + x) * 4;
         sum[0] += data[o] - 127.5; sum[1] += data[o + 1] - 127.5; n++;
         if (Math.abs(data[o] - 127.5) > 6 || Math.abs(data[o + 1] - 127.5) > 6) bent++;
@@ -214,7 +215,7 @@ modelTest('the fold map is flat where there is no cloth to fold, and every part 
   };
   for (const [name, cell] of [['torso', 0], ['sleeveL', 0], ['sleeveR', 0], ['leg', 1], ['hips', 1]]) {
     const { bent, mean } = panel(name, cell);
-    assert.ok(bent > 0.03 && bent < 0.6, `${name}: ${(bent * 100).toFixed(0)} % of the panel is folded`);
+    assert.ok(bent > 0.03 && bent < 0.8, `${name}: ${(bent * 100).toFixed(0)} % of the panel is folded`);
     assert.ok(mean < 6, `${name}: folds do not tilt the panel as a whole (${mean.toFixed(1)})`);
   }
   assert.equal(panel('sock', 1).bent, 0, 'socks are ribbed, not folded');

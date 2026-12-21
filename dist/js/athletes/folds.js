@@ -19,7 +19,7 @@ import { faceRelief, FACE } from './face.js';
 // and y) and how deep in a crease the point lies (blue: 1 on open cloth).
 
 export const FOLD_MAP = { width: 2560, height: 512 };
-const CELLS = 2.5;
+export const CELLS = 2.5;
 
 // A panel's size in yards: round the body, and along it.
 const SIZE = { torso: [1.36, 0.435], belly: [1.05, 0.31], sleeveL: [0.62, 0.29], sleeveR: [0.62, 0.29], leg: [0.62, 0.649], hips: [1.2, 0.244] };

@@ -315,7 +315,7 @@ cameraTest('profiles map onto pipeline settings', () => {
   assert.equal(postSettings(PROFILES[0]), null);
   assert.equal(postSettings({}), null, 'a profile without the field draws directly');
   for (const p of PROFILES.slice(1)) assert.deepEqual(postSettings(p), p.post);
-  assert.deepEqual(postSettings({ post: {} }), { msaa: 4, ao: 0, bloom: 0, dof: false, sharpen: true, streak: false, motion: 0, fringe: false });
+  assert.deepEqual(postSettings({ post: {} }), { msaa: 4, ao: 0, bloom: 0, dof: false, sharpen: true, streak: false, motion: 0, air: 0, fringe: false });
 });
 
 cameraTest('the HDR target asks for no more samples than the GPU gives a float format', () => {
@@ -627,8 +627,10 @@ cameraTest('the stadium is a handful of draw calls: the sidelines are one mesh p
   const house = buildStadium(new THREE.MeshStandardMaterial());
   const meshes = [];
   house.group.traverse(o => { if (o.isMesh) meshes.push(o); });
-  assert.ok(meshes.length <= 44, `${meshes.length} meshes`);
-  // Fifty-odd figures, the benches, the kit: the figures' clothes, skin and
+  // (The substitutes are instanced and tested in graphics-stadium.test.mjs.)
+  const fixed = meshes.filter(m => !m.isInstancedMesh);
+  assert.ok(fixed.length <= 44, `${fixed.length} meshes`);
+  // Thirty-odd figures, the benches, the kit: the figures' clothes, skin and
   // plastic are one material with a colour per vertex, in a mesh per
   // stretch of sideline so that what is out of view is culled.
   const sideline = meshes.filter(m => m.name === 'stadium:sideline');
@@ -638,7 +640,7 @@ cameraTest('the stadium is a handful of draw calls: the sidelines are one mesh p
   const colour = matte.reduce((a, b) => (a.geometry.index.count > b.geometry.index.count ? a : b)).geometry.attributes.color, seen = new Set();
   for (let i = 0; i < colour.count; i += 97) seen.add([colour.getX(i), colour.getY(i), colour.getZ(i)].map(v => v.toFixed(3)).join());
   assert.ok(seen.size >= 6, `shirts, trousers, skin and shoes keep their colours (${seen.size} of them)`);
-  assert.ok(matte.reduce((n, m) => n + m.geometry.index.count / 3, 0) > 150000, 'and they hold nearly all the triangles');
+  assert.ok(matte.reduce((n, m) => n + m.geometry.index.count / 3, 0) > 70000, 'and they hold nearly all the triangles');
   assert.ok(THREE.ShaderLib.standard.fragmentShader.includes(MATTE_GLOW), 'its glow is patched in where three reads the emissive map');
   // The chain crew moves, one mesh a man.
   assert.equal(meshes.filter(m => m.name === 'stadium:chain').length, 3);

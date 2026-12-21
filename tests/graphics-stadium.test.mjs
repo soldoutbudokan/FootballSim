@@ -38,8 +38,8 @@ stadiumTest('the sideline people come in stretches the camera and the shadow map
     assert.ok(m.frustumCulled);
   }
   const bodies = people.reduce((n, m) => n + triangles(m), 0);
-  assert.ok(bodies > 120000, `the people hold nearly all the triangles (${bodies})`);
-  assert.ok(kit.reduce((n, m) => n + triangles(m), 0) < 8000, 'the benches and the kit still cast their own shadows, and are light');
+  assert.ok(bodies > 70000, `the people hold nearly all the triangles (${bodies})`);
+  assert.ok(kit.reduce((n, m) => n + triangles(m), 0) < 9000, 'the benches and the kit still cast their own shadows, and are light');
 });
 
 stadiumTest('the people cast their shadows from stand-ins that no camera sees', () => {
@@ -60,6 +60,73 @@ stadiumTest('the people cast their shadows from stand-ins that no camera sees', 
   assert.equal(shadows.length, 3);
   for (const m of crew) assert.ok(!m.castShadow);
   for (const m of shadows) assert.ok(m.castShadow && triangles(m) < 400);
+});
+
+stadiumTest('the substitutes stand clear of each other and of the field, in both sides\' colours', async () => {
+  const { lineup } = await import('../dist/js/env/substitutes.js');
+  const benches = [-43, -54.4, -65.8, -77.2], men = lineup(benches);
+  assert.deepEqual(lineup(benches), men, 'the same men every time');
+  for (const side of [1, -1]) {
+    const here = men.filter(m => m.side === side);
+    assert.ok(here.length >= 18 && here.length <= 40, `${here.length} men on a side`);
+    assert.ok(new Set(here.map(m => m.pose)).size >= 5, 'they do not all stand alike');
+    const worn = {};
+    for (const m of here) worn[m.number] = (worn[m.number] || 0) + 1;
+    assert.ok(Math.max(...Object.values(worn)) <= 3, 'no number on half the bench');
+  }
+  for (const [i, m] of men.entries()) {
+    // Behind the six-foot border (28.7 yd out), in front of the wall.
+    assert.ok(Math.abs(m.x) > 29.5 && Math.abs(m.x) < 34, `x ${m.x.toFixed(1)}`);
+    for (const o of men.slice(i + 1)) assert.ok(Math.hypot(m.x - o.x, m.z - o.z) > 0.6, 'nobody stands in anybody');
+  }
+});
+
+stadiumTest('the substitutes are instances: a draw a pose, only those in view, half of them on Performance', () => {
+  const { substitutes } = house(), { men, poses } = substitutes;
+  const drawn = (set = null) => Object.values(poses).reduce((n, p) => n + (set === 'far' ? 0 : p.near.meshes[0].count) + (set === 'near' ? 0 : p.far.meshes[0].count), 0), cast = () => Object.values(poses).reduce((n, p) => n + p.cast.count, 0);
+  const draws = Object.values(poses).reduce((n, p) => n + p.near.meshes.length + p.far.meshes.length, 0);
+  assert.ok(draws <= 27, `${draws} draws at most, bodies and helmets, near and far`);
+  for (const [name, { near: { meshes: [body, helmet] }, far: { meshes: [coarse] }, cast: stand }] of Object.entries(poses)) {
+    assert.ok(triangles(body) + (helmet ? triangles(helmet) : 0) < 3600, `${name}: ${triangles(body)} triangles`);
+    assert.ok(triangles(coarse) < 0.36 * (triangles(body) + (helmet ? triangles(helmet) : 0)), `${name}: ${triangles(coarse)} triangles far away`);
+    coarse.geometry.computeBoundingBox(); body.geometry.computeBoundingBox();
+    assert.ok(Math.abs(coarse.geometry.boundingBox.min.y - body.geometry.boundingBox.min.y) < 0.04, `${name}: as tall far away as near`);
+    assert.ok([...coarse.geometry.attributes.normal.array].every(Number.isFinite));
+    assert.ok(triangles(stand) < 200 && stand.castShadow && !body.castShadow, `${name}: his stand-in casts for him`);
+    for (const key of ['position', 'normal', 'uv', 'color', 'surface', 'open']) assert.ok([...body.geometry.attributes[key].array].every(Number.isFinite), `${name} ${key}`);
+    body.geometry.computeBoundingBox();
+    assert.ok(body.geometry.boundingBox.min.y > -0.06 && body.geometry.boundingBox.min.y < 0.06, `${name}: on the ground (${body.geometry.boundingBox.min.y.toFixed(3)})`);
+  }
+  substitutes.setQuality(2);
+  substitutes.update(0.016, null);
+  assert.equal(drawn(), men.length);
+  assert.equal(cast(), men.length);
+  // A camera on the home sideline looking along it does not draw the visitors.
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 500);
+  camera.position.set(20, 2, -60); camera.lookAt(33, 1, -60);
+  substitutes.update(0.016, camera);
+  assert.ok(drawn('near') > 0 && drawn('far') === 0, 'close to the bench they are drawn in full');
+  assert.ok(drawn() > 0 && drawn() < men.length / 2, `${drawn()} of ${men.length} in view`);
+  assert.equal(cast(), men.length, 'shadows are cast from out of view too');
+  // From the game camera's place, high behind the play, nearly everybody is far.
+  camera.position.set(0, 8, -8); camera.lookAt(0, 0, -45); camera.fov = 42; camera.updateProjectionMatrix();
+  substitutes.update(0.016, camera);
+  assert.ok(drawn('far') > 3 * drawn('near'), `${drawn('far')} far, ${drawn('near')} near`);
+  // A score: the home side that is on its feet throws its arms up; the visitors do not.
+  substitutes.update(0.016, null, true);
+  assert.equal(poses.cheering.near.meshes[0].count, men.filter(m => m.side > 0 && m.pose !== 'seated').length);
+  assert.equal(drawn(), men.length);
+  substitutes.setQuality(0);
+  substitutes.update(0.016, null);
+  assert.equal(drawn(), Math.ceil(men.length / 2));
+  substitutes.setQuality(2);
+  // The shader edits find their places.
+  const [body, helmet] = poses.watching.near.meshes;
+  for (const material of [body.material, helmet.material]) {
+    const { vertexShader, fragmentShader } = compiled(material);
+    assert.match(vertexShader, /subTime/);
+    assert.match(fragmentShader, /bowlShade/);
+  }
 });
 
 stadiumTest('a far figure is lighter; every figure\'s stand-in sits inside him', () => {

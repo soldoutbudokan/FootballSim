@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 // The image pipeline: the broadcast tone curve, its grade and the render
 // targets. These need the vendored renderer, which is not committed (`npm
 // run check` downloads it); on a fresh checkout they are skipped.
@@ -261,6 +262,25 @@ vendored('lens ghosts ride on the streak, and only the lamps throw them', () => 
   for (const [id, p] of allPresets()) assert.ok(p.grade.ghost >= 0 && p.grade.ghost <= 0.08, `${id}: ghost ${p.grade.ghost}`);
   assert.equal(lighting.PRESETS.day.grade.ghost, 0);
   assert.ok(lighting.PRESETS.night.grade.ghost > 0);
+});
+
+vendored('the lit air: sun by day, lamps at night, a quarter of the resolution, and a blur that leaves no pattern', async () => {
+  const { PROFILES } = await import('../dist/js/graphics.js');
+  assert.deepEqual(PROFILES.map(p => p.post?.air ?? 0), [0, 0, 10, 16], 'High and Ultra only');
+  // The haze only tints the picture: a hundred yards of it, fully lit, stay well under paint white.
+  for (const [id, p] of allPresets()) {
+    const night = p.sky.night;
+    assert.ok(p.air && (night ? !p.air.sun && p.air.lamp > 0 : p.air.sun > 0), `${id}: lit by what shines`);
+    if (p.air.sun) assert.ok(p.air.sun * p.sun.intensity * 100 * p.exposure < 0.45, `${id}: a veil, not a fog`);
+    if (p.air.lamp) assert.ok(p.poles > 0, `${id}: no beams from lamps that are off`);
+  }
+  // Four linear taps between texels: each of the 4 x 4 texels round a pixel weighs the same.
+  const weights = new Map(), at = (u, v, w) => weights.set(u + ',' + v, (weights.get(u + ',' + v) || 0) + w);
+  for (const y of [-0.5, 1.5]) for (const x of [-0.5, 1.5]) for (const j of [-0.5, 0.5]) for (const i of [-0.5, 0.5]) at(x + i, y + j, 1 / 16);
+  assert.equal(weights.size, 16);
+  const source = await readFile(new URL('../dist/js/env/post.js', import.meta.url), 'utf8');
+  assert.match(source, /texel \* vec2\(i % 2 == 0 \? -0\.5 : 1\.5, i < 2 \? -0\.5 : 1\.5\)/, 'which are the taps the shader takes');
+  for (const w of weights.values()) assert.equal(w, 1 / 16);
 });
 
 test('the canvas is opaque: the scene asks for a context without alpha and hands it to three', async () => {

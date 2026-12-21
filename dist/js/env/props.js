@@ -146,7 +146,7 @@ function scissorLift(parent, shadows) {
 // A standing member of staff (polo, trousers, cap); feet at (x, y, z), facing
 // +x turned by `turn`. The body is the athletes' own, posed and baked
 // (athletes/figures.js): `pose` is one of FIGURE_POSES.
-const FIGURE_PARTS = { shoes: standard('#1b1c1e', 0.7, 0), dark: standard('#221915', 0.8, 0), white: standard('#d8d2c8', 0.6, 0), sheet: standard('#e8e6df', 0.8, 0) };
+const FIGURE_PARTS = { shoes: standard('#1b1c1e', 0.7, 0), dark: standard('#221915', 0.8, 0), white: standard('#a89f96', 0.6, 0), sheet: standard('#e8e6df', 0.8, 0) };
 function figure(batch, x, y, z, shirt, trousers, skin = standard('#b5835e', 0.7, 0), pose = 'atEase', turn = 0) {
   const parts = bakeFigure(pose), at = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + turn), new THREE.Vector3(1, 1, 1));
   // People are filled by the sky and the grass, as the players are (the

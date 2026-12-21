@@ -808,7 +808,7 @@ export class Rig {
       const thigh = 'thigh' + i, shin = 'shin' + i, foot = 'foot' + i, upper = 'upper' + i, fore = 'fore' + i, hand = 'hand' + i;
       // Right-hand limbs are mirror images of the left.
       // (Staff wear a polo's short sleeve, not a cap over a shoulder pad, and trousers cut straight.)
-      const cap = staff ? 0.84 * limb ** 0.7 : limb ** 0.7, loose = staff ? 1.12 : 1;
+      const cap = staff ? 0.84 * limb ** 0.7 : 1.02 * limb ** 0.7, loose = staff ? 1.12 : 1;
       const legScale = [s * limb * loose, k, limb * loose], armScale = [s * limb, k, limb], capScale = [s * cap, k, cap];
       // Muscle scales with the build; wrists and ankles much less.
       const slim = limb ** -0.5, wristFit = v => { const w = lerp(1, slim, smoothstep(-0.18, -0.33, v.y)); v.x *= w; v.z *= w; };
