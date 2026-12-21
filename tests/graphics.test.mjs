@@ -396,7 +396,8 @@ cameraTest('every lighting preset carries a broadcast grade that stays inside it
   for (const [id, p] of allPresets()) {
     const g = p.grade;
     assert.ok(g, `${id} has a grade`);
-    // Contrast is the slope of an S-curve at mid grey (1 to 1.5); it never clips.
+    // Contrast is the slope of the tone curve on luminance, in log space, at
+    // display mid grey; it rolls off into white and never clips below its white point.
     assert.ok(g.contrast >= 1 && g.contrast <= 1.3, `${id}: contrast ${g.contrast}`);
     assert.ok(g.saturation >= 0.9 && g.saturation <= 1.1, `${id}: saturation ${g.saturation}`);
     assert.ok(g.vibrance >= 0 && g.vibrance <= 0.35, `${id}: vibrance ${g.vibrance}`);
@@ -406,7 +407,8 @@ cameraTest('every lighting preset carries a broadcast grade that stays inside it
     assert.ok(g.grain >= 0 && g.grain <= 0.025, `${id}: grain ${g.grain}`);
     assert.ok(g.bloom >= 0 && g.bloom <= 0.3, `${id}: bloom ${g.bloom}`);
     assert.ok(g.ao > 0 && g.ao <= 1, `${id}: occlusion ${g.ao}`);
-    // Split toning stays a tint: cool shadows, warm highlights, both near white.
+    // Split toning stays a tint: cool shadows, warm highlights, both near
+    // white (the composite scales them to a luminance of 1).
     const s = new THREE.Color(g.shadows), h = new THREE.Color(g.highlights);
     assert.ok(luma(g.shadows) > 0.8 && luma(g.highlights) > 0.9, `${id}: tints are near white`);
     assert.ok(s.b >= s.r, `${id}: shadows are not warm`);

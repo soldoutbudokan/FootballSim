@@ -17,10 +17,11 @@ import * as THREE from '../../vendor/three.module.js';
 //   4. depth of field for the replay and title cameras (far field only),
 //   5. one composite pass: a luminance sharpen, a trace of lateral colour at
 //      the frame edge on the cinematic cameras, occlusion, bloom and streak,
-//      exposure, ACES filmic tone mapping (the curve the renderer itself uses
-//      on the Performance tier), the per-lighting grade (split toning, an
-//      S-curve, saturation and vibrance), vignette, sRGB encoding and a
-//      little grain that also dithers away banding.
+//      exposure, the broadcast tone curve (ACES with its shoulder carried to
+//      white and contrast on luminance; the Performance tier's materials
+//      use the same curve), the per-lighting grade (saturation, vibrance,
+//      split toning), vignette, sRGB encoding and a little grain that also
+//      dithers away banding.
 // Anti-aliasing is the scene target's multisampling. Everything is written
 // here as compact passes; no third-party code.
 
@@ -288,7 +289,74 @@ void main() {
   gl_FragColor = vec4(color, c);
 }`;
 
+// The broadcast picture: scene light, already exposed, to display light.
+// Its base is the ACES fit the renderer itself uses, whose shoulder never
+// quite lets anything reach white (an exposed 1.0 comes out at 0.76 of
+// display light, about 225 of 255): sunlit paint, numerals and white
+// jerseys looked grey. On top of it:
+//   - above display 0.25 the shoulder is stretched so that the preset's
+//     `white` (an exposed level) reaches display white; the mids and darks
+//     are untouched, so the exposures stay as they were;
+//   - contrast is a slope on luminance in log space about display mid grey
+//     (where ACES puts a scene 0.18), rolled off softly into white. Colours
+//     keep their hue and saturation; the old per-channel S-curve about sRGB
+//     0.5 darkened most of the frame, the grass above all, and saturated it;
+//   - saturation and vibrance raise each channel's ratio to the luminance
+//     (in linear light, Rec. 709) to a power and then restore the luminance,
+//     so a colour grows more vivid without changing its hue or brightness,
+//     and no channel is pushed below black (adding chroma linearly turned
+//     the grass yellow as its blue ran out).
+// The same GLSL tone maps every material on the Performance tier, through
+// three's CustomToneMapping with a fixed grade, so the tiers look alike.
+const acesFit = v => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
+// The ACES fit of a grey of exposed scene level x (its matrices leave grey grey).
+export const acesGrey = x => Math.min(1, Math.max(0, acesFit(x / 0.6)));
+// Display mid grey: where ACES puts a scene 0.18.
+const GREY = acesGrey(0.18);
+// The display level at which a preset's `white` has been carried to white
+// (1: no extension).
+export const whiteKnee = white => white > 0 ? Math.min(1, Math.max(0.5, acesGrey(white))) : 1;
+
+export const BROADCAST_GLSL = /* glsl */`
+float broadcastLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 broadcastFit(vec3 v) {
+  vec3 a = v * (v + 0.0245786) - 0.000090537;
+  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return a / b;
+}
+vec3 broadcastCurve(vec3 color, float whiteKnee, float contrast) {
+  const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+  const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+  color = clamp(ACESOutputMat * broadcastFit(ACESInputMat * (color / 0.6)), 0.0, 1.0);
+  color *= 1.0 + (1.0 / whiteKnee - 1.0) * smoothstep(0.25, whiteKnee, broadcastLuma(color));
+  float y = max(broadcastLuma(color), 1e-5);
+  float y2 = ${GREY.toFixed(5)} * pow(y / ${GREY.toFixed(5)}, contrast);
+  y2 = y2 > 0.85 ? 0.85 + 0.15 * tanh((y2 - 0.85) / 0.15) : y2;
+  return color * (y2 / y);
+}
+vec3 broadcastColour(vec3 color, float saturation, float vibrance) {
+  float y = max(broadcastLuma(color), 1e-6);
+  vec3 seen = sqrt(max(color, 0.0));   // near display gamma: how vivid it looks
+  float vivid = max(seen.r, max(seen.g, seen.b)) - min(seen.r, min(seen.g, seen.b));
+  vec3 c = y * pow(max(color, 0.0) / y, vec3(saturation + vibrance * (1.0 - vivid)));
+  return c * (y / max(broadcastLuma(c), 1e-6));
+}`;
+
+// The curve in JavaScript, for a grey of exposed scene level x: the display
+// value (sRGB-encoded, 0 to 1) the composite gives it under `grade`.
+export function toneCurve(x, { white = 0, contrast = 1 } = {}) {
+  const knee = whiteKnee(white);
+  let y = acesGrey(x);
+  const t = Math.min(1, Math.max(0, (y - 0.25) / (knee - 0.25)));
+  y *= 1 + (1 / knee - 1) * t * t * (3 - 2 * t);
+  y = GREY * Math.pow(Math.max(y, 1e-5) / GREY, contrast);
+  if (y > 0.85) y = 0.85 + 0.15 * Math.tanh((y - 0.85) / 0.15);
+  y = Math.min(1, y);
+  return y <= 0.0031308 ? y * 12.92 : 1.055 * Math.pow(y, 1 / 2.4) - 0.055;
+}
+
 const COMPOSITE_FRAGMENT = /* glsl */`
+${BROADCAST_GLSL}
 uniform sampler2D tColor;
 uniform sampler2D tAo;
 uniform sampler2D tBloom;
@@ -302,6 +370,7 @@ uniform float bloomStrength;
 uniform vec3 streakTint;
 uniform float sharpen;
 uniform float fringe;
+uniform float whiteKnee;
 uniform float contrast;
 uniform float saturation;
 uniform float vibrance;
@@ -313,19 +382,6 @@ uniform float time;
 uniform float aspect;
 varying vec2 vUv;
 
-vec3 RRTAndODTFit(vec3 v) {
-  vec3 a = v * (v + 0.0245786) - 0.000090537;
-  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-  return a / b;
-}
-// The renderer's own ACESFilmicToneMapping, so the tiers match.
-vec3 acesFilmic(vec3 color) {
-  const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-  const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-  color = ACESInputMat * (color / 0.6);
-  color = RRTAndODTFit(color);
-  return clamp(ACESOutputMat * color, 0.0, 1.0);
-}
 vec3 toSrgb(vec3 c) {
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
@@ -381,29 +437,24 @@ void main() {
 #ifdef USE_STREAK
   color += texture2D(tStreak, vUv).rgb * streakTint;
 #endif
-  color = acesFilmic(color);
-
-  // Grade, display-referred: split toning by luminance, an S-curve about mid
-  // grey whose slope there is \`contrast\` (it never clips: black stays black
-  // and white white), then saturation, with vibrance lifting the duller
-  // colours more than the vivid ones.
-  float luma = lumaOf(color);
-  color *= mix(shadowTint, highlightTint, smoothstep(0.0, 0.75, luma));
-  color = toSrgb(color);
-  color = mix(color, color * color * (3.0 - 2.0 * color), clamp((contrast - 1.0) * 2.0, 0.0, 1.0));
-  float l2 = dot(color, vec3(0.299, 0.587, 0.114));
-  float vivid = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
-  color = mix(vec3(l2), color, saturation + vibrance * (1.0 - vivid));
+  // The broadcast curve (see BROADCAST_GLSL), then the grade in display
+  // light: saturation, with vibrance lifting the duller colours more than
+  // the vivid ones, and split toning by luminance, cool shadows and warm
+  // highlights. The tints have a luminance of 1: they turn the hue without
+  // darkening.
+  color = broadcastColour(broadcastCurve(color, whiteKnee, contrast), saturation, vibrance);
+  color *= mix(shadowTint, highlightTint, smoothstep(0.0, 0.75, lumaOf(color)));
+  color = toSrgb(clamp(color, 0.0, 1.0));
 
   vec2 q = (vUv - 0.5) * vec2(min(aspect, 1.9) / 1.6, 1.0);
   color *= 1.0 - vignette * smoothstep(0.35, 1.05, length(q) * 1.25);
 
   float n = hash(gl_FragCoord.xy + fract(time) * 311.7) + hash(gl_FragCoord.yx * 1.31 + fract(time * 1.7) * 173.3) - 1.0;
-  color += n * grain * mix(1.0, 0.45, l2);
+  color += n * grain * mix(1.0, 0.45, lumaOf(color));
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }`;
 
-const NEUTRAL_GRADE = { contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
+const NEUTRAL_GRADE = { white: 0, contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
 // The longest motion blur, in pixels of a 900-pixel-high frame, and the
 // exposure the blur is normalised to (a 180 degree shutter at 60 fps), so the
 // streak is as long at 30 fps as at 60.
@@ -414,6 +465,9 @@ const STREAK_FLOOR = 1.6;
 // Lateral colour at the corners of the title and replay lenses: about two
 // pixels of a 1600-pixel-wide frame, nothing at its centre.
 const FRINGE = 0.0035;
+// A broadcast lens barely vignettes: the game, broadcast and all-22 cameras
+// take this share of the preset's vignette, the title and replay lenses all of it.
+const PLAY_VIGNETTE = 0.4;
 const _position = new THREE.Vector3(), _forward = new THREE.Vector3();
 
 function material(fragmentShader, uniforms, defines = {}) {
@@ -520,7 +574,7 @@ export class PostPipeline {
       texel: { value: new THREE.Vector2() },
       exposure: { value: 1 }, aoStrength: { value: 1 }, aoOffset: { value: new THREE.Vector2() }, bloomStrength: { value: 0 },
       streakTint: { value: new THREE.Color(0, 0, 0) }, sharpen: { value: 0 }, fringe: { value: 0 },
-      contrast: { value: 1 }, saturation: { value: 1 }, vibrance: { value: 0 },
+      whiteKnee: { value: 1 }, contrast: { value: 1 }, saturation: { value: 1 }, vibrance: { value: 0 },
       shadowTint: { value: new THREE.Color(1, 1, 1) }, highlightTint: { value: new THREE.Color(1, 1, 1) },
       vignette: { value: 0 }, grain: { value: 0 }, time: { value: 0 }, aspect: { value: 1 },
     });
@@ -624,19 +678,22 @@ export class PostPipeline {
     this.compositeMaterial.needsUpdate = true;
   }
 
-  // Per-lighting look: { contrast, saturation, vibrance, shadows, highlights,
-  // vignette, grain, bloom, ao, sharpen, streak, streakTint }.
+  // Per-lighting look: { white, contrast, saturation, vibrance, shadows,
+  // highlights, vignette, grain, bloom, ao, sharpen, streak, streakTint }.
   setGrade(grade) {
     this.grade = { ...NEUTRAL_GRADE, ...grade };
     const u = this.compositeMaterial.uniforms, g = this.grade;
+    u.whiteKnee.value = whiteKnee(g.white);
     u.contrast.value = g.contrast;
     u.saturation.value = g.saturation;
     u.vibrance.value = g.vibrance;
     u.sharpen.value = g.sharpen;
     u.streakTint.value.set(g.streakTint).multiplyScalar(g.streak);
-    u.shadowTint.value.set(g.shadows);
-    u.highlightTint.value.set(g.highlights);
-    u.vignette.value = g.vignette;
+    // Tints of luminance 1: they shift the hue, they do not darken.
+    for (const [tint, hex] of [[u.shadowTint.value, g.shadows], [u.highlightTint.value, g.highlights]]) {
+      tint.set(hex);
+      tint.multiplyScalar(1 / Math.max(0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b, 0.05));
+    }
     u.grain.value = g.grain;
     u.bloomStrength.value = g.bloom;
     u.aoStrength.value = g.ao;
@@ -759,6 +816,7 @@ export class PostPipeline {
     composite.texel.value.set(1 / w, 1 / h);
     composite.fringe.value = FRINGE;
     composite.exposure.value = exposure;
+    composite.vignette.value = this.grade.vignette * (cinematic ? 1 : PLAY_VIGNETTE);
     composite.time.value = this.time % 64;
     composite.aspect.value = w / h;
     this.pass(this.compositeMaterial, null);
