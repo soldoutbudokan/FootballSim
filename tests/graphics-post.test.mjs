@@ -174,3 +174,36 @@ vendored('the motion blur takes about one tap per pixel and a third of its path'
   assert.ok(shader.includes('int taps = int(clamp(ceil(length(path * size) * 0.75), 2.0, float(MOTION_SAMPLES)));'));
   assert.ok(shader.includes('if (i >= taps) break;') && shader.includes('/ float(taps) - 0.5'));
 });
+
+vendored('the bloom pyramid: thirteen-tap downsample, damped hot texels on the first level, a tent back up', () => {
+  const { PostPipeline, postSettings } = post;
+  const passes = [];
+  const renderer = {
+    capabilities: { maxSamples: 4 }, toneMappingExposure: 1, target: null,
+    setRenderTarget(target) { this.target = target; },
+    render(scene) {
+      const m = scene.children[0]?.material;
+      passes.push({ target: this.target, material: m, firefly: m?.uniforms.firefly?.value, texel: m?.uniforms.texel?.value.clone(), source: m?.uniforms.tColor?.value });
+    },
+  };
+  const pipeline = new PostPipeline(renderer);
+  pipeline.configure(postSettings({ post: { bloom: 5 } }));
+  pipeline.setSize(1280, 720);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 2600);
+  camera.updateMatrixWorld();
+  pipeline.setGrade({ bloom: 0.1 });
+  pipeline.render(new THREE.Scene(), camera, 1 / 60);
+  const downs = passes.filter(p => p.material === pipeline.downMaterial);
+  assert.equal(downs.length, 4);
+  assert.deepEqual(downs.map(p => p.firefly), [1, 0, 0, 0], 'only the first level damps hot texels');
+  for (const p of downs) {
+    const source = pipeline.bloomDown.find(t => t.texture === p.source);
+    assert.ok(Math.abs(p.texel.x - 1 / source.width) < 1e-12 && Math.abs(p.texel.y - 1 / source.height) < 1e-12, 'taps a whole source texel apart');
+  }
+  const down = pipeline.downMaterial.fragmentShader, up = pipeline.upMaterial.fragmentShader;
+  assert.equal(down.match(/tap\(-?\d\.0, -?\d\.0\)/g).length, 13);
+  assert.ok(down.includes('weight / (1.0 + firefly * dot(mean.rgb') && down.includes('mean.a * weight'), 'the key is not damped');
+  assert.equal(up.match(/texture2D\(tColor/g).length, 9);
+  assert.ok(up.includes('0.25 * texture2D(tColor, vUv)') && up.includes('0.125 * (') && up.includes('0.0625 * ('));
+  pipeline.dispose();
+});

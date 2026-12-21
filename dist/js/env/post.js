@@ -151,16 +151,38 @@ void main() {
   gl_FragColor = vec4(sum.rgb / max(1.0 - l, 0.04), sum.a);
 }`;
 
+// Downsample: thirteen bilinear reads, five overlapping 2x2 boxes over 6x6
+// texels (the centre one weighted half, the corners an eighth each). A 2x2
+// box alone made a small moving light square and pulsing. On the first level
+// each box weighs 1 / (1 + its luminance), so a lone hot texel (a camera
+// flash, a glint off a helmet) cannot flicker through the whole pyramid. The
+// key in the alpha is a plain mean.
 const DOWNSAMPLE_FRAGMENT = /* glsl */`
 uniform sampler2D tColor;
 uniform vec2 texel;       // one texel of the source
+uniform float firefly;    // 1 on the first level, else 0
 varying vec2 vUv;
+vec4 tap(float x, float y) { return texture2D(tColor, vUv + texel * vec2(x, y)); }
+vec4 box(vec4 p, vec4 q, vec4 r, vec4 s, float weight, inout float total) {
+  vec4 mean = 0.25 * (p + q + r + s);
+  float w = weight / (1.0 + firefly * dot(mean.rgb, vec3(0.2126, 0.7152, 0.0722)));
+  total += w;
+  return vec4(mean.rgb * w, mean.a * weight);
+}
 void main() {
-  gl_FragColor = 0.25 * (texture2D(tColor, vUv + texel * vec2(-1.0, -1.0)) + texture2D(tColor, vUv + texel * vec2(1.0, -1.0))
-                       + texture2D(tColor, vUv + texel * vec2(-1.0, 1.0)) + texture2D(tColor, vUv + texel * vec2(1.0, 1.0)));
+  vec4 a = tap(-2.0, -2.0), b = tap(0.0, -2.0), c = tap(2.0, -2.0);
+  vec4 d = tap(-1.0, -1.0), e = tap(1.0, -1.0);
+  vec4 f = tap(-2.0, 0.0), g = tap(0.0, 0.0), h = tap(2.0, 0.0);
+  vec4 i = tap(-1.0, 1.0), j = tap(1.0, 1.0);
+  vec4 k = tap(-2.0, 2.0), l = tap(0.0, 2.0), m = tap(2.0, 2.0);
+  float total = 0.0;
+  vec4 sum = box(d, e, i, j, 0.5, total) + box(a, b, f, g, 0.125, total) + box(b, c, g, h, 0.125, total)
+           + box(f, g, k, l, 0.125, total) + box(g, h, l, m, 0.125, total);
+  gl_FragColor = vec4(sum.rgb / total, sum.a);
 }`;
 
-// Tent upsample of the smaller level added to the level above it. In the
+// 3x3 tent upsample (1-2-1 weights) of the smaller level added to the level
+// above it: round, where four reads left a faint diamond. In the
 // alpha, the key of the local exposure: this level's own log luminance
 // weighted by keyBase, the coarser levels' by the rest, so the key is mostly
 // the light of the neighbourhood, not of the pixel.
@@ -172,9 +194,10 @@ uniform float spread;
 uniform float keyBase;
 varying vec2 vUv;
 void main() {
-  vec2 d = texel * 0.75;
-  vec4 up = 0.25 * (texture2D(tColor, vUv + vec2(-d.x, -d.y)) + texture2D(tColor, vUv + vec2(d.x, -d.y))
-                  + texture2D(tColor, vUv + vec2(-d.x, d.y)) + texture2D(tColor, vUv + vec2(d.x, d.y)));
+  vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
+  vec4 up = 0.25 * texture2D(tColor, vUv)
+          + 0.125 * (texture2D(tColor, vUv + dx) + texture2D(tColor, vUv - dx) + texture2D(tColor, vUv + dy) + texture2D(tColor, vUv - dy))
+          + 0.0625 * (texture2D(tColor, vUv + dx + dy) + texture2D(tColor, vUv - dx - dy) + texture2D(tColor, vUv + dx - dy) + texture2D(tColor, vUv - dx + dy));
   vec4 base = texture2D(tBase, vUv);
   gl_FragColor = vec4(base.rgb + up.rgb * spread, mix(up.a, base.a, keyBase));
 }`;
@@ -613,7 +636,7 @@ export class PostPipeline {
     this.aoMaterial = material(AO_FRAGMENT, { ...depth(), texel: { value: new THREE.Vector2() }, radius: { value: 0.5 }, intensity: { value: 1 } }, { AO_SAMPLES: 8 });
     this.aoBlurMaterial = material(AO_BLUR_FRAGMENT, { tAo: { value: null }, axis: { value: new THREE.Vector2(1, 0) }, nearFar: this.aoMaterial.uniforms.nearFar });
     this.prefilterMaterial = material(BLOOM_PREFILTER_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, exposure: { value: 1 } });
-    this.downMaterial = material(DOWNSAMPLE_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() } });
+    this.downMaterial = material(DOWNSAMPLE_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, firefly: { value: 0 } });
     this.upMaterial = material(UPSAMPLE_FRAGMENT, { tColor: { value: null }, tBase: { value: null }, texel: { value: new THREE.Vector2() }, spread: { value: 1 }, keyBase: { value: 0 } });
     this.streakMaterial = material(STREAK_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, floorLevel: { value: 0 } });
     this.motionMaterial = material(MOTION_FRAGMENT, {
@@ -861,7 +884,8 @@ export class PostPipeline {
       for (let i = 1; i < down.length; i++) {
         const u = this.downMaterial.uniforms;
         u.tColor.value = down[i - 1].texture;
-        u.texel.value.set(0.5 / down[i - 1].width, 0.5 / down[i - 1].height);
+        u.texel.value.set(1 / down[i - 1].width, 1 / down[i - 1].height);
+        u.firefly.value = i === 1 ? 1 : 0;
         this.pass(this.downMaterial, down[i]);
       }
       let smaller = down[down.length - 1];
