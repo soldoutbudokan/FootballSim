@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, patchShader, sceneZ, standard } from './common.js';
 import { LAYOUT, glowMaterial } from './facility.js';
+import { applyBowlShade, bowlShaded } from './bowl.js';
 import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
 
 // Everything beyond the fence: trees, gentle terrain, a distant tree line,
@@ -381,7 +382,8 @@ export function buildTrees(parent) {
         float treeThrough = pow(clamp(dot(-geometryViewDir, treeSunView), 0.0, 1.0), 2.0);
         // ... and a little of it is scattered around inside every crown, so
         // the side away from the sun is dim green, not black.
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.05, 0.45) * treeSunColor * (treeThrough * 0.11 + 0.03);
+        // (Only where the sun reaches: a crown in another's shadow stays dark.)
+        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.05, 0.45) * treeSunColor * (treeThrough * 0.11 + 0.03) * bowlLit;
         // Under the lights, the side of a crown that faces the lit field
         // catches its glow, fading with the distance from it.
         if (treeSpill.g > 0.0) {
@@ -392,8 +394,16 @@ export function buildTrees(parent) {
           float treeTurned = max(dot(treeFacing.xz, treeToField / max(treeFar, 1e-3)), 0.0) * 0.8 + 0.2;
           reflectedLight.directDiffuse += diffuseColor.rgb * treeSpill * treeTurned / (1.0 + treeFar * treeFar / 900.0);
         }`);
+    // By day the facility's baked sun shadow (env/venueshadow.js) falls on
+    // the crowns: one tree shades the next, and a crown its own far side.
+    // Looked up two yards out along the crown's rounded normal, so that the
+    // cards on the sunny side do not shade each other into hard-edged slabs,
+    // and never quite dark: leaves pass light on to the leaves behind them.
+    applyBowlShade(shader);
+    shader.fragmentShader = patchShader(shader.fragmentShader, [['bowlShade( cameraPosition - vViewPosition * mat3( viewMatrix ) )',
+      '0.3 + 0.7 * bowlShade( cameraPosition - vViewPosition * mat3( viewMatrix ) + 2.0 * normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ) )']]);
   };
-  material.customProgramCacheKey = () => 'trees-v4';
+  material.customProgramCacheKey = () => 'trees-v5';
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'trees';
   mesh.matrixAutoUpdate = false;
@@ -643,7 +653,8 @@ function stallTexture() {
 export function buildParking(parent, shadows) {
   const lot = { x0: 42, x1: 104, z0: -48, z1: -18 };
   const width = lot.x1 - lot.x0, depth = lot.z1 - lot.z0;
-  const asphalt = new THREE.MeshStandardMaterial({ map: stallTexture(), roughness: 0.92 });
+  // Under the baked sun shadow (env/venueshadow.js): the cars' and lamps' shadows lie on it.
+  const asphalt = bowlShaded(new THREE.MeshStandardMaterial({ map: stallTexture(), roughness: 0.92 }));
   asphalt.map.wrapS = THREE.RepeatWrapping;
   asphalt.map.repeat.set(width / 46, 1);
   const surface = new THREE.Mesh(new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2), asphalt);

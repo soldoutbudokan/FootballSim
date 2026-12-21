@@ -5,11 +5,16 @@ import { buildFence, buildFieldhouse, buildFilmTower, buildLampGlow, buildLightP
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
 import { SkyDome } from './env/sky.js';
+import { VenueShadow } from './env/venueshadow.js';
 import { Lighting } from './env/lighting.js';
 import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
+
+// Facility meshes (by name) in the baked sun shadow.
+const BAKED_CASTERS = new Set(['trees', 'team-building', 'fence', 'light-pole-shadow', 'film-tower', 'fieldhouse', 'cars', 'lot-lights', 'goal-post',
+  'staff', 'bleacher', 'scissor-lift', 'trainer-tent', 'play-clock', 'sled', 'water', 'ball-cart', 'cones', 'bench', 'dummies']);
 
 // The two venues round the main field, plus sky, lighting, fog, exposure and
 // pre-snap overlays. The practice facility: two natural-grass NFL fields, the
@@ -69,6 +74,10 @@ export class Environment {
     this.lot = buildParking(F, shadows);
     this.horizon = buildHorizonBuildings(F);
     this.contactShadows = shadows.build(F);
+    // By day the facility's standing structures and trees cast through a
+    // shadow map baked from the sun (env/venueshadow.js).
+    this.venueShadow = new VenueShadow(renderer);
+    this.venueShadow.add(F, mesh => BAKED_CASTERS.has(mesh.name));
 
     // Line of scrimmage and first-down line, painted-on style overlays.
     this.los = lineOverlay('#3e8fe6', 0.15, 0.78);
@@ -155,6 +164,7 @@ export class Environment {
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
     this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity);
     this.trees.setSpill(p.sky.night ? 0.9 : 0);
+    this.venueShadow.setSun(this.lighting.sunDirection);
     this.lighting.followFocus(this.shadowFocus, true);
   }
 
@@ -172,6 +182,7 @@ export class Environment {
       leaves.needsUpdate = true;
     }
     this.sideline.detail.visible = level >= 1;
+    this.venueShadow.setQuality(level);
     setTurfQuality(this.turf, level >= 1);
     // Anisotropic filtering of the turf is close to free on a GPU but the
     // dearest part of the turf on a software renderer (about a fifth of a
@@ -203,6 +214,7 @@ export class Environment {
     if (stadium) this.stadium.update(state, dt, menu);
     this.sky.update(dt);
     this.horizon.update(this.time, this.lampGlow.visible);
+    this.venueShadow.use(!stadium && !this.lighting.preset.sky.night, this.facility);
     const wind = 0.6 + 0.4 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.13 + 1.7);
 
     // Shadow frustum: around the controlled player / ball, biased downfield so

@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, makeRandom, mergeGeometries, sceneZ, standard, weathered } from './common.js';
 import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
+import { bowlShaded } from './bowl.js';
 
 // Large practice-facility structures: the team building south of the fields,
 // the windscreen fence, the four light poles and the film tower.
@@ -353,13 +354,16 @@ export function buildFence(parent) {
   const F = LAYOUT.fence, B = LAYOUT.building;
   const batch = new StaticBatch('fence');
   const post = materials.galvanized();
-  const fabric = new THREE.MeshStandardMaterial({ color: '#ffffff', map: windscreenTexture(), roughness: 0.95, side: THREE.DoubleSide });
+  // The windscreens take the baked sun shadow (env/venueshadow.js): tree and pole shadows fall across them.
+  const fabric = bowlShaded(new THREE.MeshStandardMaterial({ color: '#ffffff', map: windscreenTexture(), roughness: 0.95, side: THREE.DoubleSide }));
   fabric.map.wrapS = THREE.RepeatWrapping;
   const link = new THREE.MeshStandardMaterial({
     color: '#c2c7c9', map: chainLinkTexture(), roughness: 0.5, metalness: 0.6, transparent: false,
     alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide,
   });
   link.map.wrapS = link.map.wrapT = THREE.RepeatWrapping;
+  // Its mesh is finer than a texel of the baked sun shadow: left out of it.
+  link.userData.baked = false;
   const height = 2.75, screen = 2.05;
   // Polyline runs (scene coordinates), south side split around the building.
   const runs = [
@@ -396,7 +400,8 @@ export function buildFence(parent) {
 
 // Each pole is its own set of meshes, so that one standing between a camera and
 // the play can be hidden (see Environment.update). Its shadow is cast by a
-// separate, never-drawn copy and therefore stays on the grass.
+// separate, never-drawn copy and therefore stays on the grass: by day through
+// the baked sun shadow (env/venueshadow.js), at night from the pole banks.
 const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 export function buildLightPoles(parent, shadows) {
