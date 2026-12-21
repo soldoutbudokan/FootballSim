@@ -486,7 +486,11 @@ const OCCLUSION = `
 {
   float athAO = vAthSurface.w;
   reflectedLight.indirectDiffuse *= athAO;
-  reflectedLight.indirectSpecular *= computeSpecularOcclusion(saturate(dot(geometryNormal, geometryViewDir)), athAO, material.roughness);
+  // (three's computeSpecularOcclusion comes to the same for every athlete
+  // surface: the cloth and skin are too rough for it to differ from the
+  // plain product, the glossy shell sees the whole sky; and it costs a pow
+  // and an exp2 a pixel.)
+  reflectedLight.indirectSpecular *= athAO;
   reflectedLight.directDiffuse *= mix(1.0, athAO, 0.45);
   reflectedLight.directSpecular *= athAO;
   #ifdef USE_SHEEN
