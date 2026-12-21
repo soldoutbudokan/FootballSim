@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, makeRandom, sceneZ, standard } from './common.js';
-import { materials } from './facility.js';
+import { materials, palette } from './facility.js';
 import { bakeFigure, FIGURE_POSES } from '../athletes/figures.js';
 
 // Sideline equipment on the west (left) sideline of the main field. Each prop
@@ -45,7 +45,7 @@ export function buildSidelineProps(parent, shadows) {
 
 // A few coaches and staff standing along the sideline, facing the field.
 function staff(parent, shadows) {
-  const batch = new StaticBatch('staff');
+  const batch = new StaticBatch('staff', palette);
   const navy = standard('#13263b', 0.85, 0), silver = standard('#c9ccd1', 0.85, 0);
   const khaki = standard('#b8ab8d', 0.9, 0), charcoal = standard('#2c3136', 0.9, 0);
   const skins = ['#b5835e', '#7b5238', '#d2a07c', '#5e3d2a'].map(c => standard(c, 0.7, 0));
@@ -73,7 +73,7 @@ function at(spot, lx, lz) {
 
 // Four-row aluminium bleacher at the 50, facing the field.
 function bleacher(parent, shadows) {
-  const spot = PROP_SPOTS.bleacher, batch = new StaticBatch('bleacher');
+  const spot = PROP_SPOTS.bleacher, batch = new StaticBatch('bleacher', palette);
   const alu = materials.aluminium(), frameMat = materials.galvanized();
   frame(batch, spot);
   const length = 13, rows = 4, rise = 0.29, run = 0.78;
@@ -105,7 +105,7 @@ function bleacher(parent, shadows) {
 
 // Scissor lift with a camera platform (~7.5 yd).
 function scissorLift(parent, shadows) {
-  const spot = PROP_SPOTS.scissorLift, batch = new StaticBatch('scissor-lift');
+  const spot = PROP_SPOTS.scissorLift, batch = new StaticBatch('scissor-lift', palette);
   const body = standard('#24384f', 0.55, 0.35), arm = standard('#8f979d', 0.45, 0.6), rubber = materials.rubber();
   const rail = materials.galvanized(), black = standard('#16191c', 0.45, 0.35);
   frame(batch, spot);
@@ -159,7 +159,7 @@ function figure(batch, x, y, z, shirt, trousers, skin = standard('#b5835e', 0.7,
 
 // Trainer's pop-up tent with a taping table.
 function tent(parent, shadows) {
-  const spot = PROP_SPOTS.tent, batch = new StaticBatch('trainer-tent');
+  const spot = PROP_SPOTS.tent, batch = new StaticBatch('trainer-tent', palette);
   const fabric = standard('#15283d', 0.9, 0, { side: THREE.DoubleSide }), leg = materials.silver();
   frame(batch, spot);
   const s = 1.55, h = 2.25;
@@ -195,7 +195,7 @@ function playClockTexture() {
   });
 }
 function playClock(parent, shadows) {
-  const spot = PROP_SPOTS.playClock, batch = new StaticBatch('play-clock');
+  const spot = PROP_SPOTS.playClock, batch = new StaticBatch('play-clock', palette);
   const frameMat = materials.steelDark(), rubber = materials.rubber(), box = standard('#1a1d20', 0.6, 0.3);
   frame(batch, spot);
   batch.box(frameMat, 0, 0.42, 0, 1.1, 0.12, 1.6);
@@ -220,7 +220,7 @@ function playClock(parent, shadows) {
 
 // Two-man blocking sled.
 function sled(parent, shadows) {
-  const spot = PROP_SPOTS.sled, batch = new StaticBatch('sled');
+  const spot = PROP_SPOTS.sled, batch = new StaticBatch('sled', palette);
   const steel = standard('#2e3237', 0.5, 0.6), pad = materials.navy();
   frame(batch, spot);
   for (const z of [-1.05, 1.05]) batch.tube(steel, [-1.4, 0.06, z], [0.8, 0.06, z], 0.05, { segments: 6 });
@@ -241,7 +241,7 @@ function sled(parent, shadows) {
 
 // Hydration station: tank on a stand with drinking spouts, bottle carrier and a cooler.
 function waterStation(parent, shadows) {
-  const spot = PROP_SPOTS.water, batch = new StaticBatch('water');
+  const spot = PROP_SPOTS.water, batch = new StaticBatch('water', palette);
   const tank = standard('#c9ccd1', 0.35, 0.7), navy = materials.navy(), white = materials.white();
   frame(batch, spot);
   batch.tube(tank, [0, 0, 0], [0, 0.55, 0], 0.2, { top: 0.32, segments: 12 });
@@ -266,7 +266,7 @@ function waterStation(parent, shadows) {
 
 // Ball cart: a wire basket on wheels, full of practice balls.
 function ballCart(parent, shadows) {
-  const spot = PROP_SPOTS.ballCart, batch = new StaticBatch('ball-cart');
+  const spot = PROP_SPOTS.ballCart, batch = new StaticBatch('ball-cart', palette);
   const wire = materials.galvanized(), rubber = materials.rubber(), leather = standard('#6e3b22', 0.72, 0);
   const stripe = materials.white();
   frame(batch, spot);
@@ -300,7 +300,7 @@ function ballCart(parent, shadows) {
 
 // A row of agility cones.
 function cones(parent, shadows) {
-  const spot = PROP_SPOTS.cones, batch = new StaticBatch('cones');
+  const spot = PROP_SPOTS.cones, batch = new StaticBatch('cones', palette);
   const orange = standard('#ff6f22', 0.6, 0);
   const cone = new THREE.ConeGeometry(0.11, 0.32, 14, 1, true);
   for (let i = 0; i < 8; i++) {
@@ -314,7 +314,7 @@ function cones(parent, shadows) {
 
 // Aluminium team bench.
 function bench(parent, shadows) {
-  const spot = PROP_SPOTS.bench, batch = new StaticBatch('bench');
+  const spot = PROP_SPOTS.bench, batch = new StaticBatch('bench', palette);
   const alu = materials.aluminium();
   frame(batch, spot);
   const length = 5;
@@ -333,7 +333,7 @@ function bench(parent, shadows) {
 
 // Standing tackling dummies.
 function dummies(parent, shadows) {
-  const spot = PROP_SPOTS.dummies, batch = new StaticBatch('dummies');
+  const spot = PROP_SPOTS.dummies, batch = new StaticBatch('dummies', palette);
   const navy = materials.navy(), silver = materials.silver();
   const random = makeRandom(97);
   for (let i = 0; i < 4; i++) {

@@ -23,15 +23,44 @@ export const BOWL = {
   bowlBounce: { value: 0.12 },
 };
 
+// The practice facility's sun shadow takes the same hook (bowlOn 2): a depth
+// map of its trees, buildings and poles, baked from the sun whenever the light
+// changes (env/venueshadow.js). Hardware-compared; one tap, four from High up.
+export const VENUE_SHADE = {
+  venueShadow: { value: null },
+  venueShadowMatrix: { value: new THREE.Matrix4() },
+  // Depth bias, and the offset of the soft taps in map units (0: one tap).
+  venueShadowBias: { value: new THREE.Vector2(0.002, 0) },
+};
+Object.assign(BOWL, VENUE_SHADE);
+
 const PARS = /* glsl */`
 uniform vec4 bowlRim;
 uniform vec2 bowlCentre;
 uniform vec3 bowlSun;
 uniform float bowlOn;
 uniform float bowlBounce;
+uniform sampler2DShadow venueShadow;
+uniform mat4 venueShadowMatrix;
+uniform vec2 venueShadowBias;
+// 1 in the sun, 0 in the baked shadow; fades out toward the map's edges.
+float venueShade(vec3 p) {
+  vec4 s = venueShadowMatrix * vec4(p, 1.0);
+  vec2 edge = min(s.xy, 1.0 - s.xy);
+  if (min(edge.x, edge.y) <= 0.0 || s.z >= 1.0) return 1.0;
+  float z = s.z - venueShadowBias.x, d = venueShadowBias.y, lit;
+  if (d > 0.0) {
+    lit = 0.25 * (texture(venueShadow, vec3(s.xy + vec2(-0.4, -1.2) * d, z)) + texture(venueShadow, vec3(s.xy + vec2(1.2, -0.4) * d, z))
+      + texture(venueShadow, vec3(s.xy + vec2(0.4, 1.2) * d, z)) + texture(venueShadow, vec3(s.xy + vec2(-1.2, 0.4) * d, z)));
+  } else {
+    lit = texture(venueShadow, vec3(s.xy, z));
+  }
+  return mix(1.0, lit, smoothstep(0.0, 0.02, min(edge.x, edge.y)));
+}
 // 1 in the sun, 0 in the bowl's shadow. The penumbra widens with the
 // distance to the roof edge that casts it.
 float bowlShade(vec3 p) {
+  if (bowlOn > 1.5) return venueShade(p);
   if (bowlOn < 0.5 || p.y >= bowlRim.w) return 1.0;
   float t = (bowlRim.w - p.y) / max(bowlSun.y, 0.02);
   vec2 q = abs(p.xz + bowlSun.xz * t - bowlCentre) - (bowlRim.xy - bowlRim.z);
