@@ -40,6 +40,11 @@ const SUN_SIZE = 0.0093;          // the sun's angular diameter, radians
 // eighth of its light, and an arm that faint would not read through the
 // grade. The facility's low poles throw harder shadows of their own.
 const LAMP_STRENGTH = { stadium: 1.5, facility: 1.2 };
+// The sun's shadow also takes away the glint of the sun off the blades,
+// which its share of the irradiance leaves out: drawn this much darker,
+// Performance's shadows read on screen as dark as the shadow map's do on
+// High, at noon and at golden hour alike (measured).
+const SUN_STRENGTH = 1.4;
 // Width in yards of the light-emitting part of one bank (the penumbra grows
 // with it): the stadium's banks are long rows of lamps under the roof, the
 // facility's poles carry three fixtures side by side.
@@ -306,7 +311,7 @@ export class FloodShadow {
     const d = L.sunDirection, real = !p.sky.night;
     u.fsLight.value[SUN].set(d.x, d.y, d.z, 0);
     u.fsPower.value[SUN].set(1, real ? L.sun.intensity * Math.max(0, d.y) : 0, 0, 0);
-    u.fsCast.value[SUN].set(sunCasts ? 1 : 0, SUN_SIZE, lamps.length === 4 ? 2 : 0, 1);
+    u.fsCast.value[SUN].set(sunCasts ? 1 : 0, SUN_SIZE, lamps.length === 4 ? 2 : 0, SUN_STRENGTH);
     // Everything else on the grass: the sky, the moon's fill, the environment.
     const sky = _c.set(p.hemisphere.sky);
     u.fsAmbient.value = p.hemisphere.intensity * (0.2126 * sky.r + 0.7152 * sky.g + 0.0722 * sky.b)

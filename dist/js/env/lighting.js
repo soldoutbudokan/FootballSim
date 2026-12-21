@@ -70,8 +70,8 @@ export const PRESETS = {
 };
 
 // The same three times of day in the stadium: what differs from the facility.
-// The roof shades part of the field by day and all of it at golden hour, when
-// the floodlights are already on; the lamps hang twice as far from the play
+// The roof shades part of the field by day and its north end at golden hour,
+// when the floodlights are already on; the lamps hang twice as far from the play
 // as the facility's poles, so they are that much stronger. `stadium` is what
 // the house itself takes from the preset (env/stadium.js): the lamps' spill
 // on the crowd, how often cameras flash, how bright the boards and the
@@ -86,10 +86,18 @@ const STADIUM_LIGHT = {
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
   },
   sunset: {
+    // The same sun as at the facility, but the bowl is turned so that it
+    // sets over the north-west rim, high enough (17 degrees) to clear it:
+    // looking downfield the near half of the field is in low warm sun, every
+    // player throws a long shadow back toward the camera, and the roof's
+    // shadow edge crosses the field into the lamp-lit shade. At the
+    // facility's 9 degrees the roof would shade the whole field.
+    sun: { ...PRESETS.sunset.sun, elevation: 17, azimuth: 330 },
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
-    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05 },
+    // The sunlit upper deck throws a little warm light into the shade.
+    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08 },
   },
   night: {
     // A bright field under a dark bowl: the lamps light the grass about as
@@ -243,8 +251,7 @@ export class Lighting {
   // sun. The lamps' and (on Performance) the sun's shadows of the players
   // are the flood shadows' (env/floodshadow.js).
   updateShadowCasters() {
-    const night = this.preset.poles > 0;
-    this.sun.castShadow = this.shadowsEnabled && !night;
+    this.sun.castShadow = this.shadowsEnabled && !this.preset.sky.night;
     if (!this.sun.castShadow) dropShadowMap(this.sun);
   }
 
