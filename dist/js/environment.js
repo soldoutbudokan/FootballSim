@@ -8,6 +8,7 @@ import { SkyDome } from './env/sky.js';
 import { Lighting } from './env/lighting.js';
 import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
+import { TurfMarks } from './env/marks.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
 
@@ -39,6 +40,9 @@ export class Environment {
     const textures = this.loadTextures();
     this.turf = createTurfMaterial(textures);
     buildGround(this.root, this.turf, GROUND_RADIUS);
+    // The record of play in the grass (stamped by scene.js in live play).
+    this.marks = new TurfMarks(renderer);
+    this.turf.userData.uniforms.turfMarks.value = this.marks.texture;
 
     // Goal posts and pylons on both fields.
     this.ribbons = [];
@@ -138,6 +142,7 @@ export class Environment {
     this.lighting.setPoleHeads(stadium ? this.stadium.heads : this.poleHeads);
     setTurfVenue(this.turf, stadium);
     this.grass.setVenue(stadium);
+    this.marks.clear();
     this.setLighting(this.lighting.mode);
     if (stadium && this.spot !== undefined) this.stadium.setChains(this.spot, this.toGo ?? null);
   }
@@ -170,6 +175,7 @@ export class Environment {
     }
     this.sideline.detail.visible = level >= 1;
     setTurfQuality(this.turf, level >= 1);
+    this.marks.enabled = level >= 1;
     // Anisotropic filtering of the turf is close to free on a GPU but the
     // dearest part of the turf on a software renderer (about a fifth of a
     // Balanced frame on SwiftShader), so it is kept from High up. The paint is

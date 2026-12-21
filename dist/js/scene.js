@@ -242,6 +242,10 @@ export class FieldScene {
     if (c.ballY > 0.45 && y <= 0.45 && !menu && (state.phase === 'dead' || state.phase === 'air') && !state.carrier) this.debris.burst(state.ball.x, -state.ball.z, 0, 0, 16, 0.6);
     c.ballY = y;
     this.debris.update(dt);
+    // Live play leaves its record in the grass (env/marks.js); a replay or
+    // the title screen shows what has already happened and adds nothing.
+    this.environment.marks.observe(state, mode === 'live');
+    this.environment.marks.flush(dt);
     if (c.jolt > 0.01 && !this.calm) {
       c.time += dt;
       const strength = c.jolt * Math.exp(-c.time / 0.15) * (this.director.mode === 'game' ? 1 : 0.35);

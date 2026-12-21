@@ -138,6 +138,7 @@ uniform sampler2D turfDirt;
 uniform sampler2D turfWear;
 uniform sampler2D turfNoise;
 uniform sampler2D turfSpray;
+uniform sampler2D turfMarks;
 uniform sampler2D turfNumbers;
 uniform sampler2D turfNormal;
 uniform vec3 turfMean;
@@ -269,6 +270,17 @@ variation = mix(vec3(1.0), mix(vec3(detail), variation, 0.25), 0.7);
 // away.
 vec4 turfVary = texture2D(turfNoise, mat2(0.6, -0.8, 0.8, 0.6) * wp / 37.0 + 0.21);
 float broad = turfVary.r, mottled = turfVary.g, clumps = turfVary.b;
+// The record of play on the main field (env/marks.js): grass torn and
+// flattened (r) and soil showing (g) where players planted, cut and went down.
+#ifdef TURF_HQ
+// The map is coarse (an eighth of a yard) and its marks small: it is read a
+// mip sharper than the footprint asks, or a scuff seen at a low angle would
+// blur away.
+vec2 played = texture(turfMarks, vec2((fp.x + 32.0) / 64.0, (fp.y + 6.0) / 132.0), -1.0).rg
+  * (second ? 0.0 : 1.0) * step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
+#else
+const vec2 played = vec2(0.0);
+#endif
 
 // Mow stripes: 5 yd bands between the goal lines, cross-cut in the end zones.
 // The mower lays the blades over, away from itself, so neighbouring bands lean
@@ -282,8 +294,9 @@ bool midfield = fp.y > 10.0 && fp.y < 110.0;
 float stripeU = midfield ? (fp.y - 10.0) / 10.0 : (fp.x + 26.666667) / 10.666667;
 float stripeW = max((midfield ? wfw.y / 10.0 : wfw.x / 10.666667), 1e-4);
 float stripe = clamp(((0.5 - abs(fract(stripeU + 0.5 * stripeW) - 0.5)) - (0.5 - abs(fract(stripeU - 0.5 * stripeW) - 0.5))) / stripeW, -1.0, 1.0);
-// Lean in (x, north) = the turf's tangent frame. Zero off the fields.
-vec2 turfLean = (midfield ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * stripe * onField;
+// Lean in (x, north) = the turf's tangent frame. Zero off the fields, and
+// gone where the grass has been torn up.
+vec2 turfLean = (midfield ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * stripe * onField * (1.0 - played.r);
 // A blade's broad upper face looks back along its lean: seen (or lit) from
 // behind the lean a band is light and glossy, from in front of it dark. That
 // is why the bands swap as the camera moves around the field. The tilted
@@ -293,7 +306,7 @@ vec3 toEye = cameraPosition - vTurfWorld;
 float eyeDistance = length(toEye);
 vec2 eyeFlat = vec2(toEye.x, -toEye.z) / max(length(toEye.xz), 1e-3);
 float grazing = 1.0 - clamp(toEye.y / max(eyeDistance, 1e-3), 0.0, 1.0);
-float nap = dot(turfLean, -eyeFlat) * (0.25 + 0.45 * grazing) + 0.5 * stripe * onField;
+float nap = dot(turfLean, -eyeFlat) * (0.25 + 0.45 * grazing) + 0.5 * stripe * onField * (1.0 - played.r);
 vec3 maintained = turfColor * (1.0 + turfStripe * nap) * (0.9 + 0.2 * broad);
 // Light bands run a little yellower (more blade face), dark ones show more
 // of the thatch under the blades, which is warm, not blue.
@@ -309,13 +322,19 @@ float wear = wearSample.r * (second ? 0.55 : 1.0) * onField;
 #ifdef TURF_STADIUM
 wear *= step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
 #endif
-// Soil shows only where the wear passes 0.45: elsewhere it is not read.
+wear = max(wear, 0.5 * played.r);
+// Soil shows only where the wear passes 0.45 or play has dug it up:
+// elsewhere it is not read.
 vec2 dirtUv = wp / 2.4, dirtDx = dFdx(dirtUv), dirtDy = dFdy(dirtUv);
 vec3 dirt = vec3(0.0);
-if (wear > 0.44) dirt = textureGrad(turfDirt, dirtUv, dirtDx, dirtDy).rgb * turfDirtTint;
+if (wear > 0.44 || played.g > 0.004) dirt = textureGrad(turfDirt, dirtUv, dirtDx, dirtDy).rgb * turfDirtTint;
 // Worn turf first goes thin and straw-coloured, then shows soil in the worst spots.
 grass = mix(grass, grass * vec3(1.1, 1.0, 0.7) * 0.94, smoothstep(0.05, 0.6, wear) * 0.7);
-grass = mix(grass, dirt, smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b));
+// Where play tore it, the grass is crushed every which way: paler and
+// straw-coloured, then soil kicked up through it (never more than about
+// two thirds, however often a spot is dug).
+grass = mix(grass, mix(grass, vec3(luma(grass)) * vec3(1.6, 1.35, 0.7), 0.6) * 1.25, 0.6 * played.r);
+grass = mix(grass, dirt, max(smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b), 0.65 * played.g));
 
 // Paint, sprayed on the grass: the edges follow the blades (a noise offset of
 // about an inch, only while a pixel is finer than that), the troughs between
@@ -330,7 +349,8 @@ float paint = fieldPaint(fp, wfw) * step(0.001, onField);
 #endif
 float paintWear = 0.86 + 0.14 * mottled - 0.35 * wear * (0.6 + 0.4 * wearSample.b);
 float paintCover = mix(0.93, clamp(0.5 + 0.55 * detail, 0.45, 1.0), nearPaint);
-paint *= clamp(paintWear, 0.0, 1.0) * paintCover;
+// Cleats chew the paint where they tear the grass.
+paint *= clamp(paintWear, 0.0, 1.0) * paintCover * clamp(1.0 - 0.3 * played.r - 0.55 * played.g, 0.0, 1.0);
 float turfCoat = paint;   // how much of the grass is under paint (for its sheen)
 #ifdef TURF_STADIUM
 {
@@ -359,7 +379,7 @@ vec3 albedo = mix(grass, turfPaint * (0.8 + 0.2 * clamp(detail, 0.0, 1.4)) * (1.
 diffuseColor.rgb = albedo;
 // Blades are glossy; painted and worn grass less so. Far away the blade
 // normals average out, so the surface is rougher there (no sparkle).
-float turfGloss = onField * (1.0 - 0.6 * paint) * (1.0 - smoothstep(0.1, 0.7, wear));
+float turfGloss = onField * (1.0 - 0.6 * paint) * (1.0 - smoothstep(0.1, 0.7, wear)) * (1.0 - 0.7 * played.r);
 float turfRoughness = mix(0.93, mix(turfSheen, 0.88, smoothstep(0.02, 0.12, turfFoot)), turfGloss);
 `;
 
@@ -373,6 +393,7 @@ export function createTurfMaterial(textures) {
     turfNoise: { value: noiseChannels(512, [{ seed: 1907, period: 8, octaves: 5 }, { seed: 1931, period: 27, octaves: 4 }, { seed: 1949, period: 80, octaves: 3 }]) },
     turfSpray: { value: noiseChannels(256, [{ seed: 1973, period: 12, octaves: 4 }, { seed: 1979, period: 12, octaves: 4 }]) },
     turfNumbers: { value: numberAtlas() },
+    turfMarks: { value: null },
     turfNormal: { value: textures.normal },
     // Mean linear colour of the lawn photograph (used to normalise it).
     turfMean: { value: new THREE.Vector3(0.130, 0.244, 0.018) },
@@ -416,7 +437,7 @@ export function createTurfMaterial(textures) {
     fragment = replaceOnce(fragment, '#include <normal_fragment_maps>', /* glsl */`
       vec3 mapN = texture2D(turfNormal, wp / 2.19).xyz * 2.0 - 1.0;
       // Blade detail fades as it drops under a pixel; the mown bands lean.
-      mapN.xy *= turfNormalScale * (1.0 - 0.7 * smoothstep(0.02, 0.15, turfFoot));
+      mapN.xy *= turfNormalScale * (1.0 - 0.7 * smoothstep(0.02, 0.15, turfFoot)) * (1.0 + 1.5 * played.r);
       mapN.xy -= turfLean * turfTilt;
       mat3 turfTbn = mat3(
         normalize((viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz),
@@ -427,7 +448,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v7-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v8-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 
