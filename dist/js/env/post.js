@@ -557,7 +557,7 @@ function replaceOnce(source, search, replacement) {
 // and Performance keeps the character of its picture. Patched when this
 // module loads, before anything is compiled.
 export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.18 };
-export const PERFORMANCE_FIT = [0.0328885, 0.000467986, 1.01035, -0.109224, 0.41111];
+export const PERFORMANCE_FIT = [0.0271502, 0.000319042, 1.00886, -0.101467, 0.400183];
 // The Performance curve for a grey of exposed scene level x, in display light (0 to 1).
 export function performanceGrey(x) {
   const [a, b, c, d, e] = PERFORMANCE_FIT, v = x / 0.6;
