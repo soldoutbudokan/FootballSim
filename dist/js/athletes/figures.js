@@ -70,10 +70,10 @@ const baked = new Map();
 // facing +Z, feet on the ground: { shirt, trousers, skin, shoes, cap, dark,
 // white, sheet }, each a geometry (position, normal) or null. `dark` and
 // `white` are his brows, eyes and mouth; `sheet` the play sheet he reads.
-// `proxy` is his shadow caster (see proxyGeometry). `far`: for people no
-// camera comes near, the reduced face without its eyes and mouth and a
-// coarser cap, about 2,700 triangles instead of 3,900. Baked once per pose
-// and shared.
+// `proxy` (not enumerable) is his shadow caster (see proxyGeometry). `far`:
+// for people no camera comes near, the reduced face without its eyes and
+// mouth and a coarser cap, about 2,700 triangles instead of 3,900. Baked
+// once per pose and shared.
 export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   const key = pose + (far ? ':far' : '');
   if (baked.has(key)) return baked.get(key);
@@ -119,7 +119,8 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   }
   const head = rig.head.matrixWorld;
   out.cap = merge(capGeometry(far).map(part => part.applyMatrix4(head)));
-  out.proxy = proxyGeometry(rig);
+  // Not one of the pieces to draw: whoever lays out the pieces does not meet it.
+  Object.defineProperty(out, 'proxy', { value: proxyGeometry(rig), enumerable: false });
   if (pose === 'clipboard') {
     const sheet = new THREE.BoxGeometry(0.2, 0.012, 0.27);
     _hand.copy(rig.world.palms[0]).addScaledVector(rig.world.palmNormals[0], 0.02);
