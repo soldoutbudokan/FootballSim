@@ -22,7 +22,13 @@ export class FieldScene {
   constructor(canvas, players) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'default' });
+    // An opaque canvas: three asks for an alpha channel whatever it is told,
+    // and the browser then blends the whole picture with the page behind it
+    // every frame. Asked for here, the context has none; three reads that
+    // from it. (Multisampled for Performance, which draws to it directly.)
+    const attributes = { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'default' };
+    const context = canvas.getContext('webgl2', attributes);
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, ...attributes });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // Only Performance draws to the canvas with the materials' own tone
     // mapping: the broadcast curve of the post pipeline (see env/post.js).

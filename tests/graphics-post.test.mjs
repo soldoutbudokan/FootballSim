@@ -244,3 +244,15 @@ vendored('lens ghosts ride on the streak, and only the lamps throw them', () => 
   assert.equal(lighting.PRESETS.day.grade.ghost, 0);
   assert.ok(lighting.PRESETS.night.grade.ghost > 0);
 });
+
+test('the canvas is opaque: the scene asks for a context without alpha and hands it to three', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const scene = await readFile(new URL('../dist/js/scene.js', import.meta.url), 'utf8');
+  // three asks for alpha whatever it is told; only a context made here has none.
+  const attributes = scene.match(/const attributes = \{([^}]*)\};/);
+  assert.ok(attributes, 'the context attributes are spelled out');
+  assert.match(attributes[1], /alpha: false/);
+  assert.match(attributes[1], /antialias: true/, 'Performance draws straight to the canvas and keeps its multisampling');
+  assert.ok(scene.includes("canvas.getContext('webgl2', attributes)"));
+  assert.ok(scene.includes('new THREE.WebGLRenderer({ canvas, context, ...attributes })'));
+});
