@@ -66,8 +66,8 @@ export class Environment {
     this.trees = buildTrees(F);
     buildTerrain(F);
     buildTreeLine(F);
-    buildParking(F, shadows);
-    buildHorizonBuildings(F);
+    this.lot = buildParking(F, shadows);
+    this.horizon = buildHorizonBuildings(F);
     this.contactShadows = shadows.build(F);
 
     // Line of scrimmage and first-down line, painted-on style overlays.
@@ -148,12 +148,13 @@ export class Environment {
     this.lighting.setPreset(mode, this.venue);
     const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
-    this.lampGlow.visible = p.lamps > 0.5;
+    this.lampGlow.visible = this.lot.glow.visible = p.lamps > 0.5;
     if (this.stadium) this.stadium.setLighting(p.stadium || {});
     this.building.glass.emissiveIntensity = p.windows;
     this.fieldhouse.glazing.emissiveIntensity = p.lamps * 0.5;
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
     this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity);
+    this.trees.setSpill(p.sky.night ? 0.9 : 0);
     this.lighting.followFocus(this.shadowFocus, true);
   }
 
@@ -201,6 +202,7 @@ export class Environment {
     if (camera && !stadium) this.clearView(camera);
     if (stadium) this.stadium.update(state, dt, menu);
     this.sky.update(dt);
+    this.horizon.update(this.time, this.lampGlow.visible);
     const wind = 0.6 + 0.4 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.13 + 1.7);
 
     // Shadow frustum: around the controlled player / ball, biased downfield so

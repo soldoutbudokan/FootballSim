@@ -443,9 +443,12 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 // A unit plane facing local +x (lens fronts).
 const UNIT_PLANE_X = new THREE.PlaneGeometry(1, 1).rotateY(Math.PI / 2);
 
-// Glow sprites and faint beams that make the poles read at night.
-export function buildLampGlow(parent, heads) {
-  const glowTexture = canvasTexture(128, 128, (c, w, h) => {
+// The soft glow round a lamp seen at night, as an additive sprite material
+// (one per colour, shared by every lamp of that colour).
+let glowTexture = null;
+const glowMaterials = new Map();
+export function glowMaterial(color = '#ffffff') {
+  glowTexture ||= canvasTexture(128, 128, (c, w, h) => {
     const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
     g.addColorStop(0, 'rgba(255,255,255,0.9)');
     g.addColorStop(0.12, 'rgba(235,242,255,0.3)');
@@ -454,7 +457,12 @@ export function buildLampGlow(parent, heads) {
     c.fillStyle = g;
     c.fillRect(0, 0, w, h);
   });
-  const glowMaterial = new THREE.SpriteMaterial({ map: glowTexture, color: '#ffffff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  if (!glowMaterials.has(color)) glowMaterials.set(color, new THREE.SpriteMaterial({ map: glowTexture, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  return glowMaterials.get(color);
+}
+
+// Glow sprites and faint beams that make the poles read at night.
+export function buildLampGlow(parent, heads) {
   // Soft light shafts: brightest near the lamp, fading along the beam and
   // toward the silhouette edges of the cone.
   const beamMaterial = new THREE.ShaderMaterial({
@@ -483,7 +491,7 @@ export function buildLampGlow(parent, heads) {
   const group = new THREE.Group();
   group.name = 'lamp-glow';
   for (const head of heads) {
-    const sprite = new THREE.Sprite(glowMaterial);
+    const sprite = new THREE.Sprite(glowMaterial());
     sprite.position.copy(head.position).add(new THREE.Vector3(0, 0.25, 0));
     sprite.scale.setScalar(9);
     group.add(sprite);

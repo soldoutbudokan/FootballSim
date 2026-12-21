@@ -19,6 +19,8 @@ uniform vec3 cloudShade;
 uniform float nightMix;
 uniform vec3 nightZenith;
 uniform vec3 nightHorizon;
+uniform vec3 nightGlow;
+uniform vec2 nightTown;
 uniform vec3 hazeColor;
 uniform float hazeHeight;
 float skyHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -93,6 +95,13 @@ if (direction.y < 0.2 && cloudOpacity > 0.0) {
 float haze = 1.0 - smoothstep(-0.02, hazeHeight, direction.y);
 col = mix(col, hazeColor, haze);
 
+// At night the towns round the facility light the bottom of the sky, most
+// toward the nearest one: the tree line stands against it in silhouette.
+if (nightMix > 0.0) {
+  float town = pow(max(dot(normalize(direction.xz + vec2(1e-5)), nightTown), 0.0), 3.0);
+  col += nightGlow * nightMix * exp(-max(direction.y, 0.0) * 14.0) * (0.5 + 0.5 * town);
+}
+
 gl_FragColor = vec4(col, 1.0);
 `;
 
@@ -127,6 +136,9 @@ export class SkyDome {
       nightMix: { value: 0 },
       nightZenith: { value: new THREE.Color('#02050b') },
       nightHorizon: { value: new THREE.Color('#1b2433') },
+      // Warm sodium and white LED light of the towns, and the way to the nearest (scene x, z).
+      nightGlow: { value: new THREE.Color(0.06, 0.038, 0.024) },
+      nightTown: { value: new THREE.Vector2(0.6, -0.8) },
       hazeColor: { value: new THREE.Color('#c8d4dc') },
       hazeHeight: { value: 0.08 },
     });

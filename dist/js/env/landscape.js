@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, patchShader, sceneZ, standard } from './common.js';
-import { LAYOUT } from './facility.js';
+import { LAYOUT, glowMaterial } from './facility.js';
 import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
 
 // Everything beyond the fence: trees, gentle terrain, a distant tree line,
@@ -319,6 +319,9 @@ function treeSites(random) {
 // world direction, and colour x intensity (none at night, when the "sun" is a
 // pole bank).
 const TREE_LIGHT = { treeSun: { value: new THREE.Vector3(0, 1, 0) }, treeSunColor: { value: new THREE.Color(0, 0, 0) } };
+// At night, the floodlit field's own light on the nearest crowns (linear colour
+// x strength; black by day). The lit area is the main field and its sidelines.
+const TREE_SPILL = { treeSpill: { value: new THREE.Color(0, 0, 0) }, treeSpillArea: { value: new THREE.Vector4(-36, -126, 36, 6) } };
 
 export function buildTrees(parent) {
   const random = makeRandom(8123);
@@ -367,8 +370,8 @@ export function buildTrees(parent) {
   // Sunlight through the canopy: looking toward the sun, leaves glow yellow-green.
   const uniforms = TREE_LIGHT;
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.fragmentShader = 'uniform vec3 treeSun;\nuniform vec3 treeSunColor;\n' + shader.fragmentShader
+    Object.assign(shader.uniforms, uniforms, TREE_SPILL);
+    shader.fragmentShader = 'uniform vec3 treeSun;\nuniform vec3 treeSunColor;\nuniform vec3 treeSpill;\nuniform vec4 treeSpillArea;\n' + shader.fragmentShader
       .replace('#include <normal_fragment_begin>', KEEP_NORMAL_FRAGMENT)
       // Distant cards would thin out as the mip-mapped alpha drops under the
       // cut-off: firm the alpha up with distance.
@@ -378,9 +381,19 @@ export function buildTrees(parent) {
         float treeThrough = pow(clamp(dot(-geometryViewDir, treeSunView), 0.0, 1.0), 2.0);
         // ... and a little of it is scattered around inside every crown, so
         // the side away from the sun is dim green, not black.
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.05, 0.45) * treeSunColor * (treeThrough * 0.11 + 0.03);`);
+        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.05, 0.45) * treeSunColor * (treeThrough * 0.11 + 0.03);
+        // Under the lights, the side of a crown that faces the lit field
+        // catches its glow, fading with the distance from it.
+        if (treeSpill.g > 0.0) {
+          vec3 treeWorld = cameraPosition - vViewPosition * mat3(viewMatrix);
+          vec2 treeToField = clamp(treeWorld.xz, treeSpillArea.xy, treeSpillArea.zw) - treeWorld.xz;
+          float treeFar = length(treeToField);
+          vec3 treeFacing = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+          float treeTurned = max(dot(treeFacing.xz, treeToField / max(treeFar, 1e-3)), 0.0) * 0.8 + 0.2;
+          reflectedLight.directDiffuse += diffuseColor.rgb * treeSpill * treeTurned / (1.0 + treeFar * treeFar / 900.0);
+        }`);
   };
-  material.customProgramCacheKey = () => 'trees-v3';
+  material.customProgramCacheKey = () => 'trees-v4';
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'trees';
   mesh.matrixAutoUpdate = false;
@@ -394,6 +407,8 @@ export function buildTrees(parent) {
       uniforms.treeSun.value.copy(direction);
       uniforms.treeSunColor.value.copy(color).multiplyScalar(intensity);
     },
+    // The floodlit field's glow on the nearest crowns (0 by day).
+    setSpill(strength) { TREE_SPILL.treeSpill.value.setRGB(0.85, 0.92, 1).multiplyScalar(strength); },
   };
 }
 
@@ -668,6 +683,33 @@ export function buildParking(parent, shadows) {
     posts.box(standard('#2b3035', 0.5, 0.5), x, 9, z, 1.2, 0.18, 0.5);
   }
   posts.build(parent, { castShadow: false });
+  // After dark: the heads glow and each lays a pool of warm light on the lot.
+  const glow = new THREE.Group();
+  glow.name = 'lot-glow';
+  const pool = new THREE.MeshBasicMaterial({ map: poolTexture(), color: '#ffcf8a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  for (const x of [52, 73, 94]) {
+    const z = sceneZ(lot.z0 + depth / 2);
+    const sprite = new THREE.Sprite(glowMaterial('#ffd9a0'));
+    sprite.position.set(x, 8.85, z);
+    sprite.scale.setScalar(4.5);
+    const disc = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), pool);
+    disc.position.set(x, 0.05, z);
+    glow.add(sprite, disc);
+  }
+  glow.visible = false;
+  parent.add(glow);
+  return { glow };
+}
+
+function poolTexture() {
+  return canvasTexture(128, 128, (c, w, h) => {
+    const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(255,255,255,0.32)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.1)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
 }
 
 function officeTexture() {
@@ -723,4 +765,16 @@ export function buildHorizonBuildings(parent) {
   batch.place(new THREE.MeshStandardMaterial({ map: tankTexture(), roughness: 0.55, metalness: 0.2 }), new THREE.SphereGeometry(7, 32, 16), wx, 34, wz, { scale: [1, 0.62, 1] });
   batch.tube(plain, [wx, 29, wz], [wx, 33, wz], 6.4, { segments: 24 });
   batch.build(parent, { castShadow: false, receiveShadow: false });
+  // A red aircraft beacon on the tank, lit at night: it blinks once a
+  // second, or burns steady for those who ask for reduced motion.
+  const beacon = new THREE.Sprite(glowMaterial('#ff3a24'));
+  beacon.position.set(wx, 38.9, wz);
+  beacon.scale.setScalar(5);
+  beacon.visible = false;
+  parent.add(beacon);
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return {
+    beacon,
+    update(time, night) { beacon.visible = night && (calm || time % 1 < 0.45); },
+  };
 }
