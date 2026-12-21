@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { ContactShadows, FIELD, sceneZ } from './env/common.js';
-import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality, setTurfVenue } from './env/field.js';
+import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfLook, setTurfQuality, setTurfVenue } from './env/field.js';
 import { buildFence, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
@@ -144,6 +144,7 @@ export class Environment {
 
   setLighting(mode) {
     this.lighting.setPreset(mode, this.venue);
+    setTurfLook(this.turf, this.venue, this.lighting.mode);
     const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
     this.lampGlow.visible = p.lamps > 0.5;
