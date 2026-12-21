@@ -122,3 +122,104 @@ stadiumTest('towels come out for a score or a first down, and not for a short ga
   assert.ok(run({ kind: 'touchdown', completed: true, firstDown: true, yards: 20 }, 1) > 0.5);
   assert.ok(run({ kind: 'touchdown', completed: true, firstDown: true, yards: 20 }, 14) < 0.1, 'and go as the house sits');
 });
+
+// --- light in the bowl ----------------------------------------------------------------
+
+// The form factor of the field rectangle seen from p with normal n, the same
+// closed form the bowl's vertex shader evaluates (bowl.js, applyFieldBounce).
+function fieldShare(p, n, { x0, x1, z0, z1 }) {
+  const corner = (x, z) => new THREE.Vector3(x, 0, z).sub(p).normalize();
+  const v = [corner(x0, z0), corner(x1, z0), corner(x1, z1), corner(x0, z1)];
+  let sum = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = v[i], b = v[(i + 1) % 4], c = new THREE.Vector3().crossVectors(a, b);
+    sum += Math.acos(Math.min(1, Math.max(-1, a.dot(b)))) * n.dot(c) / Math.max(c.length(), 1e-6);
+  }
+  return Math.max(0, sum / (2 * Math.PI));
+}
+
+stadiumTest('the lit field glows on the bowl: what faces it most, most', () => {
+  const { STADIUM } = stadium, { hx, hz } = STADIUM.inner, cz = STADIUM.centreZ;
+  const rect = { x0: -hx, x1: hx, z0: cz - hz, z1: cz + hz }, down = new THREE.Vector3(0, -1, 0);
+  assert.ok(fieldShare(new THREE.Vector3(0, 0.5, cz), down, rect) > 0.98, 'just over the grass it is all there is');
+  assert.equal(fieldShare(new THREE.Vector3(0, 10, cz), new THREE.Vector3(0, 1, 0), rect), 0, 'nothing that faces away');
+  const { canopy } = STADIUM, edge = hx + canopy.inner, back = hx + canopy.outer;
+  const front = fieldShare(new THREE.Vector3(edge, canopy.y, cz), down, rect), rear = fieldShare(new THREE.Vector3(back, canopy.y - 0.8, cz), down, rect);
+  assert.ok(front > 0.08 && front < 0.3 && rear < 0.7 * front, `the roof's underside: ${front.toFixed(2)} at the edge, ${rear.toFixed(2)} at the back`);
+  // The shader is that sum, over 2 pi, on every surface of the bowl.
+  for (const name of ['stadium:stands', 'stadium:concrete', 'stadium:roof', 'stadium:back', 'stadium:wall', 'stadium:truss', 'stadium:rafters']) {
+    const [mesh] = meshes(name), shader = compiled(mesh.material);
+    assert.ok(shader.vertexShader.includes('acos(clamp(dot(a, b), -1.0, 1.0)) * dot(n, c) / max(length(c), 1e-6)') && shader.vertexShader.includes('* 0.1591549'), name);
+    assert.ok(shader.fragmentShader.includes('bowlField * vBowlField') && 'bowlField' in shader.uniforms, name);
+  }
+});
+
+stadiumTest('under the lights the upper deck sinks, and the grass lights the bowl; by day neither much', async () => {
+  const { STADIUM_PRESETS } = await import('../dist/js/env/lighting.js');
+  const { FIELD_GLOW } = await import('../dist/js/env/bowl.js');
+  const h = house(), u = h.crowd.userData.uniforms, glow = () => FIELD_GLOW.bowlField.value.getHSL({}).l;
+  h.setLighting(STADIUM_PRESETS.night.stadium);
+  const night = glow();
+  assert.equal(u.crowdFalloff.value, 1);
+  h.setLighting(STADIUM_PRESETS.sunset.stadium);
+  assert.ok(u.crowdFalloff.value > 0 && u.crowdFalloff.value < 1 && glow() < night);
+  h.setLighting(STADIUM_PRESETS.day.stadium);
+  assert.equal(u.crowdFalloff.value, 0, 'by day the spill is the light of the whole bowl');
+  assert.ok(glow() < 0.5 * night);
+  assert.ok(compiled(h.crowd).fragmentShader.includes('crowdFalloff'));
+});
+
+stadiumTest('the lamps: a gantry and a glare sprite each, the glare only under lights with bloom', () => {
+  const lens = new THREE.MeshStandardMaterial({ emissiveIntensity: 0 });
+  const lit = stadium.buildStadium(lens);
+  assert.ok(!lit.glare.visible, 'a house built with its lamps off has no glare');
+  const glare = lit.glare, faces = [];
+  lit.group.traverse(o => { if (o.name === 'stadium:lamps' && o.material.emissiveMap) faces.push(o); });
+  assert.equal(faces.length, 1, 'the faces are one mesh');
+  const lamps = glare.geometry.attributes.position.count;
+  assert.equal(triangles(faces[0]), 2 * lamps, 'a face a lamp');
+  assert.ok(lamps > 80 && lamps < 140, `${lamps} lamps`);
+  assert.ok(glare.isPoints && glare.material.depthTest && !glare.material.depthWrite && glare.material.blending === THREE.AdditiveBlending && !glare.material.fog);
+  // Every lamp is aimed down at the field.
+  const aim = glare.geometry.attributes.aim;
+  for (let i = 0; i < lamps; i++) assert.ok(aim.getY(i) < -0.2, 'down');
+  for (const [intensity, profile, visible] of [[0, { props: 2, post: { bloom: 5 } }, false], [9, { props: 2, post: { bloom: 5 } }, true], [9, { props: 0, post: null }, false], [9, { props: 1, post: { bloom: 4 } }, true]]) {
+    lens.emissiveIntensity = intensity;
+    lit.setLighting({});
+    lit.setQuality(profile);
+    assert.equal(glare.visible, visible, `lamps at ${intensity}, ${profile.props}`);
+  }
+});
+
+stadiumTest('the roof crown: a cut-out truss over the roof edge and a colonnade over the top row', () => {
+  const h = house(), { canopy, bands } = stadium.STADIUM;
+  const [truss] = meshes('stadium:truss'), [back] = meshes('stadium:back');
+  for (const m of [truss, back]) {
+    assert.ok(m.material.alphaTest > 0 && m.material.map && m.material.side === THREE.DoubleSide);
+    m.geometry.computeBoundingBox();
+  }
+  assert.ok(Math.abs(truss.geometry.boundingBox.max.y - canopy.y - 3.5) < 0.6 && truss.geometry.boundingBox.min.y >= canopy.y, 'the truss stands on the roof edge');
+  const last = bands[bands.length - 1], top = last.y + last.rows * 0.9 * last.slope;
+  assert.ok(Math.abs(back.geometry.boundingBox.min.y - top) < 0.05 && back.geometry.boundingBox.max.y < canopy.y, 'the colonnade runs from the top row up under the roof');
+  const [lamps] = meshes('stadium:lamps');
+  lamps.geometry.computeBoundingBox();
+  assert.ok(lamps.geometry.boundingBox.max.y <= canopy.y, 'the lamps hang under it');
+  for (const [props, full] of [[2, true], [1, false], [3, true], [0, false]]) {
+    h.setQuality({ props });
+    assert.equal(truss.material.alphaToCoverage, full);
+    assert.equal(back.material.alphaToCoverage, full);
+  }
+  assert.ok(meshes('stadium:rafters').length === 1 && meshes('stadium:catwalk').length === 1);
+});
+
+stadiumTest('the suites have rooms behind the glass from Balanced up', () => {
+  const h = house();
+  for (const [props, rooms] of [[1, true], [0, false], [3, true]]) {
+    h.setQuality({ props });
+    assert.equal(h.suites.defines?.SUITE_ROOMS !== undefined, rooms);
+    assert.equal(h.suites.customProgramCacheKey().endsWith('-rooms'), rooms);
+  }
+  const shader = compiled(h.suites);
+  assert.ok(shader.fragmentShader.includes('suiteRoom(') && shader.fragmentShader.includes('#include <emissivemap_fragment>'), 'the rooms, and the flat picture without them');
+  assert.ok(shader.fragmentShader.includes('bowlShade('));
+});
