@@ -107,6 +107,23 @@ envTest('flood shadows: the lamps cast whenever they are on, the sun only where 
   assert.ok(five.lamps === 4 && five.sun);
   assert.equal(five.channel[4], 2);
   assert.deepEqual(five.channel.slice(0, 4), [0, 1, 1, 0], 'each lamp paired with the one diagonally across');
+  // A change of tier chooses the casters again even where the mask keeps its
+  // size (Performance and Balanced both draw a 512 mask): dropping to
+  // Performance hands the sun to the capsules, and back up takes it away,
+  // so the players neither lose their shadows nor get two of them.
+  for (const venue of ['facility', 'stadium']) for (const mode of ['day', 'sunset']) {
+    const L = lightingFor(mode, venue, true), f = new floodshadow.FloodShadow(new THREE.Scene(), null, L);
+    f.setQuality({ shadow: 1024 });
+    assert.equal(f.uniforms.fsCast.value[4].x, 0, `${venue} ${mode} Balanced: the sun's map, not the capsules`);
+    L.shadowsEnabled = false;
+    f.setQuality({ shadow: 0 });
+    assert.equal(f.uniforms.fsCast.value[4].x, 1, `${venue} ${mode} down to Performance: the capsules take the sun`);
+    assert.ok(f.active);
+    L.shadowsEnabled = true;
+    f.setQuality({ shadow: 1024 });
+    assert.equal(f.uniforms.fsCast.value[4].x, 0, `${venue} ${mode} back to Balanced: one sun shadow, not two`);
+    f.dispose();
+  }
 });
 
 envTest('the haze glows toward the sun and cools away from it, hardly at all under the moon', () => {

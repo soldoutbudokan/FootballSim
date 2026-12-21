@@ -50,7 +50,8 @@ export const PRESETS = {
     poles: 0, windows: 0.7, lamps: 0.3,
   },
   night: {
-    // The four pole banks (spot lights) do the lighting and cast the shadows;
+    // The four pole banks (spot lights) do the lighting, and each throws its
+    // own shadow of every player (from the players' limbs, env/floodshadow.js);
     // the directional light is only a dim, shadowless fill for the stretch
     // between their pools.
     sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.42, skyElevation: -9 },

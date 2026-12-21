@@ -210,6 +210,8 @@ export class FloodShadow {
     this.centre = new THREE.Vector2();
     this.active = false;
     this.target = null;
+    this.count = 0;
+    this.visit = (W, d) => this.limbs(W, d);
 
     // Capsules: one instance each, drawn as five quads (one per light; the
     // quads of lights that do not cast here collapse off screen).
@@ -271,16 +273,20 @@ export class FloodShadow {
   }
 
   // The mask's resolution: finer where the sun's shadow map is finer too.
+  // Which lights cast is chosen again on every change of tier, even where
+  // the size stays: Performance and Balanced share a 512 mask, but only
+  // Performance has no sun shadow map for the capsules to stand in for.
   setQuality(profile) {
     const size = (profile.shadow || 0) >= 2048 ? 1024 : 512;
-    if (size === this.size) return;
-    this.size = size;
-    this.target?.dispose();
-    this.target = new THREE.WebGLRenderTarget(size, size, {
-      type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false,
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
-    });
-    this.groundUniforms.fsMask.value = this.target.texture;
+    if (size !== this.size) {
+      this.size = size;
+      this.target?.dispose();
+      this.target = new THREE.WebGLRenderTarget(size, size, {
+        type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
+      });
+      this.groundUniforms.fsMask.value = this.target.texture;
+    }
     this.configure();
   }
 
@@ -329,35 +335,41 @@ export class FloodShadow {
     this.centre.set(Math.round(focus.x / texel) * texel, Math.round(focus.z / texel) * texel);
   }
 
+  // One capsule into the instance buffer: its two ends and their radii.
+  push(A, B, rA, rB) {
+    if (this.count >= MAX_CAPSULES) return;
+    const data = this.data, o = this.count++ * STRIDE;
+    data[o] = A.x; data[o + 1] = A.y; data[o + 2] = A.z; data[o + 3] = rA;
+    data[o + 4] = B.x; data[o + 5] = B.y; data[o + 6] = B.z; data[o + 7] = rB;
+  }
+
+  // An athlete's fourteen capsules, from his posed joints and his build.
+  // Made once, so that a frame allocates nothing.
+  limbs(W, d) {
+    const t = d.torso, l = d.limb * d.k;
+    for (let i = 0; i < 2; i++) {
+      this.push(W.feet[i], W.toes[i], 0.045 * l, 0.04 * l);
+      this.push(W.feet[i], W.knees[i], 0.055 * l, 0.065 * l);
+      this.push(W.knees[i], W.pelvis, 0.075 * l, 0.1 * l);
+      this.push(W.shoulders[i], W.elbows[i], 0.062 * l, 0.055 * l);
+      this.push(W.elbows[i], W.hands[i], 0.052 * l, 0.045 * l);
+    }
+    this.push(W.pelvis, W.chest, 0.165 * t, 0.19 * t);
+    this.push(W.shoulders[0], W.shoulders[1], 0.12 * t, 0.12 * t);
+    this.push(W.chest, W.neck, 0.12 * t, 0.09 * t);
+    _a.lerpVectors(W.head, W.headTop, 0.45);
+    this.push(_a, _a, 0.14 * d.k, 0.14 * d.k);
+  }
+
   // Once per frame, after the athletes are posed and before the scene is
   // drawn. `layer` is the athletes layer (characters/layer.js).
   draw(layer) {
     if (!this.active || !this.target) return;
-    let n = 0;
-    const data = this.data;
-    const push = (A, B, rA, rB) => {
-      if (n >= MAX_CAPSULES) return;
-      const o = n++ * STRIDE;
-      data[o] = A.x; data[o + 1] = A.y; data[o + 2] = A.z; data[o + 3] = rA;
-      data[o + 4] = B.x; data[o + 5] = B.y; data[o + 6] = B.z; data[o + 7] = rB;
-    };
-    const posed = layer.eachSkeleton?.((W, d) => {
-      const t = d.torso, l = d.limb * d.k;
-      for (let i = 0; i < 2; i++) {
-        push(W.feet[i], W.toes[i], 0.045 * l, 0.04 * l);
-        push(W.feet[i], W.knees[i], 0.055 * l, 0.065 * l);
-        push(W.knees[i], W.pelvis, 0.075 * l, 0.1 * l);
-        push(W.shoulders[i], W.elbows[i], 0.062 * l, 0.055 * l);
-        push(W.elbows[i], W.hands[i], 0.052 * l, 0.045 * l);
-      }
-      push(W.pelvis, W.chest, 0.165 * t, 0.19 * t);
-      push(W.shoulders[0], W.shoulders[1], 0.12 * t, 0.12 * t);
-      push(W.chest, W.neck, 0.12 * t, 0.09 * t);
-      _a.lerpVectors(W.head, W.headTop, 0.45);
-      push(_a, _a, 0.14 * d.k, 0.14 * d.k);
-    });
+    this.count = 0;
+    const posed = layer.eachSkeleton?.(this.visit);
     const ball = layer.ball;
-    if (posed && ball?.position) push(ball.position, ball.position, 0.1, 0.1);
+    if (posed && ball?.position) this.push(ball.position, ball.position, 0.1, 0.1);
+    const n = this.count;
     if (!posed || !n) {
       this.ground.visible = false;
       return;
