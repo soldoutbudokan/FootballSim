@@ -388,7 +388,7 @@ cameraTest('height fog thickens with distance, thins with height and leaves the 
     assert.ok(at(40) < 0.09, `${id}: players 40 yd downfield stay clear (${at(40).toFixed(3)})`);
     // (From inside the bowl there is no horizon: its far side stays crisp.)
     if (id.startsWith('stadium')) assert.ok(at(200) < 0.15, `${id}: the far stands are clear (${at(200).toFixed(2)})`);
-    else assert.ok(at(1000) > 0.6, `${id}: the horizon dissolves into the sky (${at(1000).toFixed(2)})`);
+    else assert.ok(at(1000) > 0.5, `${id}: the horizon dissolves into the sky (${at(1000).toFixed(2)})`);
     assert.ok(at(300) < 0.6, `${id}: the tree belts are hazy, not hidden (${at(300).toFixed(2)})`);
   }
 });

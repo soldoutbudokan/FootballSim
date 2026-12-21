@@ -55,7 +55,8 @@ export class VenueShadow {
   }
 
   // Meshes under `root` that cast, drawn through depth-only stand-ins that
-  // share their geometry (a tree's cards keep their leaf cut-out). A stand-in
+  // share their geometry, or have their own (`userData.caster`: the trees,
+  // whose cards turn to the camera, not to the sun). A stand-in
   // is drawn when its source's parents are visible, so the sideline's small
   // props go with their tier. While the bake is in use its sources leave the
   // sun's own map; at night they cast there again, from the pole banks.
@@ -63,11 +64,11 @@ export class VenueShadow {
     root.updateMatrixWorld(true);
     root.traverse(object => {
       if (!object.isMesh || !test(object) || object.material.transparent || object.material.userData.baked === false) return;
-      const source = object.material;
-      const material = source.alphaTest > 0 && source.map
+      const source = object.material, own = object.userData.caster;
+      const material = own ? own.material : source.alphaTest > 0 && source.map
         ? new THREE.MeshBasicMaterial({ map: source.map, alphaTest: source.alphaTest * 0.85, side: THREE.DoubleSide, colorWrite: false })
         : this.solid;
-      const stand = new THREE.Mesh(object.geometry, material);
+      const stand = new THREE.Mesh(own ? own.geometry : object.geometry, material);
       stand.matrixAutoUpdate = false;
       stand.matrixWorld.copy(object.matrixWorld);
       stand.frustumCulled = false;

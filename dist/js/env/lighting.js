@@ -16,6 +16,8 @@ import { setBowlSun } from './bowl.js';
 // `backRim`, how strongly a light behind a player outlines him.
 // `air` is how much of the light the haze itself throws at the lens, per yard
 // (the post pipeline's lit air: sun shafts and lamp beams).
+// `leaves` is the whole sky's light on the trees [colour, strength]
+// (env/trees.js); the sun's they take from `sun`.
 // `fillScale` dims the directional light where it is only a fill (the
 // stadium at night), so that both venues keep the same sun.
 export const PRESETS = {
@@ -25,38 +27,38 @@ export const PRESETS = {
     athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'hdr', intensity: 0.45 },
     exposure: 0.79,
-    fog: '#a3bedd', fogDensity: 0.0007,
+    fog: '#a9c3df', fogDensity: 0.00028,
     // white: the exposed level the tone curve carries to display white;
     // local: how strongly the local exposure pulls each neighbourhood toward
     // key, the exposed luminance of the field; ghost: the lens ghosts and
     // halo the lamps throw (post.js). Saturation and vibrance stand in for
     // what the old per-channel contrast curve added: the broadcast curve's
     // contrast works on luminance and leaves colours as they are.
-    grade: { white: 2.3, local: 0.2, key: 0.17, contrast: 1.145, saturation: 1, vibrance: 0.14, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
+    grade: { white: 2.3, local: 0.2, key: 0.17, contrast: 1.21, saturation: 1.02, vibrance: 0.14, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
     sky: {
-      turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.29, saturation: 1.95,
-      cloudCoverage: 0.59, cloudSoftness: 0.19, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
-      cloudBrightness: 1.35, hazeHeight: 0.05, night: false,
+      haze: 1.2, gain: 7.5, clouds: ['day', 1], cloudSun: ['#fff6e8', 1.2], cloudSky: ['#aebfd8', 0.66], cloudFar: 0.042,
+      hazeHeight: 0.035, night: false,
     },
-    air: { sun: 0.00035 },
+    leaves: ['#b9d2f2', 1.5], air: { sun: 0.00035 },
     poles: 0, windows: 0.45, lamps: 0,
   },
   sunset: {
-    // Golden hour: a low, deep orange sun with long shadows, a dimmer cool
+    // Golden hour: a low sun, as orange as nine degrees of air make it (redder,
+    // the grass goes brown), with long shadows, a dimmer cool
     // fill from the darkening sky, warm haze, lights coming on indoors.
-    sun: { elevation: 9, azimuth: 292, color: '#ffa866', intensity: 4.4 },
+    sun: { elevation: 14, azimuth: 292, color: '#ffc78c', intensity: 4.2 },
     hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.98 },
     athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4], backRim: 0.5 },
     environment: { source: 'sky', intensity: 0.8 },
-    exposure: 1.12,
-    fog: '#c4936c', fogDensity: 0.0009,
+    exposure: 1.32,
+    fog: '#c9a184', fogDensity: 0.00042,
     grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.08, vibrance: 0.26, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0', ghost: 0.03 },
+    // The sky's colours are those of a sun a little lower than the one that lights the field.
     sky: {
-      turbidity: 8, rayleigh: 3.2, mieCoefficient: 0.008, mieDirectionalG: 0.88, gain: 0.4, saturation: 1.35,
-      cloudCoverage: 0.58, cloudSoftness: 0.24, cloudOpacity: 0.85, cloudLit: '#ff9e62', cloudShade: '#5b4b60',
-      cloudBrightness: 1.0, hazeHeight: 0.07, night: false,
+      elevation: 4, haze: 2.2, gain: 9, clouds: ['low', 0.95], cloudSun: ['#ff9d5c', 0.75], cloudSky: ['#7f7f9e', 0.4], cloudFar: 0.03,
+      hazeHeight: 0.045, night: false,
     },
-    air: { sun: 0.00042 },
+    leaves: ['#a9a7c4', 1.1], air: { sun: 0.00042 },
     poles: 0, windows: 0.7, lamps: 0.3,
   },
   night: {
@@ -72,11 +74,10 @@ export const PRESETS = {
     fog: '#18222f', fogDensity: 0.0016,
     grade: { white: 4, local: 0, key: 0.17, contrast: 1.2, saturation: 1, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.65, streak: 0.3, streakTint: '#b9d0ff', ghost: 0.06 },
     sky: {
-      turbidity: 2, rayleigh: 1, mieCoefficient: 0.005, mieDirectionalG: 0.8, gain: 0.3,
-      cloudCoverage: 0.6, cloudSoftness: 0.3, cloudOpacity: 0.7, cloudLit: '#3a4252', cloudShade: '#171c25',
-      cloudBrightness: 0.06, hazeHeight: 0.1, night: true,
+      haze: 1.2, gain: 0, clouds: ['low', 0.6], cloudSun: ['#000000', 0], cloudSky: ['#2a3140', 0.12], cloudFar: 0.03,
+      hazeHeight: 0.1, night: true,
     },
-    air: { lamp: 0.0035 },
+    leaves: ['#5b6f96', 0.12], air: { lamp: 0.0035 },
     poles: 6000, windows: 1.0, lamps: 1,
   },
 };
@@ -111,9 +112,8 @@ const STADIUM_LIGHT = {
     // there throws a long shadow back toward the camera, and the roof's
     // shadow edge crosses the field diagonally into the lamp-lit shade. At
     // the facility's 9 degrees the roof would shade the whole field. Higher,
-    // the sun passes through less air and is less red; with the facility's
-    // deep orange the lit grass went olive under the sunset grade.
-    sun: { ...PRESETS.sunset.sun, elevation: 20, azimuth: 330, color: '#ffb47a' },
+    // the sun passes through less air and is less red.
+    sun: { ...PRESETS.sunset.sun, elevation: 20, azimuth: 330, color: '#ffd09c' },
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
@@ -220,6 +220,12 @@ export class Lighting {
     this.scene = scene;
     this.renderer = renderer;
     this.sky = sky;
+    // The clouds arrive after the first reflections of the sky were made.
+    sky.onClouds = () => {
+      for (const { target } of this.generated.values()) target.dispose();
+      this.generated.clear();
+      this.applyEnvironment();
+    };
     this.mode = 'day';
     this.venue = 'facility';
     this.preset = PRESETS.day;
@@ -345,7 +351,7 @@ export class Lighting {
   // little green light from below.
   generatedEnvironment(mode, venue = 'facility') {
     const key = venue + ':' + mode;
-    if (this.generated.has(key)) return this.generated.get(key);
+    if (this.generated.has(key)) return this.generated.get(key).target.texture;
     const envScene = new THREE.Scene();
     envScene.add(this.sky.clone());
     const p = presetFor(mode, venue), stadium = venue === 'stadium';
@@ -394,7 +400,7 @@ export class Lighting {
       }
     }
     const target = this.pmrem.fromScene(envScene, 0.02, 0.5, 600);
-    this.generated.set(key, target.texture);
+    this.generated.set(key, { target });
     return target.texture;
   }
 

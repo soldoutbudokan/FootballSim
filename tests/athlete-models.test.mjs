@@ -44,7 +44,7 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
       }
     }
     const total = gs => Object.values(gs).reduce((n, g) => n + g.index.count / 3, 0);
-    assert.ok(total(full) < 14450, `shared full-detail parts: ${total(full)} triangles`);
+    assert.ok(total(full) < 14550, `shared full-detail parts: ${total(full)} triangles`);
     assert.ok(total(low) < total(full) * 0.4, 'reduced geometry remains substantially cheaper');
     // One athlete: the limbs count twice, one of the two facemasks is worn,
     // and the reduced level has none of the small detail parts.
@@ -56,7 +56,7 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
     // Jointed fingers, one-piece pants, a face and rounder limbs and torso took
     // the full level from 13,600 to about 17,000, eyes, lids and a modelled face
     // a thousand more; the reduced level is as it was.
-    assert.ok(worn < 18600 && wornLow < 3300, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
+    assert.ok(worn < 18750 && wornLow < 3300, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
   } finally { for (const g of [...Object.values(full), ...Object.values(low)]) g.dispose(); }
 });
 

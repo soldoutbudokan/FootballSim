@@ -16,6 +16,10 @@ const load = async () => ({
   props: await import('../dist/js/env/props.js'),
   landscape: await import('../dist/js/env/landscape.js'),
   sky: await import('../dist/js/env/sky.js'),
+  atmos: await import('../dist/js/env/atmos.js'),
+  trees: await import('../dist/js/env/trees.js'),
+  atlas: await import('../dist/js/env/treeatlas.js'),
+  lighting: await import('../dist/js/env/lighting.js'),
   bowl: await import('../dist/js/env/bowl.js'),
   venue: await import('../dist/js/env/venueshadow.js'),
 });
@@ -33,45 +37,79 @@ facilityTest('the sky is drawn after the opaque scene and before the grass tufts
   assert.ok(dome.mesh.renderOrder > 1 && dome.mesh.renderOrder < 4, 'after the turf (1), before the tufts (4)');
   assert.equal(dome.mesh.material.depthTest, true);
   assert.equal(dome.clone().material, dome.mesh.material, 'the environment map draws the same sky');
-  // The heaped clouds on the horizon cost only the low sky, and go with the cloud layer.
-  assert.match(dome.mesh.material.fragmentShader, /if \(direction\.y < 0\.2 && cloudOpacity > 0\.0\)/);
+  // The panorama's ends meet behind the sun: with mip levels a seam would show there.
+  const reads = dome.mesh.material.fragmentShader.match(/texture\w*\(cloud\w+/g);
+  assert.ok(reads.length > 1 && reads.every(read => read.startsWith('textureLod(')), 'clouds are read without mip levels');
 });
 
-facilityTest('the tree line is one draw of three rings, and its empty texels are the colour of its leaves', async () => {
-  const { landscape } = await load();
-  const group = new THREE.Group();
-  landscape.buildTreeLine(group);
-  const [ring, ...more] = meshes(group);
-  assert.equal(more.length, 0, 'one draw');
-  assert.equal(ring.material.side, THREE.BackSide);
-  assert.ok(ring.geometry.boundingSphere.radius > 450, 'the farthest ring is in it');
-  // Mip-mapped, black empty texels would outline every crown in black.
-  const data = ring.material.map.image.data;
-  let empty = 0, black = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3]) continue;
-    empty++;
-    if (data[i] === 0 && data[i + 2] === 0) black++;
-  }
-  assert.ok(empty > 0 && black === 0, `${black} of ${empty} empty texels are black`);
+facilityTest('a clear sky is blue overhead, paler low down, and warm toward a low sun', async () => {
+  const { atmos: { SKY, skyTable, hazePhase } } = await load();
+  const look = (t, turn, up, toward) => {
+    // The table goes round from the sun, and up by the square root of the elevation.
+    const i = Math.round(turn / 180 * (t.width - 1)), j = Math.round(Math.sqrt(up / 90) * (t.height - 1)), o = (j * t.width + i) * 3;
+    return [0, 1, 2].map(c => t.air[o + c] + t.haze[o + c] * hazePhase(Math.cos(toward * Math.PI / 180), 0.76));
+  };
+  const noon = skyTable(38, 1.2), dusk = skyTable(4, 2.2);
+  assert.equal(noon.air.length, SKY.width * SKY.height * 3);
+  assert.ok([noon.air, noon.haze, dusk.air, dusk.haze].every(t => t.every(v => Number.isFinite(v) && v >= 0)));
+  const top = look(noon, 90, 80, 60), low = look(noon, 90, 3, 90), glow = look(dusk, 0, 4, 3), away = look(dusk, 180, 60, 116);
+  assert.ok(top[2] > top[1] && top[1] > top[0], 'blue overhead');
+  assert.ok(low[1] > top[1] && low[2] / low[0] < top[2] / top[0], 'brighter and paler at the horizon');
+  assert.ok(glow[0] > glow[2] * 1.5, 'orange round a low sun');
+  assert.ok(away[2] > away[0], 'still blue on the far side');
+  assert.ok(dusk.sun[0] > dusk.sun[2] * 3 && noon.sun[2] > dusk.sun[2], 'the low sun has lost its blue');
 });
 
-facilityTest('trees: every tier draws more of them, within a card budget', async () => {
-  const { landscape } = await load();
-  const group = new THREE.Group();
-  const trees = landscape.buildTrees(group);
-  const geometry = trees.mesh.geometry;
-  // Cards cut to their painting cost six triangles where a square cost two,
-  // and the belts' edges add trees and shrubs: 110k triangles (63k before)
-  // for 44% fewer leaf pixels. Far crowns of whole lobes keep it there.
-  assert.ok(geometry.index.count / 3 < 125000, `${geometry.index.count / 3} triangles`);
-  let last = 0;
-  for (const share of landscape.TREE_TIERS) {
-    trees.setCount(share);
-    assert.ok(geometry.drawRange.count > last, `${share} draws more than the tier below`);
-    last = geometry.drawRange.count;
+facilityTest('the sky takes every preset in both venues, and shows clouds only once their picture is there', async () => {
+  const { sky: { SkyDome }, lighting: { presetFor } } = await load();
+  const dome = new SkyDome(new THREE.Scene()), u = dome.uniforms;
+  for (const venue of ['facility', 'stadium']) for (const mode of ['day', 'sunset', 'night']) {
+    const p = presetFor(mode, venue);
+    dome.apply(p);
+    dome.update(1 / 60);
+    assert.equal(u.nightMix.value, mode === 'night' ? 1 : 0);
+    assert.equal(u.cloudAmount.value, 0, 'no picture, no clouds');
+    assert.equal(u.hazeColor.value.getHexString(), new THREE.Color(p.fog).getHexString(), 'the horizon meets the fog');
+    assert.ok(Math.abs(Math.asin(dome.sunDirection.y) * 180 / Math.PI - p.sun.elevation) < 1e-3);
   }
-  assert.equal(last, geometry.index.count, 'the top tier draws them all');
+});
+
+facilityTest('trees: a card each, more of them on every tier, all inside the atlas and clear of the fields', async () => {
+  const { trees: { buildTrees, TREE_LEVELS }, landscape: { terrainHeight, GROUND_CENTER }, common: { sceneZ }, atlas: { ATLAS, SPECIES }, facility: { LAYOUT } } = await load();
+  for (const [name, c] of Object.entries(SPECIES)) assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= ATLAS.width && c.y + c.h <= ATLAS.height && c.height < c.yards, name);
+  const cells = Object.values(SPECIES);
+  for (const a of cells) for (const b of cells) assert.ok(a === b || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, 'cells do not overlap');
+  const group = new THREE.Group();
+  const trees = buildTrees(group, { centre: { x: GROUND_CENTER.x, z: sceneZ(GROUND_CENTER.z) }, ground: terrainHeight });
+  assert.equal(meshes(group).length, 1, 'one draw');
+  const geometry = trees.mesh.geometry, counts = [];
+  assert.equal(geometry.index.count, 6, 'two triangles a tree');
+  for (let level = 0; level < TREE_LEVELS; level++) { trees.setLevel(level); counts.push(geometry.instanceCount); }
+  assert.ok(counts[0] > 1500 && counts[0] < counts[1] && counts[1] < counts[2], counts.join(' < '));
+  assert.equal(counts[2], trees.count, 'the top tier draws them all');
+  assert.ok(trees.count < 4000);
+  const foot = geometry.attributes.treeFoot, F = LAYOUT.fence;
+  for (let i = 0; i < foot.count; i++) {
+    const x = foot.getX(i), z = sceneZ(foot.getZ(i));
+    assert.ok(!(x > F.west && x < F.east && z > -43 && z < F.north), `a tree at ${x.toFixed(1)}, ${z.toFixed(1)} stands on the site`);
+  }
+  // The shadow they bake is of the trees that are drawn, not the far woods.
+  const caster = trees.mesh.userData.caster;
+  trees.setLevel(0);
+  const few = caster.geometry.drawRange.count;
+  trees.setLevel(2);
+  assert.ok(few > 0 && few < caster.geometry.drawRange.count && caster.geometry.drawRange.count <= caster.geometry.index.count);
+});
+
+facilityTest('trees are lit from where the sun stands: the three baked suns always share out one light', async () => {
+  // As the vertex shader blends them (treeLobes).
+  const lobes = turn => {
+    const c = Math.cos(turn), s = Math.sin(turn), w = [1 + 2 * c, 1 - c + Math.sqrt(3) * s, 1 - c - Math.sqrt(3) * s].map(v => Math.max(0, v)), sum = w[0] + w[1] + w[2];
+    return w.map(v => v / sum);
+  };
+  for (let a = 0; a < 360; a += 5) assert.ok(lobes(a * Math.PI / 180).every(v => v >= 0 && v <= 1));
+  assert.deepEqual(lobes(0).map(v => +v.toFixed(6)), [1, 0, 0], 'behind the camera');
+  assert.deepEqual(lobes(2 * Math.PI / 3).map(v => +v.toFixed(6)), [0, 1, 0], 'a third of the way round');
 });
 
 facilityTest('plain parts of a palette batch fold into one draw; textured, weathered and see-through ones keep theirs', async () => {
@@ -177,7 +215,7 @@ facilityTest('the baked sun shadow: drawn once per light, never from a sun below
   root.add(wall, veil, other);
   shadow.add(root, mesh => mesh.name === 'wall');
   assert.equal(shadow.casters.length, 1, 'see-through and unnamed meshes are left out');
-  // Golden hour: 9 degrees would shade the whole main field from the west belt.
+  // A sun at 9 degrees would shade the whole main field from the west belt.
   const low = new THREE.Vector3(Math.sin(THREE.MathUtils.degToRad(292)), Math.tan(THREE.MathUtils.degToRad(9)), -Math.cos(THREE.MathUtils.degToRad(292))).normalize();
   shadow.setSun(low);
   assert.ok(Math.abs(Math.asin(shadow.sun.y) - THREE.MathUtils.degToRad(16)) < 1e-6);

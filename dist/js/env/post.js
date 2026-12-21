@@ -556,8 +556,8 @@ function replaceOnce(source, search, replacement) {
 // vibrance does in the composite. A device that Auto moves between Balanced
 // and Performance keeps the character of its picture. Patched when this
 // module loads, before anything is compiled.
-export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.16 };
-export const PERFORMANCE_FIT = [0.0221365, 0.000191325, 0.996698, -0.0533556, 0.373968];
+export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.18 };
+export const PERFORMANCE_FIT = [0.0328885, 0.000467986, 1.01035, -0.109224, 0.41111];
 // The Performance curve for a grey of exposed scene level x, in display light (0 to 1).
 export function performanceGrey(x) {
   const [a, b, c, d, e] = PERFORMANCE_FIT, v = x / 0.6;

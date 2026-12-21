@@ -3,7 +3,8 @@ import { ContactShadows, FIELD, sceneZ } from './env/common.js';
 import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfLook, setTurfQuality, setTurfVenue } from './env/field.js';
 import { buildFence, buildFieldhouse, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
-import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
+import { GROUND_CENTER, GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, terrainHeight } from './env/landscape.js';
+import { buildTrees } from './env/trees.js';
 import { SkyDome } from './env/sky.js';
 import { VenueShadow } from './env/venueshadow.js';
 import { Lighting } from './env/lighting.js';
@@ -40,7 +41,7 @@ export class Environment {
     scene.add(this.root);
     scene.background = null;
 
-    this.sky = new SkyDome(scene);
+    this.sky = new SkyDome(scene, assetManager);
     this.lighting = new Lighting(scene, renderer, this.sky, assetManager);
 
     const textures = this.loadTextures();
@@ -73,9 +74,8 @@ export class Environment {
     buildFilmTower(F, shadows);
     this.fieldhouse = buildFieldhouse(F);
     this.sideline = buildSidelineProps(F, shadows);
-    this.trees = buildTrees(F);
     buildTerrain(F);
-    buildTreeLine(F);
+    this.trees = buildTrees(F, { manager: assetManager, centre: GROUND_CENTER, ground: terrainHeight, onLoad: () => { if (this.venueShadow) this.venueShadow.dirty = true; } });
     this.lot = buildParking(F, shadows);
     this.horizon = buildHorizonBuildings(F);
     this.contactShadows = shadows.build(F);
@@ -172,8 +172,8 @@ export class Environment {
     this.building.glass.emissiveIntensity = p.windows;
     this.fieldhouse.glazing.emissiveIntensity = p.lamps * 0.5;
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
-    this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity);
-    this.trees.setSpill(p.sky.night ? 0.9 : 0);
+    this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity, new THREE.Color(p.leaves[0]).multiplyScalar(p.leaves[1]));
+    this.trees.setSpill(p.sky.night ? 2.8 : 0);
     this.venueShadow.setSun(this.lighting.sunDirection);
     this.lighting.followFocus(this.shadowFocus, true);
   }
@@ -183,10 +183,8 @@ export class Environment {
     this.lighting.setQuality(profile);
     this.floodShadow.setQuality(profile);
     const level = profile.props ?? 1;
-    this.trees.setCount([0.35, 0.7, 1, 1][Math.min(3, level)]);
-    // Leaf cards are double-sided on every tier (a crown is a shell of small
-    // cards; culling their backs would leave it half empty). From High up the
-    // cut-out is alpha to coverage; below that a plain alpha test.
+    this.trees.setLevel(level);
+    // From High up the leaves' edge is alpha to coverage; below, an alpha test.
     const leaves = this.trees.mesh.material, full = level >= 2;
     if (leaves.alphaToCoverage !== full) {
       leaves.alphaToCoverage = full;
@@ -226,6 +224,7 @@ export class Environment {
     if (camera && !stadium) this.clearView(camera);
     if (stadium) this.stadium.update(state, dt, menu, camera);
     this.sky.update(dt);
+    this.trees.update(this.time);
     this.horizon.update(this.time, this.lampGlow.visible);
     this.venueShadow.use(!stadium && !this.lighting.preset.sky.night, this.facility);
     const wind = 0.6 + 0.4 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.13 + 1.7);
