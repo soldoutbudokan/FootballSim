@@ -55,6 +55,9 @@ const POSES = {
   },
 };
 export const FIGURE_POSES = Object.keys(POSES);
+// Width, height and depth: a few men of different builds.
+export const FIGURE_BUILDS = [[1.06, 1, 1.1], [0.98, 1.02, 0.98], [1.12, 0.99, 1.22], [1, 0.97, 1.04], [1.02, 1.04, 1.02]];
+const HEADSETS = new Set(['clipboard', 'handsOnHips']);
 
 function capGeometry(far = false) {
   // A crown over the top of the head and a bill out in front, in the head's frame.
@@ -66,15 +69,75 @@ function capGeometry(far = false) {
   return [crown, bill];
 }
 
+// Ears, in the face's frame (faceFrame): only a helmet hides that a head has none. Two
+// flat shells, the rim thicker than the hollow inside it.
+function earGeometry(far = false) {
+  return [1, -1].map(side => {
+    const g = new THREE.SphereGeometry(1, far ? 6 : 12, far ? 5 : 9), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), round = Math.hypot(y, z), hollow = x * side > 0 ? 0.75 * Math.exp(-((round / 0.5) ** 2)) : 0;
+      // Narrower at the lobe, its top leaning back and out.
+      p.setXYZ(i, side * (0.079 + 0.006 * (Math.abs(x) - hollow) * Math.sign(x * side) + 0.006 * Math.max(0, y) + 0.005 * Math.max(0, -z)), 0.033 * y, -0.008 + (y < 0 ? 0.0165 + 0.005 * (1 + y) : 0.0215) * z - 0.008 * y);
+    }
+    return g;
+  });
+}
+
+// A coach's headset: a band over the cap, a cup on each ear, a microphone.
+function headsetGeometry() {
+  const arc = Array.from({ length: 9 }, (_, i) => { const t = i / 8 * Math.PI; return new THREE.Vector3(Math.cos(t) * 0.099, 0.004 + Math.sin(t) * 0.154, -0.012); });
+  const band = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arc), 18, 0.0055, 5).scale(1, 1, 2).translate(0, 0, 0.012);
+  const cups = [1, -1].map(side => new THREE.CylinderGeometry(0.03, 0.026, 0.02, 14).rotateZ(-side * Math.PI / 2).translate(side * 0.096, 0, -0.01));
+  const boom = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0.102, -0.012, 0], [0.095, -0.042, 0.045], [0.062, -0.056, 0.082], [0.026, -0.052, 0.1]].map(v => new THREE.Vector3(...v))), 10, 0.003, 5);
+  const tip = new THREE.SphereGeometry(0.0085, 8, 6).translate(0.022, -0.052, 0.101);
+  return [band, ...cups, boom, tip];
+}
+
+// From the measures of face.js and geometry.js's face to the head's frame, as the rig places it.
+const faceFrame = rig => new THREE.Matrix4().makeTranslation(0, HELMET_CENTRE - 0.052, 0.022).scale(new THREE.Vector3(rig.headSize, rig.headSize, rig.headSize)).premultiply(rig.head.matrixWorld);
+
+const bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2)), ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// What multiplies the skin's colour at (x, y, z) of a bare head, face.js's
+// measures: cropped hair below the cap, brows, lips, a day's beard, blood in
+// the cheeks and the nose, shade under the bill and in the sockets.
+function headPaint(x, y, z, out) {
+  const ax = Math.abs(x);
+  out.setRGB(1, 1, 1);
+  const mix = (r, g, b, k) => out.setRGB(out.r * (1 + (r - 1) * k), out.g * (1 + (g - 1) * k), out.b * (1 + (b - 1) * k));
+  if (z > -0.01) {
+    mix(1.0, 0.62, 0.55, 0.5 * bump(ax, 0.042, 0.018) * bump(y, -0.006, 0.02) + 0.45 * bump(ax, 0, 0.013) * bump(y, -0.014, 0.014));
+    mix(0.5, 0.36, 0.34, 0.8 * bump(ax, 0.031, 0.019) * bump(y, 0.022, 0.011));
+    mix(0.2, 0.15, 0.13, Math.min(1, 1.25 * ramp(0.009, 0.016, ax) * ramp(0.056, 0.046, ax) * bump(y, 0.0395 - 6 * (ax - 0.034) ** 2, 0.0042)));
+    mix(0.78, 0.42, 0.42, ramp(0.027, 0.02, ax) * bump(y, -0.0487, 0.0085));
+    mix(0.25, 0.15, 0.15, ramp(0.028, 0.022, ax) * bump(y, -0.0487, 0.0016));
+    const jaw = Math.max(ramp(-0.024 - 0.7 * Math.max(0, 0.06 - ax), -0.05 - 0.4 * Math.max(0, 0.055 - ax), y) * (1 - ramp(0.028, 0.021, ax) * bump(y, -0.053, 0.011)), ramp(0.03, 0.022, ax) * bump(y, -0.0335, 0.005));
+    mix(0.55, 0.5, 0.5, 0.75 * jaw);
+    mix(0.62, 0.58, 0.6, ramp(0.03, 0.05, y));   // under the bill
+  }
+  // Hair round the back and down to the sideburns, short at the neck.
+  const line = -0.052 + 0.035 * ramp(-0.075, -0.03, z) + 0.058 * ramp(-0.012, 0.022, z);
+  mix(0.17, 0.14, 0.13, ramp(0.03, 0.012, z) * ramp(line - 0.008, line + 0.012, y));
+  // The neck in the shade of the jaw.
+  mix(0.6, 0.55, 0.55, 0.8 * bump(y, -0.112, 0.022) * ramp(-0.03, 0.02, z));
+  return out;
+}
+
+// One plain piece's own shading, a colour per vertex.
+function evenly(geometry, value = 1) {
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(value), 3));
+  return geometry;
+}
+
 const baked = new Map();
 
 // One person in `pose` (a FIGURE_POSES name), standing at the origin and
 // facing +Z, feet on the ground: { shirt, trousers, skin, shoes, cap, dark,
-// white, sheet }, each a geometry (position, normal) or null. `dark` and
-// `white` are his brows, eyes and mouth; `sheet` the play sheet he reads.
+// white, sheet }, each a geometry (position, normal, and color: its own
+// shading, which multiplies the piece's colour) or null. `dark` and `white`
+// are his eyes, his belt and a coach's headset; `sheet` the play sheet he reads.
 // `proxy` (not enumerable) is his shadow caster (see proxyGeometry). `far`:
 // for people no camera comes near, the reduced face without its eyes and
-// mouth and a coarser cap, about 2,700 triangles instead of 3,900. Baked
+// mouth and a coarser cap, about 2,800 triangles instead of 4,600. Baked
 // once per pose and shared.
 export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   const key = pose + (far ? ':far' : '');
@@ -105,12 +168,26 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
     // The whites of the eyes are a grey, shaded under the lid.
     return top > 0.3 || (top > 0.06 && Math.min(r, gr, b) > 0.6 * top) ? 'white' : 'dark';
   };
-  const neck = rig.world.neck.y;
+  const neck = rig.world.neck.y, toFace = faceFrame(rig).invert(), shading = g.attributes.athSurface, chest = new THREE.Matrix4().copy(rig.chest.matrixWorld).invert();
+  const own = new THREE.Color();
   for (let i = 0; i < g.index.count; i += 3) {
     const tri = [g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)], kind = kindOf(tri[0]), list = kinds[kind];
-    for (const v of tri) { skinVertex(g, squad.bones.data, v, _c); skinNormal(g, squad.bones.data, v, _n); list.push(_c.x, _c.y, _c.z, _n.x, _n.y, _n.z); }
+    for (const v of tri) {
+      skinVertex(g, squad.bones.data, v, _c); skinNormal(g, squad.bones.data, v, _n);
+      const shade = 0.45 + 0.55 * shading.getW(v);
+      own.setRGB(shade, shade, shade);
+      if (kind === 'skin' && _c.y > neck - 0.05) {
+        _hand.copy(_c).applyMatrix4(toFace);
+        headPaint(_hand.x, _hand.y, _hand.z, own).multiplyScalar(0.8 + 0.2 * shading.getW(v));
+      } else if (kind === 'shirt') {
+        // The placket down from the collar, and the shade the arms and the chest throw on the belly.
+        _hand.copy(_c).applyMatrix4(chest);
+        if (_hand.z > 0.05) own.multiplyScalar(1 - 0.3 * bump(_hand.x, 0, 0.012) * ramp(-0.02, 0.06, _hand.y));
+      }
+      list.push(_c.x, _c.y, _c.z, _n.x, _n.y, _n.z, own.r, own.g, own.b);
+    }
     // A far face is a smooth one: its eyes and mouth would be a pixel.
-    if (far && (kind === 'dark' || kind === 'white') && _c.y > neck) list.length -= 18;
+    if (far && (kind === 'dark' || kind === 'white') && _c.y > neck) list.length -= 27;
   }
   const out = {};
   for (const [kind, positions] of Object.entries(kinds)) {
@@ -119,14 +196,16 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
     out[kind] = weld(positions);
   }
   const head = rig.head.matrixWorld;
-  out.cap = merge(capGeometry(far).map(part => part.applyMatrix4(head)));
+  out.cap = evenly(merge(capGeometry(far).map(part => part.applyMatrix4(head))));
+  out.skin = join(out.skin, evenly(merge(earGeometry(far).map(part => part.applyMatrix4(faceFrame(rig)))), 0.8));
+  if (HEADSETS.has(pose) && !far) out.dark = join(out.dark, evenly(merge(headsetGeometry().map(part => part.applyMatrix4(faceFrame(rig))))));
   // Not one of the pieces to draw: whoever lays out the pieces does not meet it.
   Object.defineProperty(out, 'proxy', { value: proxyGeometry(rig), enumerable: false });
   if (pose === 'clipboard') {
     const sheet = new THREE.BoxGeometry(0.2, 0.012, 0.27);
-    _hand.copy(rig.world.palms[0]).addScaledVector(rig.world.palmNormals[0], 0.02);
+    _hand.copy(rig.world.palms[0]).addScaledVector(rig.world.palmNormals[0], 0.045).add(_w.set(0, 0.06, 0));
     sheet.applyMatrix4(new THREE.Matrix4().compose(_hand.add(_pole.set(0.02, 0.03, 0.02)), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.75, 0.25, 0)), new THREE.Vector3(1, 1, 1)));
-    out.sheet = sheet;
+    out.sheet = evenly(sheet);
   } else out.sheet = null;
 
   for (const x of [...Object.values(low), ...Object.values(full)]) x.dispose();
@@ -236,12 +315,15 @@ const _m = new THREE.Matrix4(), _m3 = new THREE.Matrix3(), _bind = new THREE.Mat
 // body and helmet carry position, normal, uv, color (what is painted on the
 // vertex times its baked occlusion), surface (roughness, metalness) and
 // open (0: as painted, 1 skin, 2 glove, 3 cleat); helmet is null when he has
-// none about him. The caller disposes `low` (createGeometries({ low: true })).
-export function bakeSubstitute(name, low) {
+// none about him. The caller disposes `parts`, the reduced body's
+// (createGeometries({ low: true })) or, with `full`, the full one's, for men
+// close to the camera.
+export function bakeSubstitute(name, parts, full = false) {
   const { helmet = 'worn', pose: strike } = SUBSTITUTES[name];
-  const squad = new Squad(new THREE.Scene(), 1, {});
+  const squad = new Squad(new THREE.Scene(), 1, {}, { lod: !full });
   const look = { skin: OPEN.skin, glove: OPEN.glove, cleat: OPEN.cleat, cage: name.length % 2 === 0, face: name.length };
-  const rig = new Rig(squad, { id: 'sub-' + name, role: 'te', team: 'offense', number: 0, look }, 0, null, CELLS, low);
+  const rig = new Rig(squad, { id: 'sub-' + name, role: 'te', team: 'offense', number: 0, look }, 0, full ? parts : null, CELLS, full ? null : parts);
+  const bodies = full ? 'body' : 'bodyLow', helmets = full ? 'helmet' : 'helmetLow';
   const p = new Pose(), d = rig.dims;
   p.pelvis.set(0, d.hipY - 0.006, 0);
   p.feet[0].set(0.15, d.ankle, 0.02); p.feet[1].set(-0.15, d.ankle, -0.02);
@@ -278,13 +360,14 @@ export function bakeSubstitute(name, low) {
     out.setIndex(g.index);
     return out;
   };
-  let body = freeze(squad.builders.bodyLow.build()), shell = null;
-  if (helmet === 'worn') shell = freeze(squad.builders.helmetLow.build());
+  let body = freeze(squad.builders[bodies].build()), shell = null;
+  if (helmet === 'worn') shell = freeze(squad.builders[helmets].build());
   else {
     // A knitted cap or a club cap on his head, and the helmet hanging from
     // his fist by its facemask, open side in.
-    const [crown, bill] = capGeometry(true);
+    const [crown, bill] = capGeometry(!full);
     body = addPlain(body, name === 'seated' ? [crown] : [crown, bill], rig.head.matrixWorld);
+    body = addPlain(body, earGeometry(!full), faceFrame(rig), true);
     if (helmet === 'hand') {
       _bind.copy(rig.bindInverse[BONE_HEAD]);
       _hand.copy(rig.world.palms[0]).addScaledVector(rig.world.fingerDirs[0], 0.06);
@@ -292,7 +375,7 @@ export function bakeSubstitute(name, low) {
       // From the helmet's centre in the head's frame to under the hand.
       const place = new THREE.Matrix4().makeTranslation(_hand.x + 0.03, _hand.y - 0.13, _hand.z - 0.02).multiply(_m)
         .multiply(new THREE.Matrix4().makeTranslation(0, -HELMET_CENTRE, 0)).multiply(_bind);
-      shell = freeze(squad.builders.helmetLow.build(), place);
+      shell = freeze(squad.builders[helmets].build(), place);
     }
   }
   const proxy = proxyGeometry(rig);
@@ -300,10 +383,10 @@ export function bakeSubstitute(name, low) {
   return { body, helmet: shell, proxy };
 }
 
-// Adds plain navy pieces (white in the atlas) to a frozen body.
-function addPlain(body, pieces, matrix) {
+// Adds plain pieces (white in the atlas) to a frozen body: navy, or his own skin's colour.
+function addPlain(body, pieces, matrix, skin = false) {
   const lists = { position: [...body.attributes.position.array], normal: [...body.attributes.normal.array], uv: [...body.attributes.uv.array], color: [...body.attributes.color.array], surface: [...body.attributes.surface.array], open: [...body.attributes.open.array] };
-  const index = [...body.index.array], navy = new THREE.Color('#16294a');
+  const index = [...body.index.array], own = skin ? new THREE.Color(0.8, 0.8, 0.8) : new THREE.Color('#16294a');
   _m3.setFromMatrix4(matrix);
   for (const piece of pieces) {
     piece.computeVertexNormals();
@@ -311,7 +394,7 @@ function addPlain(body, pieces, matrix) {
     for (let i = 0; i < p.count; i++) {
       _c.fromBufferAttribute(p, i).applyMatrix4(matrix); _n.fromBufferAttribute(n, i).applyMatrix3(_m3).normalize();
       lists.position.push(_c.x, _c.y, _c.z); lists.normal.push(_n.x, _n.y, _n.z);
-      lists.uv.push(...CELLS.white); lists.color.push(navy.r, navy.g, navy.b); lists.surface.push(0.9, 0); lists.open.push(0);
+      lists.uv.push(...CELLS.white); lists.color.push(own.r, own.g, own.b); lists.surface.push(skin ? 0.6 : 0.9, 0); lists.open.push(skin ? 1 : 0);
     }
     for (let i = 0; i < piece.index.count; i++) index.push(base + piece.index.getX(i));
     piece.dispose();
@@ -387,22 +470,33 @@ function skinNormal(geometry, bones, i, out) {
   return out.normalize();
 }
 
-// Indexed geometry from a triangle soup (position and normal per corner),
-// with coincident corners merged and their normals averaged.
+// Indexed geometry from a triangle soup (position, normal and colour per
+// corner), with coincident corners merged and their normals averaged.
 function weld(soup) {
-  const index = [], positions = [], normals = [], seen = new Map();
-  for (let i = 0; i < soup.length; i += 6) {
+  const index = [], positions = [], normals = [], colors = [], seen = new Map();
+  for (let i = 0; i < soup.length; i += 9) {
     const key = Math.round(soup[i] * 2e4) + ',' + Math.round(soup[i + 1] * 2e4) + ',' + Math.round(soup[i + 2] * 2e4);
     let at = seen.get(key);
-    if (at === undefined) { at = positions.length / 3; seen.set(key, at); positions.push(soup[i], soup[i + 1], soup[i + 2]); normals.push(0, 0, 0); }
+    if (at === undefined) { at = positions.length / 3; seen.set(key, at); positions.push(soup[i], soup[i + 1], soup[i + 2]); normals.push(0, 0, 0); colors.push(soup[i + 6], soup[i + 7], soup[i + 8]); }
     for (let k = 0; k < 3; k++) normals[at * 3 + k] += soup[i + 3 + k];
     index.push(at);
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   out.setIndex(index);
   out.normalizeNormals();
+  return out;
+}
+
+// Two finished pieces as one.
+function join(a, b) {
+  if (!a || !b) return a || b;
+  const out = new THREE.BufferGeometry(), base = a.attributes.position.count;
+  for (const name of ['position', 'normal', 'color']) out.setAttribute(name, new THREE.Float32BufferAttribute([...a.attributes[name].array, ...b.attributes[name].array], 3));
+  out.setIndex([...a.index.array, ...[...b.index.array].map(i => i + base)]);
+  a.dispose(); b.dispose();
   return out;
 }
 

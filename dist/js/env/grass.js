@@ -115,6 +115,7 @@ const FRAGMENT_PARS = /* glsl */`
 uniform vec3 tuftColor;
 uniform vec3 tuftPaint;
 uniform vec3 tuftSpecTint;
+uniform vec3 tuftRaked;
 uniform float tuftStripe;
 varying float vTuftShade;
 varying float vTuftHeight;
@@ -149,7 +150,9 @@ float h = tuftOffset.z * fade;
 float c = cos(tuftOffset.w), s = sin(tuftOffset.w);
 vec2 across = vec2(c, s) * position.x;
 float sway = sin(tuftTime * 2.1 + site.x * 0.41 + site.y * 0.29 + tuftShade * 9.0) * tuftWind * position.y * position.y;
-vec3 transformed = vec3(site.x + across.x + sway * 0.06, position.y * h, site.y + across.y + sway * 0.03);
+// Each card leans its own way, some nearly down: a lawn, not rows of fences.
+float lean = (fract(tuftShade * 57.31 + tuftOffset.w * 3.7) - 0.5) * 2.2 * h * position.y;
+vec3 transformed = vec3(site.x + across.x - s * lean + sway * 0.06, position.y * h, site.y + across.y + c * lean + sway * 0.03);
 vTuftShade = tuftShade;
 vTuftAcross = vec2(c, s);
 vTuftHeight = position.y;
@@ -158,6 +161,7 @@ vTuftField = vec3(local + vec2(across.x + sway * 0.06, -across.y - sway * 0.03),
 
 export class GrassTufts {
   constructor(scene, turfUniforms) {
+    this.turf = turfUniforms;
     const random = makeRandom(1337);
     // Two crossed cards per tuft, each card 4 vertices.
     const base = [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]];
@@ -167,7 +171,9 @@ export class GrassTufts {
     const shades = new Float32Array(MAX_TUFTS * 8);
     const index = new Uint32Array(MAX_TUFTS * 12);
     for (let t = 0; t < MAX_TUFTS; t++) {
-      const x = random() * TILE, z = random() * TILE;
+      // Evenly spread however many are drawn (the R2 sequence), with a little
+      // jitter: at random they would leave bald spots.
+      const x = ((t * 0.7548776662 + random() * 0.0025) % 1) * TILE, z = ((t * 0.5698402910 + random() * 0.0025) % 1) * TILE;
       // Blades 1.4-2.7 in tall, some lying over: a mown field, not a meadow.
       const height = 0.038 + random() * 0.036, width = 0.2 + random() * 0.12, yaw = random() * Math.PI * 2;
       const shade = random();
@@ -204,10 +210,11 @@ export class GrassTufts {
       tuftColor: turfUniforms.turfColor,
       tuftPaint: turfUniforms.turfPaint,
       tuftSpecTint: turfUniforms.turfSpecTint,
+      tuftRaked: turfUniforms.turfRaked,
       tuftNumbers: turfUniforms.turfNumbers,
     };
     const material = new THREE.MeshStandardMaterial({
-      map: tuftTexture(), roughness: 0.95, metalness: 0, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide,
+      map: tuftTexture(), roughness: 0.84, metalness: 0, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide,
       // The blades are tested against depth but do not write it: thousands of
       // thin cards in the depth buffer would read as solid clutter to the
       // ambient-occlusion pass and turn black. Drawn after everything opaque
@@ -223,7 +230,7 @@ export class GrassTufts {
       // of it: across its card by what the texture says, and off the card's face.
       const fragment = replaceOnce(shader.fragmentShader, '#include <normal_fragment_begin>', /* glsl */`
         float faceDirection = 1.0;
-        vec3 tuftUp = vec3(0.0, 1.0, 0.0) + vec3(vTuftAcross.x, 0.0, vTuftAcross.y) * ((tuft.g - 0.5) * 2.4) + vec3(-vTuftAcross.y, 0.0, vTuftAcross.x) * ((tuft.b - 0.5) * 0.9);
+        vec3 tuftUp = vec3(0.0, 1.0, 0.0) + tuftRaked + vec3(vTuftAcross.x, 0.0, vTuftAcross.y) * ((tuft.g - 0.5) * 1.5) + vec3(-vTuftAcross.y, 0.0, vTuftAcross.x) * ((tuft.b - 0.5) * 0.7);
         vec3 normal = normalize((viewMatrix * vec4(tuftUp, 0.0)).xyz);
         vec3 nonPerturbedNormal = normal;`);
       // The blades' sheen is the turf's: tinted by the canopy, neutral on paint.
@@ -236,9 +243,9 @@ export class GrassTufts {
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
-        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.84 + 0.3 * vTuftShade) * (0.22 + 1.6 * tuft.r);
+        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.92 + 0.14 * vTuftShade) * (0.36 + 1.36 * tuft.r);
         // Blade by blade from blue-green to straw; the thatch at the roots is brown.
-        tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.26, 1.07, 0.78), tuft.b * tuft.b + 0.25 * vTuftShade);
+        tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.26, 1.07, 0.78), tuft.b * tuft.b + 0.12 * vTuftShade);
         tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), smoothstep(0.0, 0.4, vTuftHeight));
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
@@ -249,7 +256,7 @@ export class GrassTufts {
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v5';
+    material.customProgramCacheKey = () => 'grass-tufts-v6';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
@@ -267,6 +274,8 @@ export class GrassTufts {
     this.mesh.geometry.setDrawRange(0, n * 12);
     this.mesh.visible = n > 0;
     this.enabled = n > 0;
+    // The turf darkens under them as far as there are enough to cover it.
+    this.turf.turfBlades.value = Math.min(1, n / 20000);
   }
 
   setVenue(stadium) {

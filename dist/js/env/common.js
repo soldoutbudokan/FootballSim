@@ -207,7 +207,7 @@ export function mergeGeometries(parts, withColor = false) {
   const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   let vo = 0, io = 0;
   for (const part of parts) {
-    const g = part.geometry, pos = g.attributes.position, nor = g.attributes.normal, tex = g.attributes.uv;
+    const g = part.geometry, pos = g.attributes.position, nor = g.attributes.normal, tex = g.attributes.uv, own = part.shaded ? g.attributes.color : null;
     tmp.nm.getNormalMatrix(part.matrix);
     for (let i = 0; i < pos.count; i++) {
       const o3 = (vo + i) * 3;
@@ -221,6 +221,7 @@ export function mergeGeometries(parts, withColor = false) {
       if (color) {
         const c = part.color || WHITE;
         color[o3] = c.r; color[o3 + 1] = c.g; color[o3 + 2] = c.b;
+        if (own) { color[o3] *= own.getX(i); color[o3 + 1] *= own.getY(i); color[o3 + 2] *= own.getZ(i); }
       }
       if (paint) paint.set(part.paint, (vo + i) * 4);
     }
@@ -276,10 +277,11 @@ export class StaticBatch {
     return this;
   }
 
-  add(material, geometry, matrix, color = null) {
+  // `shaded`: the geometry's own vertex colours multiply the part's.
+  add(material, geometry, matrix, color = null, shaded = false) {
     if (!this.groups.has(material)) this.groups.set(material, []);
     const world = this.frame ? this.frame.clone().multiply(matrix) : matrix.clone();
-    this.groups.get(material).push({ geometry, matrix: world, color });
+    this.groups.get(material).push({ geometry, matrix: world, color, shaded });
     return this;
   }
 
@@ -359,7 +361,7 @@ export class StaticBatch {
     for (const [material, parts] of this.groups) for (const part of parts) {
       const key = region(tmp.p.setFromMatrixPosition(part.matrix));
       if (!clusters.has(key)) clusters.set(key, new StaticBatch(this.name));
-      clusters.get(key).add(material, part.geometry, part.matrix, part.color);
+      clusters.get(key).add(material, part.geometry, part.matrix, part.color, part.shaded);
     }
     this.groups.clear();
     return [...clusters.values()].flatMap(cluster => cluster.build(parent, options));

@@ -70,47 +70,62 @@ export function palette(side = THREE.FrontSide) {
 // ---------------------------------------------------------------------------
 // Team building
 
-function interiorTexture() {
-  const random = makeRandom(9071);
-  return canvasTexture(1024, 256, (c, w, h) => {
-    // Two floors seen through the glass: a dim interior, ceiling light strips,
-    // partitions and a few brighter rooms. Upper floor is y 0..0.47, lower 0.53..1.
-    c.fillStyle = '#000000';
-    c.fillRect(0, 0, w, h);
-    for (const [y0, y1] of [[0.02, 0.45], [0.55, 0.98]]) {
-      const top = y0 * h, height = (y1 - y0) * h;
-      const back = c.createLinearGradient(0, top, 0, top + height);
-      back.addColorStop(0, '#3a3a36');
-      back.addColorStop(0.5, '#1d1e1d');
-      back.addColorStop(1, '#0c0d0d');
-      c.fillStyle = back;
-      c.fillRect(0, top, w, height);
-      for (let x = 0; x < w; x += 40 + random() * 50) {
-        const roomW = 30 + random() * 60, bright = random();
-        if (bright > 0.55) {
-          c.fillStyle = `rgba(255, 238, 210, ${0.12 + 0.18 * bright})`;
-          c.fillRect(x, top, roomW, height);
-        }
-        c.fillStyle = '#060606';
-        c.fillRect(x, top + height * 0.15, 2, height * 0.85);
+// Zinc cladding: sheets 2.4 by 0.8 yd laid like bricks, no two weathered
+// quite alike, with a lit lower edge and a shaded joint. One tile is two
+// sheets across and four courses up.
+const CLADDING = { width: 4.8, height: 3.2 };
+function panelTexture() {
+  const random = makeRandom(2203);
+  return canvasTexture(512, 512, (c, w, h) => {
+    for (let row = 0; row < 4; row++) {
+      for (let k = -1; k < 2; k++) {
+        const x = (k + (row % 2) * 0.5) * w / 2, y = row * h / 4, tone = 168 + ((row * 37 + (k + 2) % 2 * 61) % 5 - 2) * 7;
+        const sheet = c.createLinearGradient(0, y, 0, y + h / 4);
+        sheet.addColorStop(0, `rgb(${tone + 6}, ${tone + 9}, ${tone + 11})`);
+        sheet.addColorStop(1, `rgb(${tone - 5}, ${tone - 1}, ${tone + 3})`);
+        c.fillStyle = sheet;
+        c.fillRect(x, y, w / 2, h / 4);
+        c.fillStyle = 'rgba(255,255,255,0.3)'; c.fillRect(x, y, w / 2, 2);
+        c.fillStyle = 'rgba(24,28,32,0.75)'; c.fillRect(x, y + h / 4 - 3, w / 2, 3); c.fillRect(x, y, 3, h / 4);
       }
-      c.fillStyle = 'rgba(255, 250, 238, 0.85)';
-      for (let x = 4; x < w; x += 22) c.fillRect(x, top + 3, 14, 2);
-      // Silhouettes of furniture / equipment near the floor.
-      c.fillStyle = '#050505';
-      for (let x = 0; x < w; x += 12 + random() * 30) c.fillRect(x, top + height * (0.72 + random() * 0.1), 6 + random() * 14, height);
+    }
+    // Rain has run down it.
+    for (let i = 0; i < 90; i++) {
+      c.fillStyle = `rgba(${random() < 0.5 ? '40,46,50' : '235,238,240'},${0.02 + random() * 0.04})`;
+      c.fillRect(random() * w, random() * h, 1 + random() * 5, h * (0.1 + random() * 0.4));
     }
   });
 }
+// A box whose sides carry the cladding at its own size.
+function cladBox(w, h, d) {
+  const box = new THREE.BoxGeometry(w, h, d), { position, normal, uv } = box.attributes;
+  for (let i = 0; i < uv.count; i++) {
+    const across = Math.abs(normal.getX(i)) > 0.5 ? position.getZ(i) : position.getX(i);
+    uv.setXY(i, across / CLADDING.width, (position.getY(i) + h / 2) / CLADDING.height);
+  }
+  return box;
+}
 
-function panelTexture() {
-  return canvasTexture(256, 256, (c, w, h) => {
-    c.fillStyle = '#7d848a';
-    c.fillRect(0, 0, w, h);
-    c.fillStyle = '#5d646a';
-    for (let x = 0; x < w; x += 64) c.fillRect(x, 0, 3, h);
-    for (let y = 0; y < h; y += 128) c.fillRect(0, y, w, 2);
-  });
+// Light washing down a wall from lamps under its parapet: `lamps` of them
+// side by side, each a bright scallop that spreads and fades.
+function washTexture(lamps) {
+  const w = 256, h = 256, data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const down = 1 - (y + 0.5) / h;
+      let light = 0;
+      for (let k = 0; k < lamps; k++) {
+        const across = ((x + 0.5) / w - (k + 0.5) / lamps) * lamps, spread = 0.07 + 0.62 * Math.sqrt(down);
+        light += Math.exp(-((across / spread) ** 2)) * Math.exp(-down * 2.6) * Math.min(1, down / 0.03) * 0.11 / spread;
+      }
+      const o = (y * w + x) * 4, v = Math.round(255 * Math.min(1, light * 1.9));
+      data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 // The tower's sign: the club's mark and name over the building's own.
@@ -131,17 +146,14 @@ function signTexture() {
   return letteredTexture(canvasTexture(1024, 256, draw), draw);
 }
 
-export function buildTeamBuilding(parent, shadows) {
+// `glass` is the curtain wall's material (env/glass.js).
+export function buildTeamBuilding(parent, shadows, glass = standard('#1b242c', 0.1, 0.6)) {
   const B = LAYOUT.building;
   const batch = new StaticBatch('team-building', palette);
   const dark = materials.darkMetal(), concrete = materials.concrete(), silver = materials.silver();
-  const panel = new THREE.MeshStandardMaterial({ color: '#5d656d', roughness: 0.5, metalness: 0.45, map: panelTexture() });
+  const panel = new THREE.MeshStandardMaterial({ color: '#a9afb2', roughness: 0.55, metalness: 0.25, map: panelTexture() });
   panel.map.wrapS = panel.map.wrapT = THREE.RepeatWrapping;
   const roof = standard('#5a5f63', 0.85, 0.1);
-  const glass = new THREE.MeshStandardMaterial({
-    color: '#aebdc7', roughness: 0.05, metalness: 0.9,
-    emissive: '#ffffff', emissiveMap: interiorTexture(), emissiveIntensity: 0.05,
-  });
   // Scene z: the facade faces north (-z) toward the fields.
   const front = sceneZ(B.front), back = sceneZ(B.back), depth = back - front;
   const width = B.east - B.west, cx = (B.west + B.east) / 2, cz = (front + back) / 2;
@@ -149,16 +161,16 @@ export function buildTeamBuilding(parent, shadows) {
   // Core volume behind the glass (dark), with the stair / lobby tower at the west end.
   batch.block(dark, cx, 0, cz + 0.6, width, B.height, depth - 1.2);
   const towerW = 11;
-  batch.block(panel, B.west + towerW / 2, 0, cz, towerW, B.height + 2.2, depth + 0.4);
+  const clad = (x, w, h, d) => batch.place(panel, cladBox(w, h, d), x, h / 2, cz);
+  clad(B.west + towerW / 2, towerW, B.height + 2.2, depth + 0.4);
   // Glass curtain wall on the field side, split by a dark floor band.
   const glassX0 = B.west + towerW, glassW = B.east - glassX0 - 3;
   const glassGeometry = new THREE.PlaneGeometry(glassW, B.height - 0.5);
-  glassGeometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2 === 0) a[i] = v * 2; });
-  glass.emissiveMap.wrapS = THREE.RepeatWrapping;
   const glassMesh = new THREE.Mesh(glassGeometry, glass);
   glassMesh.rotation.y = Math.PI;
   glassMesh.position.set(glassX0 + glassW / 2, (B.height - 0.5) / 2 + 0.15, front - 0.02);
-  glassMesh.receiveShadow = true;
+  glassMesh.receiveShadow = false;
+  glassMesh.name = 'team-building';
   parent.add(glassMesh);
   batch.block(dark, glassX0 + glassW / 2, 4.35, front - 0.12, glassW, 0.55, 0.3);
   // Vertical mullions every ~1.6 yd.
@@ -168,7 +180,7 @@ export function buildTeamBuilding(parent, shadows) {
   }
   for (const y of [0.9, 3.4, 5.4, 8.1]) batch.block(silver, glassX0 + glassW / 2, y, front - 0.09, glassW, 0.06, 0.12);
   // East end: solid panel block.
-  batch.block(panel, B.east - 1.5, 0, cz, 3, B.height + 0.4, depth + 0.2);
+  clad(B.east - 1.5, 3, B.height + 0.4, depth + 0.2);
   // Wide roof overhang with a silver fascia and slim columns.
   const roofFront = front - B.overhang;
   batch.block(roof, cx + 1, B.height, (roofFront + back) / 2, width + 4, 0.45, back - roofFront + 0.5);
@@ -180,7 +192,6 @@ export function buildTeamBuilding(parent, shadows) {
   }
   // Rooftop mechanical units.
   for (const [x, w] of [[-20, 6], [-4, 4], [12, 7]]) batch.block(standard('#8a8f93', 0.7, 0.3), x, B.height + 0.45, cz + 3, w, 1.6, 4);
-  // Entrance: doors and a concrete apron / walkway toward the fields.
   // Entrance: glass doors in a dark frame under a canopy.
   batch.block(standard('#1c242c', 0.35, 0.6), 2, 0, front - 0.1, 6.3, 3.15, 0.12);
   for (const x of [-0.6, 1.0, 3.0, 4.6]) batch.block(glass, x, 0.05, front - 0.18, 1.5, 2.9, 0.04);
@@ -189,14 +200,30 @@ export function buildTeamBuilding(parent, shadows) {
   batch.block(concrete, 2, -0.035, front - 8.5, 4, 0.1, 6);
   batch.build(parent, { castShadow: true, receiveShadow: true });
 
+  // The letters stand off the wall and light up as the day goes.
+  const letters = signTexture();
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 2.4), new THREE.MeshStandardMaterial({
-    map: signTexture(), transparent: true, roughness: 0.4, metalness: 0.7, color: '#ffffff',
+    map: letters, transparent: true, depthWrite: false, roughness: 0.4, metalness: 0.2, color: '#ffffff', emissive: '#f3f6ff', emissiveMap: letters, emissiveIntensity: 0,
   }));
   sign.rotation.y = Math.PI;
-  sign.position.set(B.west + towerW / 2, B.height - 0.6, front - 0.23);
+  sign.position.set(B.west + towerW / 2, B.height - 3.1, front - 0.27);
   parent.add(sign);
+  const wash = new THREE.Mesh(new THREE.PlaneGeometry(towerW, B.height - 0.1), new THREE.MeshBasicMaterial({
+    map: washTexture(4), color: '#ffe2ba', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0,
+  }));
+  wash.rotation.y = Math.PI;
+  wash.position.set(B.west + towerW / 2, (B.height - 0.1) / 2, front - 0.23);
+  sign.renderOrder = 1;
+  parent.add(wash);
   shadows.add(cx, front - 1.0, width + 2, 3.0, { strength: 0.55 });
-  return { glass };
+  // `lamps`: 0 by day, 1 at night.
+  const setLamps = lamps => {
+    sign.material.emissiveIntensity = 0.12 + 1.5 * lamps;
+    wash.material.opacity = 0.5 * lamps;
+    wash.visible = lamps > 0;
+  };
+  setLamps(0);
+  return { glass, setLamps };
 }
 
 // ---------------------------------------------------------------------------

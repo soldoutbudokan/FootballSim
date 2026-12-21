@@ -117,7 +117,7 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
-    fogDensity: 0.00035,
+    fogDensity: 0.0002,
     grade: { ...PRESETS.sunset.grade, contrast: 1.26, local: 0.2, key: 0.085, ghost: 0.04 },
     // The sunlit upper deck throws a little warm light into the shade.
     air: { sun: 0.0004, lamp: 0.0007 },

@@ -5,6 +5,7 @@ import { buildFence, buildFieldhouse, buildFilmTower, buildLampGlow, buildLightP
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_CENTER, GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, terrainHeight } from './env/landscape.js';
 import { buildTrees } from './env/trees.js';
+import { curtainWall, setGlassLight } from './env/glass.js';
 import { SkyDome } from './env/sky.js';
 import { VenueShadow } from './env/venueshadow.js';
 import { Lighting } from './env/lighting.js';
@@ -63,7 +64,7 @@ export class Environment {
     }
     own.build(this.root);
 
-    this.building = buildTeamBuilding(F, shadows);
+    this.building = buildTeamBuilding(F, shadows, curtainWall(this.sky));
     buildFence(F);
     const poles = buildLightPoles(F, shadows);
     this.lampLens = poles.lens;
@@ -101,14 +102,7 @@ export class Environment {
     this.shadowFocus = new THREE.Vector3(0, 0, -30);
     this.shadowTarget = new THREE.Vector3();
     this.root.updateMatrixWorld(true);
-    // Glass reflects the sky more strongly than the global environment level.
     this.lighting.onEnvironment = (texture, preset) => {
-      const glass = this.building.glass;
-      if (glass.envMap !== texture) {
-        glass.envMap = texture;
-        glass.needsUpdate = true;
-      }
-      glass.envMapIntensity = preset.environment.intensity * 2.4;
       // Grass has a sheen from the sky, but it does not mirror a lit bowl.
       for (const material of [this.turf, this.grass.mesh.material]) {
         material.envMap = texture;
@@ -164,15 +158,17 @@ export class Environment {
   setLighting(mode) {
     this.lighting.setPreset(mode, this.venue);
     this.floodShadow.configure();
-    setTurfLook(this.turf, this.venue, this.lighting.mode);
+    setTurfLook(this.turf, this.venue, this.lighting.mode, this.lighting.sunDirection);
     const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
     this.lampGlow.visible = this.lot.glow.visible = p.lamps > 0.5;
     if (this.stadium) this.stadium.setLighting(p.stadium || {});
-    this.building.glass.emissiveIntensity = p.windows;
     this.fieldhouse.glazing.emissiveIntensity = p.lamps * 0.5;
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
-    this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity, new THREE.Color(p.leaves[0]).multiplyScalar(p.leaves[1]));
+    const leaves = new THREE.Color(p.leaves[0]).multiplyScalar(p.leaves[1]), sun = p.poles > 0 ? 0 : p.sun.intensity;
+    this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, sun, leaves);
+    setGlassLight(this.building.glass, { sun: this.lighting.sun.color.clone().multiplyScalar(sun), leaves, rooms: p.windows });
+    this.building.setLamps(p.lamps);
     this.trees.setSpill(p.sky.night ? 2.8 : 0);
     this.venueShadow.setSun(this.lighting.sunDirection);
     this.lighting.followFocus(this.shadowFocus, true);

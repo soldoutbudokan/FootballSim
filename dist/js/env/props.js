@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, makeRandom, sceneZ, standard } from './common.js';
 import { materials, palette } from './facility.js';
-import { bakeFigure, FIGURE_POSES } from '../athletes/figures.js';
+import { bakeFigure, FIGURE_BUILDS, FIGURE_POSES } from '../athletes/figures.js';
 
 // Sideline equipment on the west (left) sideline of the main field. Each prop
 // is built in a local frame whose +x faces the field (east); positions are
@@ -148,13 +148,13 @@ function scissorLift(parent, shadows) {
 // (athletes/figures.js): `pose` is one of FIGURE_POSES.
 const FIGURE_PARTS = { shoes: standard('#1b1c1e', 0.7, 0), dark: standard('#221915', 0.8, 0), white: standard('#a89f96', 0.6, 0), sheet: standard('#e8e6df', 0.8, 0) };
 function figure(batch, x, y, z, shirt, trousers, skin = standard('#b5835e', 0.7, 0), pose = 'atEase', turn = 0) {
-  const parts = bakeFigure(pose), at = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + turn), new THREE.Vector3(1, 1, 1));
+  const parts = bakeFigure(pose), at = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + turn), new THREE.Vector3(...FIGURE_BUILDS[(FIGURE_POSES.indexOf(pose) * 3 + 1) % FIGURE_BUILDS.length]));
   // People are filled by the sky and the grass, as the players are (the
   // scene's one sun leaves their shaded side black): a little of each colour
   // is given back as its own light.
   const lit = m => standard('#' + m.color.getHexString(), m.roughness, 0, { emissive: '#' + m.color.getHexString(), emissiveIntensity: 0.22 });
   const materials = { shirt: lit(shirt), trousers: lit(trousers), skin: lit(skin), cap: lit(shirt), ...FIGURE_PARTS };
-  for (const [kind, geometry] of Object.entries(parts)) if (geometry) batch.add(materials[kind], geometry, at);
+  for (const [kind, geometry] of Object.entries(parts)) if (geometry) batch.add(materials[kind], geometry, at, null, true);
 }
 
 // Trainer's pop-up tent with a taping table.

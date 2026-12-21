@@ -23,8 +23,9 @@ void main() {
 }
 `;
 
-const FRAGMENT = /* glsl */`
-varying vec3 vSkyRay;
+// The sky in the direction `ray` (a unit vector), for the dome and for what
+// mirrors it (env/glass.js). Reads SkyDome.uniforms.
+export const SKY_PARS = /* glsl */`
 uniform vec3 sunPosition;      // direction to the sun
 uniform sampler2D skyAir;
 uniform sampler2D skyHaze;
@@ -45,8 +46,7 @@ uniform vec2 nightTown;
 uniform vec3 hazeColor;
 uniform float hazeHeight;
 float skyHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-void main() {
-  vec3 ray = normalize(vSkyRay);
+vec3 skyLook(vec3 ray) {
   float up = max(ray.y, 0.0), rise = asin(min(up, 1.0)) / 1.5707963;   // 0..1, horizon to zenith
   // Round from the sun, -pi..pi.
   vec2 sunward = normalize(sunPosition.xz + vec2(1e-5)), level = ray.xz;
@@ -90,7 +90,14 @@ void main() {
     float town = pow(max(dot(normalize(ray.xz + vec2(1e-5)), nightTown), 0.0), 3.0);
     col += nightGlow * nightMix * exp(-up * 14.0) * (0.5 + 0.5 * town);
   }
-  gl_FragColor = vec4(col, 1.0);
+  return col;
+}
+`;
+
+const FRAGMENT = SKY_PARS + /* glsl */`
+varying vec3 vSkyRay;
+void main() {
+  gl_FragColor = vec4(skyLook(normalize(vSkyRay)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }

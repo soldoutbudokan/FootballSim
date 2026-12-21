@@ -301,7 +301,7 @@ rigTest('sideline staff are the athletes\' body in plain clothes: posed, baked, 
     assert.ok(box.max.y > 1.9 && box.max.y < 2.12, `${pose}: about 5 ft 10 in under his cap (${box.max.y.toFixed(2)} yd)`);
     assert.equal(!!figure.sheet, pose === 'clipboard');
     const triangles = Object.values(figure).reduce((n, g) => n + (g ? g.index.count / 3 : 0), 0);
-    assert.ok(triangles < 5000, `${pose}: ${triangles} triangles`);
+    assert.ok(triangles < 5600, `${pose}: ${triangles} triangles`);
     figure.skin.computeBoundingBox();
     hands[pose] = figure.skin.boundingBox.min.y;
   }

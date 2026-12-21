@@ -2,7 +2,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, sceneZ } from './common.js';
 import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
 import { crowdMaterial } from './crowd.js';
-import { bakeFigure, BENCH_SEAT, FIGURE_POSES } from '../athletes/figures.js';
+import { bakeFigure, BENCH_SEAT, FIGURE_BUILDS, FIGURE_POSES } from '../athletes/figures.js';
 import { buildSubstitutes } from './substitutes.js';
 import { figures, fitText, letteredTexture } from './club.js';
 import { RIBBON, WALL, Ribbon, VideoBoard, wallTexture } from './signs.js';
@@ -329,7 +329,9 @@ const SUITE_EMISSIVE = /* glsl */`
 function suiteGlass() {
   const material = new THREE.MeshStandardMaterial({ name: 'suites', color: '#1a222c', roughness: 0.1, metalness: 0.6, emissive: '#ffffff', emissiveMap: suiteTexture(), emissiveIntensity: 0.25 });
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = SUITE_PARS + inject(shader.fragmentShader, '#include <emissivemap_fragment>', SUITE_EMISSIVE);
+    shader.fragmentShader = SUITE_PARS + inject(inject(shader.fragmentShader, '#include <emissivemap_fragment>', SUITE_EMISSIVE),
+      // A bank of lamps mirrored in the glass is a glint, not a second bank.
+      '#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.045));');
     applyBowlShade(shader);
   };
   material.customProgramCacheKey = () => 'suites' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
@@ -373,9 +375,9 @@ const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 // no camera comes near.
 function person(site, x, z, fx, fz, shirt, trousers, index, far = false) {
   const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length], { far });
-  const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(1, 1, 1));
+  const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(...FIGURE_BUILDS[index % FIGURE_BUILDS.length]));
   const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#a89f96', sheet: '#e8e6df' };
-  for (const [kind, geometry] of Object.entries(parts)) if (geometry) site.figures.add(paint(), geometry, at, tint(colours[kind] || colours.dark));
+  for (const [kind, geometry] of Object.entries(parts)) if (geometry) site.figures.add(paint(), geometry, at, tint(colours[kind] || colours.dark), true);
   site.shadows.add(shadowCaster(), parts.proxy, at);
 }
 
@@ -442,12 +444,7 @@ function buildSidelines(site) {
       for (const y of [0.1, h + 0.06]) batch.box(metal, side * 34.3, y, z, 0.79, 0.05, 1.29);
       for (const [dx, dz] of [[-0.38, -0.63], [-0.38, 0.63], [0.38, -0.63], [0.38, 0.63]]) batch.box(metal, side * 34.3 + dx, h / 2 + 0.08, z + dz, 0.05, h, 0.05);
     }
-    {
-      const z = sceneZ(25.5), arch = new THREE.CylinderGeometry(1.15, 1.15, 2.7, 18, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2);
-      batch.place(matte, arch, side * 33.5, 1.0, z, { color: navy, yaw: 0 });
-      batch.box(matte, side * 33.5, 0.5, z, 2.3, 1.0, 2.7, 0, navy);
-      for (const dz of [-1.36, 0, 1.36]) batch.box(matte, side * 33.5, 0.5, z + dz, 2.33, 1.0, 0.05, 0, silver);
-    }
+    trainersTent(batch, side * 33.35, sceneZ(25.5), side);
     // Photographers and security along the wall.
     for (let i = 0; i < 5; i++) {
       person(site, side * 34.7, sceneZ(6 + i * 26 + random() * 4), -side, random() - 0.5, i % 3 ? '#d7c21f' : '#24272b', '#24272b', index++, side > 0);
@@ -457,6 +454,43 @@ function buildSidelines(site) {
   for (const z of [-7, 127]) {
     for (let i = 0; i < 3; i++) person(site, -16 + i * 16 + random() * 3, sceneZ(z), (random() - 0.5) * 0.5, z < 0 ? -1 : 1, i % 2 ? '#d7c21f' : '#24272b', '#24272b', index++);
   }
+}
+
+// The trainers' tent: a pop-up shelter of navy cloth drawn over three white
+// hoops, upright at the sides and round on top, with a zipped door toward the
+// field and the club's bar along its foot.
+const TENT = { half: 1.25, wall: 1.15, length: 3.1 };
+function tentProfile(grow = 0) {
+  const r = TENT.half + grow, points = [[r, 0]];
+  for (let i = 0; i <= 14; i++) {
+    const a = i / 14 * Math.PI;
+    points.push([r * Math.cos(a), TENT.wall + (1.02 + grow) * Math.sin(a) ** 0.82]);
+  }
+  points.push([-r, 0]);
+  return points;
+}
+function trainersTent(batch, x, z, side) {
+  const cloth = paint(), navy = tint('#14264d'), seam = tint('#0b1730'), white = tint('#e4e7ea'), silver = tint('#b9c0c7'), L = TENT.length / 2;
+  const shape = new THREE.Shape(tentProfile().map(([a, b]) => new THREE.Vector2(a, b)));
+  // Between the hoops the cloth hangs a little slack.
+  const body = new THREE.ExtrudeGeometry(shape, { depth: TENT.length, steps: 12, bevelEnabled: false }).translate(0, 0, -L);
+  const p = body.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const sag = 0.055 * Math.abs(Math.sin(Math.PI * (p.getZ(i) + L) / L)) * Math.min(1, p.getY(i));
+    p.setXY(i, p.getX(i) * (1 - sag), p.getY(i) - sag * Math.max(0, p.getY(i) - TENT.wall));
+  }
+  body.computeVertexNormals();
+  batch.place(cloth, body, x, 0, z, { color: navy });
+  for (const dz of [-L, 0, L]) {
+    const hoop = tentProfile(0.015).map(([a, b]) => [x + a, b, z + dz]);
+    for (let i = 1; i < hoop.length; i++) batch.tube(cloth, hoop[i - 1], hoop[i], 0.026, { segments: 6, color: white });
+  }
+  // The foot of the cloth, the door and its zip, and the guys' sandbags.
+  const face = x - side * (TENT.half + 0.012);
+  for (const s of [-1, 1]) batch.box(cloth, x + s * TENT.half, 0.09, z, 0.03, 0.18, TENT.length + 0.04, 0, silver);
+  batch.box(cloth, face, 0.72, z + L / 2, 0.012, 1.3, 0.92, 0, seam);
+  batch.box(cloth, face - side * 0.008, 0.72, z + L / 2 - 0.4, 0.01, 1.26, 0.03, 0, silver);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) batch.box(cloth, x + sx * (TENT.half - 0.05), 0.1, z + sz * (L + 0.16), 0.42, 0.2, 0.22, 0.2 * sx * sz, seam);
 }
 
 // What else stands along a sideline on game day: a marker at every ten

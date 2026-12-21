@@ -16,7 +16,9 @@ import { buildJerseyAtlas, helmetTexture, CLUBS, SKIN_TONES } from '../athletes/
 // A man who stands less than a fourteenth of the picture tall, as nearly all
 // do from the game camera, is drawn from a coarse copy of his pose: its
 // vertices gathered into cells of about four inches, body and
-// helmet in one mesh, under a third of the triangles.
+// helmet in one mesh, under a third of the triangles. One who stands more
+// than a fifth of it tall, in a replay or beside the title camera, gets the
+// athletes' full body, with fingers and a clean hem.
 //
 // Nobody is posed per frame. A man shifts his weight in the vertex shader,
 // each in his own time, and when his side has something to cheer he is drawn
@@ -197,12 +199,13 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
     m.thin = i % 2 === 1;   // left out on Performance
   });
 
-  const low = createGeometries({ low: true }), poses = {};
+  const low = createGeometries({ low: true }), full = createGeometries(), poses = {};
   for (const name of SUBSTITUTE_POSES) {
     const { body, helmet, proxy } = bakeSubstitute(name, low);
     const crowd = name === 'cheering' ? men.filter(m => m.pose !== 'seated').length : men.filter(m => m.pose === name).length;
-    // Two sets: near men (body, helmet) and far ones (one coarse mesh).
-    const sets = [[[body, cloth], [helmet, shell]], [[coarsen(body, helmet), cloth]]].map(parts => {
+    // Three sets: near men (body, helmet), far ones (one coarse mesh) and close ones.
+    const fine = bakeSubstitute(name, full, true);
+    const sets = [[[body, cloth], [helmet, shell]], [[coarsen(body, helmet), cloth]], [[fine.body, cloth], [fine.helmet, shell]]].map(parts => {
       const cells = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4), skins = new THREE.InstancedBufferAttribute(new Float32Array(crowd * 4), 4);
       const meshes = [];
       for (const [geometry, material] of parts) {
@@ -226,9 +229,9 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
     cast.matrixAutoUpdate = false; cast.frustumCulled = false;
     cast.count = 0;
     group.add(cast);
-    poses[name] = { near: sets[0], far: sets[1], cast };
+    poses[name] = { near: sets[0], far: sets[1], close: sets[2], cast };
   }
-  for (const g of Object.values(low)) g.dispose();
+  for (const g of [...Object.values(low), ...Object.values(full)]) g.dispose();
 
   // Soft darkening under every man, which the lamps do not otherwise give.
   const blobs = new ContactShadows();
@@ -239,12 +242,12 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
   const seen = new Uint8Array(men.length);
   const poseOf = m => cheering && m.side > 0 && m.pose !== 'seated' ? 'cheering' : m.pose;
   const fill = () => {
-    for (const [name, { near, far, cast }] of Object.entries(poses)) {
+    for (const [name, { near, far, close, cast }] of Object.entries(poses)) {
       let all = 0;
       const here = men.map((m, i) => i).filter(i => poseOf(men[i]) === name && !(level < 1 && men[i].thin));
       for (const i of here) cast.setMatrixAt(all++, men[i].matrix);
       cast.count = all; cast.visible = all > 0; cast.instanceMatrix.needsUpdate = true;
-      for (const [set, { meshes, cells, skins }] of [[1, near], [2, far]]) {
+      for (const [set, { meshes, cells, skins }] of [[1, near], [2, far], [3, close]]) {
         let n = 0;
         for (const i of here) {
           const m = men[i];
@@ -272,11 +275,12 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
         camera.updateMatrixWorld();
         _frustum.setFromProjectionMatrix(_view.multiplyMatrices(camera.projectionMatrix, _matrix.copy(camera.matrixWorld).invert()));
       }
-      // 0 out of view, 1 near, 2 far: under a fourteenth of the picture's height.
-      const reach = camera ? 14 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) : Infinity;
+      // 0 out of view, 1 near, 2 far: under a fourteenth of the picture's height, 3 close: over a fifth.
+      const reach = camera ? 14 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) : 1e9;
       men.forEach((m, i) => {
         _sphere.center.set(m.x, 1, m.z);
-        seen[i] = camera && !_frustum.intersectsSphere(_sphere) ? 0 : camera && _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_sphere.center) > reach ? 2 : 1;
+        const away = camera ? _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_sphere.center) : reach / 2;
+        seen[i] = camera && !_frustum.intersectsSphere(_sphere) ? 0 : away > reach ? 2 : away < reach * 5 / 14 && level > 0 ? 3 : 1;
       });
       const next = level + ':' + cheering + ':' + seen.join('');
       if (next === key) return;
