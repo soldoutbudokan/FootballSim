@@ -2,26 +2,28 @@ import * as THREE from '../../vendor/three.module.js';
 
 // The post-processing pipeline (Balanced profile and above; Performance draws
 // straight to the canvas). The scene is rendered into a multisampled HDR
-// target with a depth texture, then:
+// target (with a depth texture where a pass reads depth), then:
 //   1. ambient occlusion from depth at half resolution (scalable-AO estimator,
 //      depth-aware separable blur),
 //   2. bloom of what is brighter than paper white (helmet glints, lamp lenses,
 //      the sun) through a small downsample / upsample pyramid,
 //      and from the same pyramid a long horizontal lens streak across the
-//      hottest sources (lamps, the low sun, a glint on a helmet),
+//      hottest sources (lamps, the low sun, a glint on a helmet) and, from
+//      the lamps, faint lens ghosts and a halo; the pyramid's alpha carries
+//      the key of a local exposure,
 //   3. camera motion blur (High and Ultra): every pixel of the still world is
 //      smeared along the path it took across the frame since the last one,
 //      found by reprojecting its depth with the previous camera. Athletes and
 //      the ball mark themselves in the scene target's alpha (0) and are left
 //      out, so a runner the camera tracks stays sharp over streaking grass,
 //   4. depth of field for the replay and title cameras (far field only),
-//   5. one composite pass: a luminance sharpen, a trace of lateral colour at
-//      the frame edge on the cinematic cameras, occlusion, bloom and streak,
-//      exposure, the broadcast tone curve (ACES with its shoulder carried to
-//      white and contrast on luminance; the Performance tier's materials
-//      use the same curve), the per-lighting grade (saturation, vibrance,
-//      split toning), vignette, sRGB encoding and a little grain that also
-//      dithers away banding.
+//   5. one composite pass: a contrast-adaptive luminance sharpen, a trace of
+//      lateral colour at the frame edge on the cinematic cameras, occlusion,
+//      exposure, the local exposure, bloom and streak, the broadcast tone
+//      curve (ACES with its shoulder carried to white and contrast on
+//      luminance; the Performance tier's materials use the same curve), the
+//      per-lighting grade (saturation, vibrance, split toning), vignette,
+//      sRGB encoding and a little grain that also dithers away banding.
 // Anti-aliasing is the scene target's multisampling. Everything is written
 // here as compact passes; no third-party code.
 
@@ -226,6 +228,50 @@ void main() {
     total += 2.0 * w;
   }
   gl_FragColor = vec4(sum / total, 1.0);
+}`;
+
+// Lens ghosts and a halo from the lamps, at an eighth of the resolution, added
+// to the finished streak so the composite reads both at once. A ghost is the
+// frame's hot cores (what the streak keeps) scaled through its centre, three
+// of them mirrored to the far side, each colour scaled a little differently,
+// as a lens's coatings tint and spread them. The halo is an arc of a ring
+// about the centre, on the side of the lamp. Faint: a broadcast box lens
+// under stadium lights, not a game's lens flare.
+const GHOST_FRAGMENT = /* glsl */`
+uniform sampler2D tColor;   // the bloom's eighth-resolution level: soft, as a defocused ghost is
+uniform sampler2D tStreak;  // the finished streak
+uniform vec3 streakTint;    // the streak's tint times its strength
+uniform float ghost;        // strength of the ghosts and the halo
+uniform float floorLevel;   // only the lamps and the sun are this bright at this level
+uniform float aspect;       // width / height
+varying vec2 vUv;
+#define HALO_RADIUS 0.6
+#define HALO 0.5
+vec3 hot(vec2 uv) {
+  vec3 c = texture2D(tColor, uv).rgb;
+  // Nothing from beyond the frame's edge, where the texture repeats its edge.
+  vec2 inside = smoothstep(vec2(0.5), vec2(0.46), abs(uv - 0.5));
+  // Compressed: a ghost is as faint behind a bright lamp as behind a brighter one.
+  float l = max(c.r, max(c.g, c.b));
+  return c * (smoothstep(floorLevel, floorLevel * 2.5, l) / (1.0 + l) * inside.x * inside.y);
+}
+// This pixel sees the hot cores at 1 - k times its own distance from the
+// centre: the ghost is the frame scaled by 1 / (1 - k), mirrored for k above 1.
+vec3 ghostAt(vec2 fromCentre, float k, vec3 tint) {
+  vec2 uv = 0.5 + fromCentre * (1.0 - k), split = fromCentre * 0.03;
+  return vec3(hot(uv - split).r, hot(uv).g, hot(uv + split).b) * tint;
+}
+void main() {
+  vec2 fromCentre = vUv - 0.5;
+  vec3 sum = ghostAt(fromCentre, 2.0, vec3(0.5, 0.85, 0.6))       // mirrored, as large
+           + ghostAt(fromCentre, 3.2, vec3(0.8, 0.55, 1.0)) * 1.4 // mirrored, smaller, nearer the centre
+           + ghostAt(fromCentre, 1.6, vec3(1.0, 0.7, 0.4)) * 0.5  // mirrored, larger, softer
+           + ghostAt(fromCentre, -1.0, vec3(0.55, 0.8, 1.0)) * 0.7; // on the lamp's side, halfway in
+  // The halo: each pixel sees the hot cores 0.6 frame heights from it,
+  // through the centre: a lamp near the top throws an arc below the centre.
+  float r = length(fromCentre * vec2(aspect, 1.0));
+  sum += hot(vUv - fromCentre * (HALO_RADIUS / max(r, 1e-3))) * vec3(0.7, 0.85, 1.0) * HALO;
+  gl_FragColor = vec4(texture2D(tStreak, vUv).rgb * streakTint + sum * ghost, 1.0);
 }`;
 
 // Camera motion blur. The scene target's alpha is 1 on the still world and 0
@@ -529,7 +575,7 @@ void main() {
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }`;
 
-const NEUTRAL_GRADE = { white: 0, local: 0, key: 0.1, contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff' };
+const NEUTRAL_GRADE = { white: 0, local: 0, key: 0.1, contrast: 1, saturation: 1, vibrance: 0, shadows: '#ffffff', highlights: '#ffffff', vignette: 0, grain: 0, bloom: 0, ao: 1, sharpen: 0, streak: 0, streakTint: '#bcd2ff', ghost: 0 };
 // The longest motion blur, in pixels of a 900-pixel-high frame, and the
 // exposure the blur is normalised to (a 180 degree shutter at 60 fps), so the
 // streak is as long at 30 fps as at 60.
@@ -537,12 +583,17 @@ const MOTION = { maxPixels: 22, shutterTime: 1 / 120 };
 // What streaks: only what the bloom prefilter left brighter than this, in
 // units of paper white.
 const STREAK_FLOOR = 1.6;
+// What throws ghosts: the same at the eighth-resolution level, where a lamp
+// is a few texels: the stadium's lamps reach about 1.7 there, sunlit grass
+// and sky at most 0.45.
+const GHOST_FLOOR = 0.5;
 // Lateral colour at the corners of the title and replay lenses: about two
 // pixels of a 1600-pixel-wide frame, nothing at its centre.
 const FRINGE = 0.0035;
 // A broadcast lens barely vignettes: the game, broadcast and all-22 cameras
 // take this share of the preset's vignette, the title and replay lenses all of it.
 const PLAY_VIGNETTE = 0.4;
+const WHITE = new THREE.Color(1, 1, 1);
 // The local exposure's key: each pyramid level's own share of it, the rest
 // from the levels below. The half-resolution level takes none, so a line or
 // a jersey does not count as its own neighbourhood.
@@ -639,6 +690,11 @@ export class PostPipeline {
     this.downMaterial = material(DOWNSAMPLE_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, firefly: { value: 0 } });
     this.upMaterial = material(UPSAMPLE_FRAGMENT, { tColor: { value: null }, tBase: { value: null }, texel: { value: new THREE.Vector2() }, spread: { value: 1 }, keyBase: { value: 0 } });
     this.streakMaterial = material(STREAK_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, floorLevel: { value: 0 } });
+    this.streakTint = new THREE.Color(0, 0, 0);
+    this.ghostMaterial = material(GHOST_FRAGMENT, {
+      tColor: { value: null }, tStreak: { value: null }, streakTint: { value: this.streakTint },
+      ghost: { value: 0 }, floorLevel: { value: GHOST_FLOOR }, aspect: { value: 1 },
+    });
     this.motionMaterial = material(MOTION_FRAGMENT, {
       tColor: { value: null }, tDepth: { value: null }, reproject: { value: new THREE.Matrix4() },
       shutter: { value: 0.5 }, maxBlur: { value: new THREE.Vector2() }, size: { value: new THREE.Vector2(1, 1) },
@@ -777,8 +833,9 @@ export class PostPipeline {
 
   // Per-lighting look: { white, local, key, contrast, saturation, vibrance,
   // shadows, highlights, vignette, grain, bloom, ao, sharpen, streak,
-  // streakTint }. `local` is the strength of the local exposure and `key`
-  // the exposed luminance it pulls the neighbourhoods toward.
+  // streakTint, ghost }. `local` is the strength of the local exposure and
+  // `key` the exposed luminance it pulls the neighbourhoods toward; `ghost`
+  // the strength of the lens ghosts and halo, drawn only with the streak.
   setGrade(grade) {
     this.grade = { ...NEUTRAL_GRADE, ...grade };
     const u = this.compositeMaterial.uniforms, g = this.grade;
@@ -789,7 +846,8 @@ export class PostPipeline {
     u.saturation.value = g.saturation;
     u.vibrance.value = g.vibrance;
     u.sharpen.value = g.sharpen;
-    u.streakTint.value.set(g.streakTint).multiplyScalar(g.streak);
+    this.streakTint.set(g.streakTint).multiplyScalar(g.streak);
+    this.ghostMaterial.uniforms.ghost.value = g.ghost;
     // Tints of luminance 1: they shift the hue, they do not darken.
     for (const [tint, hex] of [[u.shadowTint.value, g.shadows], [u.highlightTint.value, g.highlights]]) {
       tint.set(hex);
@@ -912,6 +970,18 @@ export class PostPipeline {
           this.pass(this.streakMaterial, targets[i]);
           source = targets[i];
         });
+        // The ghosts and the streak (tinted) go to the eighth-resolution
+        // target the streak has finished with; the composite then adds it as it is.
+        const ghosts = this.grade.ghost > 0 && down.length > 2;
+        if (ghosts) {
+          const g = this.ghostMaterial.uniforms;
+          g.tColor.value = down[Math.min(2, down.length - 1)].texture;
+          g.tStreak.value = source.texture;
+          g.aspect.value = w / h;
+          this.pass(this.ghostMaterial, targets[1]);
+          source = targets[1];
+        }
+        composite.streakTint.value.copy(ghosts ? WHITE : this.streakTint);
         composite.tStreak.value = source.texture;
         useStreak = true;
       }
@@ -975,6 +1045,6 @@ export class PostPipeline {
   dispose() {
     this.disposeTargets();
     this.quad.geometry.dispose();
-    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.motionMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
+    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.ghostMaterial, this.motionMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
   }
 }

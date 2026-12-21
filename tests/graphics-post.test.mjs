@@ -207,3 +207,40 @@ vendored('the bloom pyramid: thirteen-tap downsample, damped hot texels on the f
   assert.ok(up.includes('0.25 * texture2D(tColor, vUv)') && up.includes('0.125 * (') && up.includes('0.0625 * ('));
   pipeline.dispose();
 });
+
+vendored('lens ghosts ride on the streak, and only the lamps throw them', () => {
+  const { PostPipeline, postSettings } = post;
+  const passes = [];
+  const renderer = {
+    capabilities: { maxSamples: 4 }, toneMappingExposure: 1, target: null,
+    setRenderTarget(target) { this.target = target; },
+    render(scene) { passes.push({ target: this.target, material: scene.children[0]?.material }); },
+  };
+  const pipeline = new PostPipeline(renderer);
+  pipeline.configure(postSettings({ post: { bloom: 4, streak: true } }));
+  pipeline.setSize(1280, 720);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.25, 2600);
+  camera.updateMatrixWorld();
+  const composite = pipeline.compositeMaterial.uniforms, ghosts = pipeline.ghostMaterial.uniforms;
+  pipeline.setGrade({ bloom: 0.2, streak: 0.3, streakTint: '#b9d0ff', ghost: 0.06 });
+  pipeline.render(new THREE.Scene(), camera, 1 / 60);
+  const pass = passes.find(p => p.material === pipeline.ghostMaterial);
+  assert.ok(pass, 'the ghosts are drawn');
+  assert.equal(pass.target, pipeline.streakTargets[1], 'into the eighth-resolution target the streak has finished with');
+  assert.equal(composite.tStreak.value, pipeline.streakTargets[1].texture, 'the composite reads both at once');
+  assert.equal(ghosts.tStreak.value, pipeline.streakTargets[2].texture);
+  assert.equal(ghosts.tColor.value, pipeline.bloomDown[2].texture, 'from the eighth level: soft, as a defocused ghost');
+  assert.deepEqual(composite.streakTint.value.toArray(), [1, 1, 1], 'the streak is tinted in the ghost pass');
+  assert.ok(Math.abs(ghosts.streakTint.value.r - new THREE.Color('#b9d0ff').r * 0.3) < 1e-6);
+  passes.length = 0;
+  pipeline.setGrade({ bloom: 0.2, streak: 0.3, streakTint: '#b9d0ff', ghost: 0 });
+  pipeline.render(new THREE.Scene(), camera, 1 / 60);
+  assert.ok(!passes.some(p => p.material === pipeline.ghostMaterial));
+  assert.equal(composite.tStreak.value, pipeline.streakTargets[2].texture);
+  assert.ok(Math.abs(composite.streakTint.value.g - new THREE.Color('#b9d0ff').g * 0.3) < 1e-6);
+  pipeline.dispose();
+  // Faint, and none by day: nothing in a day frame is that bright.
+  for (const [id, p] of allPresets()) assert.ok(p.grade.ghost >= 0 && p.grade.ghost <= 0.08, `${id}: ghost ${p.grade.ghost}`);
+  assert.equal(lighting.PRESETS.day.grade.ghost, 0);
+  assert.ok(lighting.PRESETS.night.grade.ghost > 0);
+});
