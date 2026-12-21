@@ -408,7 +408,12 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {})
 // slots, ear holes and bumper labels. The corners are outside the disc:
 // bottom left is white (facemask, strap and visor take vertex colours),
 // bottom right is the dark padding and edge trim.
-function helmetTexture() {
+let helmetPaint = null;
+// Painted once: the squad and the substitutes on the sideline share it.
+export function helmetTexture() {
+  return helmetPaint ||= paintHelmet();
+}
+function paintHelmet() {
   const S = 512, c = canvas(S * 2, S * 2), ctx = c.getContext('2d');
   ctx.scale(2, 2);
   const R = phi => 0.5 * phi / 152 * S, at = (thetaDeg, phiDeg) => {

@@ -224,7 +224,7 @@ export class Environment {
     this.time += dt;
     const stadium = this.venue === 'stadium';
     if (camera && !stadium) this.clearView(camera);
-    if (stadium) this.stadium.update(state, dt, menu);
+    if (stadium) this.stadium.update(state, dt, menu, camera);
     this.sky.update(dt);
     this.horizon.update(this.time, this.lampGlow.visible);
     this.venueShadow.use(!stadium && !this.lighting.preset.sky.night, this.facility);

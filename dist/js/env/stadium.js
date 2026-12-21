@@ -1,7 +1,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, sceneZ } from './common.js';
 import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
-import { bakeFigure, FIGURE_POSES } from '../athletes/figures.js';
+import { bakeFigure, BENCH_SEAT, FIGURE_POSES } from '../athletes/figures.js';
+import { buildSubstitutes } from './substitutes.js';
 import { CLUB, drawMark, figures, fitText, lettering, letteredTexture, whenLettered } from './club.js';
 
 // The stadium: a two-tier bowl around the main field with a ring roof, a full
@@ -346,8 +347,10 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 aa) {
 #endif
   vec3 top = mix(face, crown * (0.75 + 0.45 * smoothstep(0.2, 1.0, hq.y)), smoothstep(hairline - 0.06, hairline + 0.06 + aa.y / 0.19, hq.y));
   float hair = slight * step(0.3, h3) * (1.0 - smoothstep(1.0 - ha, 1.0 + ha, length((q - vec2(0.0, 0.95)) / vec2(0.18, 0.25))));
+  // It falls to the chin or to the shoulders, behind the neck.
+  hair *= smoothstep(-0.02, 0.02, q.y - (fract(h1 * 17.0) < 0.5 ? 0.85 : 0.7)) * max(smoothstep(0.075, 0.1, ax), step(0.88, q.y));
   color = mix(color, crown * 0.75, hair * (1.0 - torso * smoothstep(0.84, 0.76, q.y) * step(0.1, ax) * 0.75));
-  color = mix(color, mix(top, crown * 0.85, slight * step(0.3, h3) * smoothstep(0.72, 0.86, abs(hq.x))), head);
+  color = mix(color, mix(top, crown * 0.85, slight * step(0.3, h3) * smoothstep(0.7, 0.84, abs(hq.x) + 0.22 * min(hq.y, 0.0))), head);
   float cover = max(torso, max(max(head, hair), arms));
   // A big play: a share of those with their arms up twirl a towel over one hand.
 #ifndef CROWD_LITE
@@ -807,6 +810,8 @@ function tint(hex) {
   return tints.get(hex);
 }
 
+// The scene z of the middle of each bench.
+const BENCHES = [0, 1, 2, 3].map(i => sceneZ(43 + i * 11.4));
 const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 
 // A standing figure with feet at (x, 0, z), facing (fx, fz): his body goes
@@ -856,23 +861,39 @@ function metalwork() {
 // passes along the west), has the lighter bake.
 function buildSidelines(site) {
   const batch = site.kit;
-  const metal = metalwork();
+  const metal = metalwork(), matte = paint(), navy = tint('#101f38'), silver = tint('#9fa5ad');
   const random = (() => { let s = 20241; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
   let index = 0;
   for (const side of [1, -1]) {
-    const shirt = side > 0 ? '#16294a' : '#e3e3df', staff = side > 0 ? '#d8dbe0' : '#1b2a44';
-    // Benches between the 30s, backs to the wall.
-    for (let i = 0; i < 4; i++) {
-      const z = sceneZ(43 + i * 11.4);
-      batch.box(metal, side * 33.6, 0.5, z, 0.5, 0.06, 9.6);
-      batch.box(metal, side * 33.9, 0.86, z, 0.05, 0.3, 9.6);
-      for (const dz of [-4.2, 0, 4.2]) batch.box(metal, side * 33.6, 0.25, z + dz, 0.4, 0.5, 0.08);
+    const shirt = side > 0 ? '#16294a' : '#c9c9c4', staff = side > 0 ? '#b4b9c1' : '#1b2a44';
+    // Benches between the 30s, backs to the wall: a heated box in the club's
+    // navy with a silver lid to sit on, and a padded back with a rail along it.
+    for (const z of BENCHES) {
+      batch.box(matte, side * 33.62, 0.23, z, 0.5, 0.46, 9.5, 0, navy);
+      batch.box(metal, side * 33.6, BENCH_SEAT - 0.02, z, 0.56, 0.05, 9.6);
+      batch.box(matte, side * 33.93, 0.79, z, 0.09, 0.44, 9.5, 0, navy);
+      batch.box(matte, side * 33.88, 0.79, z, 0.02, 0.05, 9.5, 0, silver);
+      batch.tube(metal, [side * 33.95, 1.04, z - 4.8], [side * 33.95, 1.04, z + 4.8], 0.025, { segments: 6 });
+      for (const dz of [-4.7, -1.6, 1.6, 4.7]) batch.box(metal, side * 33.93, 0.52, z + dz, 0.12, 1.04, 0.06);
     }
-    // The team: most of it along the bench area, a few toward the line to gain.
-    for (let i = 0; i < 18; i++) {
-      const z = sceneZ(37 + random() * 46), x = side * (30.4 + random() * 2.6);
-      const coach = i % 6 === 5;
-      person(site, x, z, -side, (random() - 0.5) * 0.9, coach ? staff : shirt, coach ? '#2a2d31' : '#8e949d', index++, side > 0);
+    // The coaches, spread along the edge of the bench area; the players
+    // are the substitutes (env/substitutes.js).
+    for (let i = 0; i < 6; i++) {
+      person(site, side * (29.7 + random() * 0.6), sceneZ(38 + i * 8.6 + random() * 3), -side, (random() - 0.5) * 0.9, i % 2 ? staff : shirt, i % 2 ? '#2a2d31' : '#a3977b', index++);
+    }
+    // Equipment trunks along the wall beyond the benches, navy with
+    // silver corners, and the trainers' tent.
+    for (const [yard, h] of [[31.4, 0.95], [32.9, 0.7], [88.4, 0.95], [89.9, 0.95], [91.4, 0.6]]) {
+      const z = sceneZ(yard);
+      batch.box(matte, side * 34.3, h / 2 + 0.08, z, 0.75, h, 1.25, 0, navy);
+      for (const y of [0.1, h + 0.06]) batch.box(metal, side * 34.3, y, z, 0.79, 0.05, 1.29);
+      for (const [dx, dz] of [[-0.38, -0.63], [-0.38, 0.63], [0.38, -0.63], [0.38, 0.63]]) batch.box(metal, side * 34.3 + dx, h / 2 + 0.08, z + dz, 0.05, h, 0.05);
+    }
+    {
+      const z = sceneZ(25.5), arch = new THREE.CylinderGeometry(1.15, 1.15, 2.7, 18, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2);
+      batch.place(matte, arch, side * 33.5, 1.0, z, { color: navy, yaw: 0 });
+      batch.box(matte, side * 33.5, 0.5, z, 2.3, 1.0, 2.7, 0, navy);
+      for (const dz of [-1.36, 0, 1.36]) batch.box(matte, side * 33.5, 0.5, z + dz, 2.33, 1.0, 0.05, 0, silver);
     }
     // Photographers and security along the wall.
     for (let i = 0; i < 5; i++) {
@@ -901,7 +922,7 @@ function buildKit(site) {
   };
   const numbers = letteredTexture(canvasTexture(640, 128, drawNumbers), drawNumbers);
   numbers.anisotropy = 4;
-  const marker = bowlShaded(new THREE.MeshStandardMaterial({ map: numbers, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveMap: numbers, emissiveIntensity: 0.12 }));
+  const marker = bowlShaded(new THREE.MeshStandardMaterial({ color: '#c4c4c4', map: numbers, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveMap: numbers, emissiveIntensity: 0.03 }));
   const faces = [0, 1, 2, 3, 4].map(k => {
     const face = new THREE.PlaneGeometry(0.62, 0.56), uv = face.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setX(i, (k + uv.getX(i)) / 5);
@@ -1236,6 +1257,7 @@ export function buildStadium(lens) {
   site.figures.buildByRegion(group, sidelineRegion, { vertexColors: true, castShadow: false });
   for (const mesh of site.shadows.build(group)) shadowOnly(mesh);
   const chains = buildChains(group);
+  const substitutes = buildSubstitutes(group, BENCHES, { shadowOnly, caster: shadowCaster() });
 
   // Four floodlight banks under the roof edge, toward the corners.
   const heads = [];
@@ -1260,13 +1282,14 @@ export function buildStadium(lens) {
     ribbonMap.needsUpdate = true;
   };
   return {
-    group, heads, crowd, ribbon, screen, suites, glare,
+    group, heads, crowd, ribbon, screen, suites, glare, substitutes,
     // How far the house is out of its seats, 0 to 1.
     get cheer() { return cheer; },
 
     // Performance draws one row of people and the row behind it averaged,
     // and no glare round the lamps (there is no bloom to spread it).
     setQuality(profile) {
+      substitutes.setQuality(profile.props ?? 1);
       glareTier = !!profile.post?.bloom;
       // The truss and the colonnade are cut out like the trees' leaves: alpha
       // to coverage from High up, a plain alpha test below.
@@ -1306,7 +1329,7 @@ export function buildStadium(lens) {
     // up and gets to its feet for a first down or a score, which the ribbon
     // announces. Behind the title screen (`menu`) nothing is being played:
     // the house sits, whatever the last play was.
-    update(state, dt, menu = false) {
+    update(state, dt, menu = false, camera = null) {
       const u = crowd.userData.uniforms, r = !menu && state.phase === 'dead' ? state.result : null;
       let want = menu ? 0.12 : state.phase === 'air' ? 0.45 : state.phase === 'live' ? 0.25 : 0.12;
       const score = r && (r.kind === 'touchdown' || r.kind === 'fieldgoal');
@@ -1326,6 +1349,7 @@ export function buildStadium(lens) {
       const big = party > 0 || score || !!r?.firstDown;
       u.crowdLife.value.z = big ? THREE.MathUtils.smoothstep(cheer, 0.45, 0.8) : 0;
       u.crowdLife.value.w = CALM ? 0 : 1;
+      substitutes.update(dt, camera, big && cheer > 0.55);
       this.updateWave(state, dt, menu);
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;
       u.crowdFlash.value = (this.flashes || 0) * (0.25 + 1.5 * cheer);

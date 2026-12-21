@@ -14,6 +14,8 @@ import { setBowlSun } from './bowl.js';
 // athletes/skin.js): sky fill from above, the bounce off the grass from
 // below and a rim along their edges, each [colour, strength], and
 // `backRim`, how strongly a light behind a player outlines him.
+// `air` is how much of the light the haze itself throws at the lens, per yard
+// (the post pipeline's lit air: sun shafts and lamp beams).
 // `fillScale` dims the directional light where it is only a fill (the
 // stadium at night), so that both venues keep the same sun.
 export const PRESETS = {
@@ -22,7 +24,7 @@ export const PRESETS = {
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.25 },
     athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'hdr', intensity: 0.45 },
-    exposure: 0.8,
+    exposure: 0.84,
     fog: '#a3bedd', fogDensity: 0.0007,
     // white: the exposed level the tone curve carries to display white;
     // local: how strongly the local exposure pulls each neighbourhood toward
@@ -30,29 +32,31 @@ export const PRESETS = {
     // halo the lamps throw (post.js). Saturation and vibrance stand in for
     // what the old per-channel contrast curve added: the broadcast curve's
     // contrast works on luminance and leaves colours as they are.
-    grade: { white: 2, local: 0.2, key: 0.17, contrast: 1.15, saturation: 1.06, vibrance: 0.24, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
+    grade: { white: 2.4, local: 0.2, key: 0.17, contrast: 1.14, saturation: 1, vibrance: 0.14, shadows: '#eef3ff', highlights: '#fff8ee', vignette: 0.2, grain: 0.012, bloom: 0.14, ao: 1, sharpen: 0.7, streak: 0.08, streakTint: '#cfe0ff', ghost: 0 },
     sky: {
       turbidity: 2.0, rayleigh: 3.0, mieCoefficient: 0.0022, mieDirectionalG: 0.8, gain: 0.29, saturation: 1.95,
       cloudCoverage: 0.59, cloudSoftness: 0.19, cloudOpacity: 0.9, cloudLit: '#ffffff', cloudShade: '#a4adb8',
       cloudBrightness: 1.35, hazeHeight: 0.05, night: false,
     },
+    air: { sun: 0.00035 },
     poles: 0, windows: 0.45, lamps: 0,
   },
   sunset: {
     // Golden hour: a low, deep orange sun with long shadows, a dimmer cool
     // fill from the darkening sky, warm haze, lights coming on indoors.
-    sun: { elevation: 9, azimuth: 292, color: '#ff9a4e', intensity: 4.4 },
+    sun: { elevation: 9, azimuth: 292, color: '#ffa866', intensity: 4.4 },
     hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.98 },
     athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4], backRim: 0.5 },
     environment: { source: 'sky', intensity: 0.8 },
     exposure: 1.12,
-    fog: '#c98d5e', fogDensity: 0.0011,
+    fog: '#c4936c', fogDensity: 0.0009,
     grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.08, vibrance: 0.26, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0', ghost: 0.03 },
     sky: {
       turbidity: 8, rayleigh: 3.2, mieCoefficient: 0.008, mieDirectionalG: 0.88, gain: 0.4, saturation: 1.35,
       cloudCoverage: 0.58, cloudSoftness: 0.24, cloudOpacity: 0.85, cloudLit: '#ff9e62', cloudShade: '#5b4b60',
       cloudBrightness: 1.0, hazeHeight: 0.07, night: false,
     },
+    air: { sun: 0.00042 },
     poles: 0, windows: 0.7, lamps: 0.3,
   },
   night: {
@@ -72,6 +76,7 @@ export const PRESETS = {
       cloudCoverage: 0.6, cloudSoftness: 0.3, cloudOpacity: 0.7, cloudLit: '#3a4252', cloudShade: '#171c25',
       cloudBrightness: 0.06, hazeHeight: 0.1, night: true,
     },
+    air: { lamp: 0.0035 },
     poles: 6000, windows: 1.0, lamps: 1,
   },
 };
@@ -96,6 +101,7 @@ const STADIUM_LIGHT = {
     sun: { ...PRESETS.day.sun, color: '#fff1dc', intensity: 4.6 },
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
     grade: { ...PRESETS.day.grade, white: 2.6, local: 0.3, key: 0.13, contrast: 1.12, saturation: 1.0, vibrance: 0.14 },
+    air: { sun: 0.0005 },
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
   sunset: {
@@ -113,6 +119,7 @@ const STADIUM_LIGHT = {
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
     grade: { ...PRESETS.sunset.grade, local: 0.3, key: 0.085, ghost: 0.04 },
     // The sunlit upper deck throws a little warm light into the shade.
+    air: { sun: 0.00075, lamp: 0.0025 },
     stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08, falloff: 0.6, field: '#4a5040' },
   },
   night: {
@@ -130,10 +137,11 @@ const STADIUM_LIGHT = {
     // Under a full ring of lamps the grass is a rich green, not moonlit.
     // The local exposure lifts the tiers and the roof's underside a little
     // toward the lit field, gently: the bowl stays dark above the grass.
-    grade: { ...PRESETS.night.grade, saturation: 1.1, vibrance: 0.3, local: 0.15, key: 0.13 },
+    grade: { ...PRESETS.night.grade, saturation: 1.04, vibrance: 0.18, local: 0.15, key: 0.13 },
     // The players are lit from below by the bright grass and hardly at all
     // by the black sky; the banks behind them outline them.
     athletes: { fill: ['#5b6f96', 0.2], bounce: ['#55764a', 0.6], rim: ['#e8eeff', 0.35], backRim: 0.35 },
+    air: { lamp: 0.0075 },
     stadium: { spill: '#8a92a4', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
   },
 };
@@ -255,6 +263,20 @@ export class Lighting {
       this.scene.add(spot, spot.target);
       this.spots.push(spot);
     }
+  }
+
+  // What lights the haze (PostPipeline.setAir): the sun by day, the lamp banks
+  // while they burn.
+  get air() {
+    const p = this.preset, a = p.air || {};
+    return {
+      sun: a.sun ? this.sun.color.clone().multiplyScalar(p.sun.intensity * a.sun) : null,
+      direction: this.sunDirection,
+      lamp: a.lamp && p.poles > 0 ? new THREE.Color('#e2ebff').multiplyScalar(a.lamp) : null,
+      lamps: a.lamp && p.poles > 0 ? this.spots.map(s => ({
+        position: s.position, direction: s.target.position.clone().sub(s.position).normalize(), angle: s.angle * 0.72,
+      })) : [],
+    };
   }
 
   // Moves the lamps to another venue's banks.

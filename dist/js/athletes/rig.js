@@ -465,7 +465,7 @@ export function createGeometries({ low = false, hero = false } = {}) {
 // One athlete: joint hierarchy, the parts baked into the squad meshes, and
 // the pose solver.
 
-const HELMET_CENTRE = 0.115;
+export const HELMET_CENTRE = 0.115;
 // The neck joint sits at the seventh vertebra, this far up from the chest
 // joint to the base of the skull; it takes this share of a turn of the head.
 const NECK_BASE = 0.78, NECK_SPLIT = 0.45, NECK_LIMIT = 1.15;
@@ -502,7 +502,8 @@ function limitWrist(q) {
 
 export class Rig {
   // lowGeometry: createGeometries({ low: true }), baked into the squad's
-  // reduced meshes when it has them.
+  // reduced meshes when it has them. geometry: null bakes only those (the
+  // substitutes on the sideline, figures.js).
   constructor(squad, spec, index, geometry, atlas, lowGeometry = null) {
     this.id = spec.id;
     this.spec = spec;
@@ -597,7 +598,7 @@ export class Rig {
     // digits then stay flat on the hand (setFingers).
     this.fingerBase = [BONE_INDEX.thumb1_0, BONE_INDEX.thumb1_1];
     this.fingersOn = true;
-    this.buildParts(geometry, atlas, jersey, look);
+    if (geometry) this.buildParts(geometry, atlas, jersey, look);
     if (lowGeometry && squad.builders.bodyLow) {
       this.level = 'Low';
       this.buildParts(lowGeometry, atlas, jersey, look);

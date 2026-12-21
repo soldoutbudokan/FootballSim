@@ -1,4 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
+import { BOWL, BOWL_PARS } from './bowl.js';
 
 // The post-processing pipeline (Balanced profile and above; Performance draws
 // straight to the canvas). The scene is rendered into a multisampled HDR
@@ -11,13 +12,18 @@ import * as THREE from '../../vendor/three.module.js';
 //      hottest sources (lamps, the low sun, a glint on a helmet) and, from
 //      the lamps, faint lens ghosts and a halo; the pyramid's alpha carries
 //      the key of a local exposure,
-//   3. camera motion blur (High and Ultra): every pixel of the still world is
+//   3. the lit air (High and Ultra): at a quarter of the resolution every view
+//      ray is walked through the haze, and what the sun lights of it (inside
+//      the edge of the roof's shadow, or between the shadows of the trees)
+//      or the lamps' beams do is added up, so light stands in the air as
+//      shafts and cones,
+//   4. camera motion blur (High and Ultra): every pixel of the still world is
 //      smeared along the path it took across the frame since the last one,
 //      found by reprojecting its depth with the previous camera. Athletes and
 //      the ball mark themselves in the scene target's alpha (0) and are left
 //      out, so a runner the camera tracks stays sharp over streaking grass,
-//   4. depth of field for the replay and title cameras (far field only),
-//   5. one composite pass: a contrast-adaptive luminance sharpen, a trace of
+//   5. depth of field for the replay and title cameras (far field only),
+//   6. one composite pass: a contrast-adaptive luminance sharpen, a trace of
 //      lateral colour at the frame edge on the cinematic cameras, occlusion,
 //      exposure, the local exposure, bloom and streak, the broadcast tone
 //      curve (ACES with its shoulder carried to white and contrast on
@@ -314,6 +320,92 @@ void main() {
   gl_FragColor = vec4(mix(centre.rgb, sum / weight, still), centre.a);
 }`;
 
+// The lit air. The ray through each pixel is walked in even steps from the
+// lens to what it hits (at most `reach` yards), starting at an offset that
+// repeats every 4 x 4 pixels, which the blur after it averages away exactly.
+// At each step the haze, denser near the ground, scatters what light
+// reaches it: the sun's, unless the roof or the trees shade that point
+// (bowl.js, the same test as on the turf), in soft-edged sheaves as the roof's
+// trusses and passing cloud would cut it; and each lamp bank's, inside its
+// cone and falling off with distance. The alpha is the depth, for the upsample.
+const AIR_FRAGMENT = /* glsl */`
+${BOWL_PARS}
+uniform sampler2D tDepth;
+uniform vec2 nearFar;
+uniform mat4 cameraWorld;
+uniform vec2 projScale;
+uniform float reach;
+uniform vec3 airSun;       // the sun's colour times how strongly the haze scatters it
+uniform vec3 airRight;     // two axes across the sun's rays
+uniform vec3 airUp;
+uniform float time;
+#if AIR_LAMPS > 0
+uniform vec4 airLampAt[AIR_LAMPS];    // xyz the bank, w the cosine at its cone's edge
+uniform vec3 airLampTo[AIR_LAMPS];    // where it points
+uniform vec3 airLamp;                 // its colour times strength
+#endif
+varying vec2 vUv;
+const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+float airHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float airNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(airHash(i), airHash(i + vec2(1.0, 0.0)), f.x), mix(airHash(i + vec2(0.0, 1.0)), airHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main() {
+  float d = textureLod(tDepth, vUv, 0.0).x, z = nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x));
+  vec3 view = vec3((vUv * 2.0 - 1.0) * projScale, -1.0);
+  float stretch = length(view), far = min(z * stretch, reach);
+  vec3 ray = mat3(cameraWorld) * (view / stretch), from = cameraWorld[3].xyz;
+  ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+  float start = (float(BAYER[cell.x + cell.y * 4]) + 0.5) / 16.0, pace = far / float(AIR_STEPS);
+  float toSun = dot(ray, bowlSun);
+  // Haze throws light forward: brightest looking into the sun, never dark.
+  float phase = 0.45 + 0.75 * pow(max(toSun, 0.0), 3.0) + 2.2 * pow(max(toSun, 0.0), 24.0);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < AIR_STEPS; i++) {
+    vec3 p = from + ray * (pace * (float(i) + start));
+    float haze = exp(-max(p.y, 0.0) * 0.022) * step(0.0, p.y);
+    if (airSun.r > 0.0) {
+      float lit = bowlShade(p);
+      if (lit > 0.0) {
+        vec2 across = vec2(dot(p, airRight), dot(p, airUp));
+        float sheaf = airNoise(vec2(across.x * 0.075, across.y * 0.02 + time * 0.02)) * 0.7 + airNoise(across * vec2(0.21, 0.03) + 7.3) * 0.3;
+        sum += airSun * (haze * lit * phase * (0.12 + 1.9 * smoothstep(0.35, 0.75, sheaf)));
+      }
+    }
+#if AIR_LAMPS > 0
+    for (int k = 0; k < AIR_LAMPS; k++) {
+      vec3 to = p - airLampAt[k].xyz;
+      float d2 = dot(to, to), along = dot(to, airLampTo[k]) * inversesqrt(d2), edge = airLampAt[k].w;
+      // A bank is a few tight beams side by side, brightest along their middles.
+      float beam = smoothstep(edge, mix(edge, 1.0, 0.75), along);
+      vec3 side = to - airLampTo[k] * dot(to, airLampTo[k]);
+      float ribs = 0.62 + 0.38 * sin(atan(side.y, length(side.xz) * sign(side.x + side.z)) * 14.0 + float(k) * 1.7);
+      sum += airLamp * (exp(-max(p.y, 0.0) * 0.006) * beam * ribs * (0.7 + 0.6 * pow(max(-dot(ray, airLampTo[k]), 0.0), 2.0)) * 900.0 / (d2 + 260.0));
+    }
+#endif
+  }
+  gl_FragColor = vec4(sum * pace, z);
+}`;
+
+// Each output pixel is the plain average of the 4 x 4 pixels round it (four
+// linear taps, each between four pixels), so every starting offset counts
+// once and no pattern is left. Taps across a depth edge count for less. The
+// 4 x 4 block is half a pixel off centre; the composite shifts it back.
+const AIR_BLUR_FRAGMENT = /* glsl */`
+uniform sampler2D tAir;
+uniform vec2 texel;
+varying vec2 vUv;
+void main() {
+  float z = texture2D(tAir, vUv).a;
+  vec4 lit = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec4 tap = texture2D(tAir, vUv + texel * vec2(i % 2 == 0 ? -0.5 : 1.5, i < 2 ? -0.5 : 1.5));
+    lit += vec4(tap.rgb, 1.0) / (0.15 + abs(tap.a - z) / z);
+  }
+  gl_FragColor = vec4(lit.rgb / lit.a, z);
+}`;
+
 // Depth of field, far field only, at half resolution and in two passes.
 // The first collects the far field: each texel is the mean of the four pixels
 // under it, each weighted by how far it is beyond the focal plane (nothing
@@ -484,6 +576,10 @@ uniform sampler2D tAo;
 uniform sampler2D tBloom;
 uniform sampler2D tStreak;
 uniform sampler2D tDof;
+uniform sampler2D tAir;
+uniform sampler2D tDepth;
+uniform vec2 nearFar;
+uniform vec2 airTexel;
 uniform vec2 texel;
 uniform float exposure;
 uniform float aoStrength;
@@ -554,6 +650,21 @@ void main() {
   float lit = clamp(dot(color, vec3(0.2126, 0.7152, 0.0722)) * exposure * 1.4, 0.0, 1.0);
   color *= mix(1.0, ao, aoStrength * (1.0 - 0.35 * lit));
 #endif
+#ifdef USE_AIR
+  // The lit air, from a quarter of the resolution: the four nearest texels,
+  // each counted by how near its depth is to this pixel's, so a player keeps
+  // the little light that stands in front of him, not the shaft behind.
+  {
+    float d = textureLod(tDepth, vUv, 0.0).x, z = nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x));
+    vec4 lit = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec4 tap = texture2D(tAir, vUv + airTexel * vec2(i % 2 == 0 ? -1.0 : 0.0, i < 2 ? -1.0 : 0.0));
+      float w = 1.0 / (0.05 + abs(tap.a - z) / z);
+      lit += vec4(tap.rgb, 1.0) * w;
+    }
+    color += lit.rgb / lit.a;
+  }
+#endif
   color *= exposure;
 #ifdef USE_LOCAL
   // Local exposure, as a broadcast camera's knee and a colourist's windows
@@ -615,7 +726,7 @@ const FRINGE = 0.0035;
 // A broadcast lens barely vignettes: the game, broadcast and all-22 cameras
 // take this share of the preset's vignette, the title and replay lenses all of it.
 const PLAY_VIGNETTE = 0.4;
-const WHITE = new THREE.Color(1, 1, 1);
+const WHITE = new THREE.Color(1, 1, 1), BLACK = new THREE.Color(0, 0, 0), UP = new THREE.Vector3(0, 1, 0);
 // The local exposure's key: each pyramid level's own share of it, the rest
 // from the levels below. The half-resolution level takes none, so a line or
 // a jersey does not count as its own neighbourhood.
@@ -647,9 +758,10 @@ export function postSettings(profile) {
   return {
     msaa: post.msaa ?? 4, ao: post.ao ?? 0, bloom: post.bloom ?? 0, dof: !!post.dof,
     // sharpen and streak are cheap and on wherever the pipeline is; motion is
-    // the number of taps of the camera motion blur (0: off); fringe is the
+    // the number of taps of the camera motion blur (0: off); air the steps
+    // through the lit haze (0: off); fringe is the
     // lateral colour of the title and replay lenses.
-    sharpen: post.sharpen !== false, streak: !!post.streak, motion: post.motion ?? 0, fringe: !!post.fringe,
+    air: post.air ?? 0, sharpen: post.sharpen !== false, streak: !!post.streak, motion: post.motion ?? 0, fringe: !!post.fringe,
   };
 }
 
@@ -687,6 +799,8 @@ export class PostPipeline {
     this.dofFar = null;
     this.streakTargets = null;
     this.motionTarget = null;
+    this.airTarget = this.airBlurTarget = null;
+    this.air = null;
     this.variant = -1;
     // The camera of the frame before, for the motion blur.
     this.viewProjection = new THREE.Matrix4();
@@ -727,7 +841,14 @@ export class PostPipeline {
       tDepth: far.tDepth, nearFar: far.nearFar, projScale: far.projScale, tColor: far.tColor, focus: far.focus, range: far.range,
       tFar: { value: null }, texel: { value: new THREE.Vector2() }, maxBlur: { value: 5 },
     }, { DOF_LOD_BIAS: '0.5' });
+    this.airMaterial = material(AIR_FRAGMENT, {
+      ...depth(), ...BOWL, cameraWorld: { value: new THREE.Matrix4() }, reach: { value: 150 }, time: { value: 0 },
+      airSun: { value: new THREE.Color(0, 0, 0) }, airRight: { value: new THREE.Vector3(1, 0, 0) }, airUp: { value: new THREE.Vector3(0, 1, 0) },
+      airLampAt: { value: [] }, airLampTo: { value: [] }, airLamp: { value: new THREE.Color(0, 0, 0) },
+    }, { AIR_STEPS: 12, AIR_LAMPS: 0 });
+    this.airBlurMaterial = material(AIR_BLUR_FRAGMENT, { tAir: { value: null }, texel: { value: new THREE.Vector2() } });
     this.compositeMaterial = material(COMPOSITE_FRAGMENT, {
+      tAir: { value: null }, tDepth: { value: null }, nearFar: { value: new THREE.Vector2(0.25, 2600) }, airTexel: { value: new THREE.Vector2() },
       tColor: { value: null }, tAo: { value: null }, tBloom: { value: null }, tStreak: { value: null }, tDof: { value: null },
       texel: { value: new THREE.Vector2() },
       exposure: { value: 1 }, aoStrength: { value: 1 }, aoOffset: { value: new THREE.Vector2() }, bloomStrength: { value: 0 },
@@ -761,7 +882,7 @@ export class PostPipeline {
     const float16 = [THREE.HalfFloatType, THREE.RGBAFormat];
     const packed = gl && this.renderer.extensions?.has('EXT_color_buffer_float') ? [THREE.UnsignedInt101111Type, THREE.RGBFormat] : float16;
     const samples = msaaSamples(gl, wanted);
-    const readsDepth = !!(settings.ao || settings.motion || settings.dof);
+    const readsDepth = !!(settings.ao || settings.motion || settings.dof || settings.air);
     this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
@@ -795,6 +916,14 @@ export class PostPipeline {
         this.motionMaterial.needsUpdate = true;
       }
     }
+    if (settings.air) {
+      this.airTarget = colorTarget(float16);
+      this.airBlurTarget = colorTarget(float16);
+      if (this.airMaterial.defines.AIR_STEPS !== settings.air) {
+        this.airMaterial.defines.AIR_STEPS = settings.air;
+        this.airMaterial.needsUpdate = true;
+      }
+    }
     this.hasPrevious = false;
     this.variant = -1;
     this.applySize();
@@ -826,6 +955,7 @@ export class PostPipeline {
       this.dofFar.setSize(half(w), half(h));
     }
     if (this.motionTarget) this.motionTarget.setSize(w, h);
+    for (const t of [this.airTarget, this.airBlurTarget]) t?.setSize(half(half(w)), half(half(h)));
     if (this.streakTargets) {
       const qw = half(half(w)), qh = half(half(h));
       this.streakTargets[0].setSize(qw, qh);
@@ -839,10 +969,10 @@ export class PostPipeline {
   // after the first time.
   // (Called every frame: the switches are compared as bits, and an object
   // is made only when they change.)
-  setVariant(dof, streak, fringe, local) {
+  setVariant(dof, streak, fringe, local, air) {
     const s = this.settings;
     const key = (s.ao ? 1 : 0) | (s.bloom ? 2 : 0) | (local ? 4 : 0) | (s.sharpen ? 8 : 0)
-      | (streak ? 16 : 0) | (dof ? 32 : 0) | (fringe ? 64 : 0);
+      | (streak ? 16 : 0) | (dof ? 32 : 0) | (fringe ? 64 : 0) | (air ? 128 : 0);
     if (key === this.variant) return;
     this.variant = key;
     const defines = {};
@@ -853,6 +983,7 @@ export class PostPipeline {
     if (key & 16) defines.USE_STREAK = '';
     if (key & 32) defines.USE_DOF = '';
     if (key & 64) defines.USE_FRINGE = '';
+    if (key & 128) defines.USE_AIR = '';
     this.compositeMaterial.defines = defines;
     this.compositeMaterial.needsUpdate = true;
   }
@@ -882,6 +1013,27 @@ export class PostPipeline {
     u.grain.value = g.grain;
     u.bloomStrength.value = g.bloom;
     u.aoStrength.value = g.ao;
+  }
+
+  // The light that stands in the air: { sun, direction, lamps: [{ position,
+  // direction, angle }], lamp }, where sun and lamp are the colours times how
+  // strongly the haze scatters them (null: none, and no pass is drawn).
+  setAir(air) {
+    this.air = air && (air.sun || air.lamps?.length) ? air : null;
+    if (!this.air) return;
+    const u = this.airMaterial.uniforms, lamps = air.lamps || [];
+    u.airSun.value.copy(air.sun || BLACK);
+    if (air.direction) {
+      u.airRight.value.crossVectors(UP, air.direction).normalize();
+      u.airUp.value.crossVectors(air.direction, u.airRight.value);
+    }
+    u.airLamp.value.copy(air.lamp || BLACK);
+    u.airLampAt.value = lamps.map(l => new THREE.Vector4(l.position.x, l.position.y, l.position.z, Math.cos(l.angle)));
+    u.airLampTo.value = lamps.map(l => l.direction.clone());
+    if (this.airMaterial.defines.AIR_LAMPS !== lamps.length) {
+      this.airMaterial.defines.AIR_LAMPS = lamps.length;
+      this.airMaterial.needsUpdate = true;
+    }
   }
 
   pass(material, target) {
@@ -923,6 +1075,23 @@ export class PostPipeline {
       this.pass(this.aoBlurMaterial, this.aoTargets[0]);
       composite.tAo.value = this.aoTargets[0].texture;
       composite.aoOffset.value.set(0.5 / aw, 0.5 / ah);
+    }
+
+    const useAir = !!(this.airTarget && this.air);
+    if (useAir) {
+      const u = this.airMaterial.uniforms;
+      u.tDepth.value = composite.tDepth.value = depthTexture;
+      u.nearFar.value.set(camera.near, camera.far);
+      composite.nearFar.value.copy(u.nearFar.value);
+      u.projScale.value.set(tanHalf * camera.aspect, tanHalf);
+      u.cameraWorld.value.copy(camera.matrixWorld);
+      u.time.value = this.time % 3600;
+      this.pass(this.airMaterial, this.airTarget);
+      composite.airTexel.value.set(1 / this.airTarget.width, 1 / this.airTarget.height);
+      this.airBlurMaterial.uniforms.tAir.value = this.airTarget.texture;
+      this.airBlurMaterial.uniforms.texel.value.copy(composite.airTexel.value);
+      this.pass(this.airBlurMaterial, this.airBlurTarget);
+      composite.tAir.value = this.airBlurTarget.texture;
     }
 
     if (this.motionTarget && this.motionBlur(camera, dt)) {
@@ -1013,7 +1182,7 @@ export class PostPipeline {
       }
     }
 
-    this.setVariant(useDof, useStreak, cinematic && settings.fringe, useLocal);
+    this.setVariant(useDof, useStreak, cinematic && settings.fringe, useLocal, useAir);
     composite.tColor.value = color;
     composite.texel.value.set(1 / w, 1 / h);
     composite.fringe.value = FRINGE;
@@ -1057,13 +1226,13 @@ export class PostPipeline {
   }
 
   disposeTargets() {
-    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget, this.dofFar, this.motionTarget, ...(this.streakTargets || [])];
+    const all = [this.sceneTarget, ...(this.aoTargets || []), ...this.bloomDown, ...this.bloomUp, this.dofTarget, this.dofFar, this.motionTarget, this.airTarget, this.airBlurTarget, ...(this.streakTargets || [])];
     for (const target of all) {
       if (!target) continue;
       target.depthTexture?.dispose();
       target.dispose();
     }
-    this.sceneTarget = this.dofTarget = this.dofFar = this.aoTargets = this.motionTarget = this.streakTargets = null;
+    this.sceneTarget = this.airTarget = this.airBlurTarget = this.dofTarget = this.dofFar = this.aoTargets = this.motionTarget = this.streakTargets = null;
     this.bloomDown = [];
     this.bloomUp = [];
   }
@@ -1071,6 +1240,6 @@ export class PostPipeline {
   dispose() {
     this.disposeTargets();
     this.quad.geometry.dispose();
-    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.ghostMaterial, this.motionMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
+    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.ghostMaterial, this.motionMaterial, this.airMaterial, this.airBlurMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
   }
 }

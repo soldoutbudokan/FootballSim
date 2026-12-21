@@ -88,6 +88,7 @@ export class FieldScene {
     this.environment.setVenue(venue);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
+    this.post?.setAir(this.environment.lighting.air);
   }
 
   // A comeback won, in the stadium: the fountains, confetti from the roof and
@@ -150,6 +151,7 @@ export class FieldScene {
     this.environment.setLighting(mode);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
+    this.post?.setAir(this.environment.lighting.air);
   }
 
   setQuality(profile, scale = 1) {

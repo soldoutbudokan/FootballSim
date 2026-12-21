@@ -17,12 +17,13 @@
 //             sharpen: luminance sharpening in the composite
 //             streak:  horizontal lens streaks across lamps, sun and glints
 //             motion:  taps of the camera motion blur (0 = none)
+//             air:     steps through the lit haze: sun shafts, lamp beams (0 = none)
 //             fringe:  lateral colour at the frame edge (replay and title)
 export const PROFILES = [
   { id:'performance', label:'Performance', pixels:800000, dpr:.85, shadow:0, props:0, grass:0, detail:false, hero:0, post:null },
-  { id:'balanced', label:'Balanced', pixels:1500000, dpr:1.15, shadow:1024, props:1, grass:9000, detail:true, hero:0, post:{ msaa:4, bloom:4, ao:0, dof:false, sharpen:true, streak:true, motion:0, fringe:false } },
-  { id:'high', label:'High', pixels:2500000, dpr:1.5, shadow:2048, props:2, grass:22000, detail:true, hero:9, post:{ msaa:4, bloom:5, ao:8, dof:true, sharpen:true, streak:true, motion:8, fringe:true } },
-  { id:'ultra', label:'Ultra', pixels:4200000, dpr:2, shadow:4096, props:3, grass:45000, detail:true, hero:12, post:{ msaa:4, bloom:6, ao:12, dof:true, sharpen:true, streak:true, motion:12, fringe:true } },
+  { id:'balanced', label:'Balanced', pixels:1500000, dpr:1.15, shadow:1024, props:1, grass:9000, detail:true, hero:0, post:{ msaa:4, bloom:4, ao:0, dof:false, sharpen:true, streak:true, motion:0, air:0, fringe:false } },
+  { id:'high', label:'High', pixels:2500000, dpr:1.5, shadow:2048, props:2, grass:22000, detail:true, hero:9, post:{ msaa:4, bloom:5, ao:8, dof:true, sharpen:true, streak:true, motion:8, air:10, fringe:true } },
+  { id:'ultra', label:'Ultra', pixels:4200000, dpr:2, shadow:4096, props:3, grass:45000, detail:true, hero:12, post:{ msaa:4, bloom:6, ao:12, dof:true, sharpen:true, streak:true, motion:12, air:16, fringe:true } },
 ];
 export function pixelRatio(w,h,dpr,profile,scale=1) {
   return Math.max(1/Math.max(1,w,h), Math.min(dpr,profile.dpr,Math.sqrt(profile.pixels/Math.max(1,w*h)))*scale);

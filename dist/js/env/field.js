@@ -400,7 +400,7 @@ export function createTurfMaterial(textures) {
     turfColor: { value: new THREE.Color('#33561d') },
     turfRough: { value: new THREE.Color('#4a5c2e') },
     turfDirtTint: { value: new THREE.Color('#d8c8b0') },
-    turfPaint: { value: new THREE.Color('#f2f1ea') },
+    turfPaint: { value: new THREE.Color(PAINT) },
     // Mow stripes: albedo contrast of the nap, how far the bands' shading
     // normals lean (tangent of the angle) and the roughness of healthy blades.
     turfStripe: { value: 0.24 },
@@ -461,16 +461,17 @@ export function createTurfMaterial(textures) {
 // warm already, and the same grass would turn khaki: it stays nearer the old
 // green. The facility's photographed sky has a green ground, so its grass was
 // already natural and changes less. The tufts take the same colour and bands.
+const PAINT = '#f2f1ea';
 export const TURF_LOOK = {
   stadium: {
     day: { color: '#4f6630', specTint: [0.9, 1, 0.62], stripe: 0.34 },
-    sunset: { color: '#3a5b22', specTint: [0.85, 1, 0.65], stripe: 0.24 },
-    night: { color: '#405e27', specTint: [0.85, 1, 0.65], stripe: 0.24 },
+    sunset: { color: '#36602f', specTint: [0.85, 1, 0.65], stripe: 0.3, paint: 0.95 },
+    night: { color: '#46602b', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.66 },
   },
   facility: {
-    day: { color: '#37591f', specTint: [0.85, 1, 0.7], stripe: 0.26 },
-    sunset: { color: '#37591f', specTint: [0.85, 1, 0.65], stripe: 0.26 },
-    night: { color: '#37591f', specTint: [0.85, 1, 0.65], stripe: 0.26 },
+    day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.88 },
+    sunset: { color: '#38602c', specTint: [0.85, 1, 0.65], stripe: 0.3 },
+    night: { color: '#3a5226', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.55 },
   },
 };
 
@@ -480,6 +481,7 @@ export function setTurfLook(material, venue, mode) {
   uniforms.turfColor.value.set(look.color);
   uniforms.turfSpecTint.value.setRGB(...look.specTint);
   uniforms.turfStripe.value = look.stripe;
+  uniforms.turfPaint.value.set(PAINT).multiplyScalar(look.paint ?? 1);
 }
 
 // The stadium field's paint, one atlas: the end zone (53 1/3 x 10 yd) across

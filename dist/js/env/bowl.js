@@ -34,7 +34,8 @@ export const VENUE_SHADE = {
 };
 Object.assign(BOWL, VENUE_SHADE);
 
-const PARS = /* glsl */`
+// (Exported for the pass that draws the lit air, env/post.js.)
+export const BOWL_PARS = /* glsl */`
 uniform vec4 bowlRim;
 uniform vec2 bowlCentre;
 uniform vec3 bowlSun;
@@ -78,7 +79,7 @@ export function applyBowlShade(shader) {
   const lights = THREE.ShaderChunk.lights_fragment_begin;
   if (!lights.includes(SUN)) return;
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\n' + PARS)
+    .replace('#include <common>', '#include <common>\n' + BOWL_PARS)
     .replace('#include <lights_fragment_begin>',
       'float bowlLit = bowlShade( cameraPosition - vViewPosition * mat3( viewMatrix ) );\n' + lights.replace(SUN, SUN + '\n\t\tdirectLight.color *= mix( bowlBounce, 1.0, bowlLit );'));
 }
