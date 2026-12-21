@@ -349,6 +349,21 @@ export class StaticBatch {
     this.groups.clear();
     return meshes;
   }
+
+  // As build(), but one mesh per material per cluster: `region(position)`
+  // names the cluster of the part placed at `position`. Each cluster gets its
+  // own bounding sphere, so the camera and the shadow maps cull it; a batch
+  // spanning a whole venue is never culled.
+  buildByRegion(parent, region, options) {
+    const clusters = new Map();
+    for (const [material, parts] of this.groups) for (const part of parts) {
+      const key = region(tmp.p.setFromMatrixPosition(part.matrix));
+      if (!clusters.has(key)) clusters.set(key, new StaticBatch(this.name));
+      clusters.get(key).add(material, part.geometry, part.matrix, part.color);
+    }
+    this.groups.clear();
+    return [...clusters.values()].flatMap(cluster => cluster.build(parent, options));
+  }
 }
 
 // Double-sided cards (leaves, grass tufts) carry hand-made normals; three.js

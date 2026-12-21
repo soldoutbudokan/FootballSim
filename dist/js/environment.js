@@ -147,6 +147,7 @@ export class Environment {
     const stadium = venue === 'stadium';
     if (stadium && !this.stadium) {
       this.stadium = buildStadium(this.lampLens);
+      if (this.profile) this.stadium.setQuality(this.profile);
       this.root.add(this.stadium.group);
       this.stadium.group.updateMatrixWorld(true);
     }
@@ -201,6 +202,7 @@ export class Environment {
     // analytic, so the lines stay sharp without it.
     setTurfFiltering(this.turf, full ? this.maxAnisotropy : 1);
     this.grass.setCount(profile.grass || 0);
+    this.stadium?.setQuality(profile);
   }
 
   setPlay(play, spot, flip, toGo = null) {

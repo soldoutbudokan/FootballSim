@@ -94,7 +94,7 @@ const STADIUM_LIGHT = {
     fogDensity: 0.00045,
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
     grade: { ...PRESETS.day.grade, local: 0.3, key: 0.1 },
-    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
+    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
   sunset: {
     // The same sun as at the facility, but the bowl is turned so that it
@@ -109,7 +109,7 @@ const STADIUM_LIGHT = {
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
     grade: { ...PRESETS.sunset.grade, local: 0.3, key: 0.085, ghost: 0.04 },
     // The sunlit upper deck throws a little warm light into the shade.
-    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08 },
+    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08, falloff: 0.6, field: '#4a5040' },
   },
   night: {
     // A bright field under a dark bowl: the lamps light the grass about as
@@ -130,7 +130,7 @@ const STADIUM_LIGHT = {
     // The players are lit from below by the bright grass and hardly at all
     // by the black sky; the banks behind them outline them.
     athletes: { fill: ['#5b6f96', 0.2], bounce: ['#55764a', 0.6], rim: ['#e8eeff', 0.35], backRim: 0.35 },
-    stadium: { spill: '#8a92a4', flashes: 1, signs: 1.35, suites: 0.9 },
+    stadium: { spill: '#8a92a4', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
   },
 };
 export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));
