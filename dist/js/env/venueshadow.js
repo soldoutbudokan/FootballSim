@@ -21,6 +21,14 @@ const MIN_ELEVATION = THREE.MathUtils.degToRad(16);
 // Map size and soft taps per tier (props level 0..3).
 const TIERS = [{ size: 1024, soft: 0 }, { size: 2048, soft: 0 }, { size: 2048, soft: 0.7 }, { size: 2048, soft: 0.7 }];
 
+// A depth map read with hardware compares.
+function depthTarget(size) {
+  const depth = new THREE.DepthTexture(size, size, THREE.UnsignedShortType);
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  return new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true });
+}
+
 export class VenueShadow {
   constructor(renderer) {
     this.renderer = renderer;
@@ -34,6 +42,16 @@ export class VenueShadow {
     this.sun = new THREE.Vector3(0, 1, 0);
     this.dirty = true;
     this.on = null;
+    // Every shader under the bowl's hook binds the map, in the stadium and at
+    // night too. A sampler of depth compares draws nothing with any other
+    // texture bound (three's own stand-in is never allocated), so until the
+    // first bake it gets a 1x1 map of its own, cleared to "in the sun".
+    this.blank = depthTarget(1);
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.blank);
+    renderer.clear(false, true, false);
+    renderer.setRenderTarget(previous);
+    BOWL.venueShadow.value = this.blank.depthTexture;
   }
 
   // Meshes under `root` that cast, drawn through depth-only stand-ins that
@@ -102,10 +120,7 @@ export class VenueShadow {
     const { size, soft } = this.tier;
     if (this.target?.width !== size) {
       this.target?.dispose();
-      const depth = new THREE.DepthTexture(size, size, THREE.UnsignedShortType);
-      depth.compareFunction = THREE.LessEqualCompare;
-      depth.minFilter = depth.magFilter = THREE.LinearFilter;
-      this.target = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true });
+      this.target = depthTarget(size);
     }
     for (const { stand, object } of this.casters) {
       let shown = true;

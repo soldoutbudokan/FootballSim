@@ -164,6 +164,8 @@ facilityTest('the baked sun shadow: drawn once per light, never from a sun below
   let renders = 0;
   const renderer = { getRenderTarget: () => null, setRenderTarget() {}, clear() {}, render() { renders++; } };
   const shadow = new VenueShadow(renderer);
+  // A depth-compare sampler with nothing (or anything but a depth map) bound draws nothing at all.
+  assert.ok(BOWL.venueShadow.value?.isDepthTexture && BOWL.venueShadow.value.compareFunction, 'the stadium and the night bind a map too');
   const root = new THREE.Group();
   const wall = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 1), new THREE.MeshStandardMaterial());
   wall.name = 'wall';
