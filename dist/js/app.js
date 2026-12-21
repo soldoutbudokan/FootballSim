@@ -6,6 +6,7 @@ import { PACKAGES, fullSquad } from './sim/defense.js';
 import { AdaptiveGraphics, PROFILES } from './graphics.js';
 import { FieldAudio } from './audio.js';
 import { needText, kickDistance, fieldGoalOdds } from './sim/comeback.js';
+import { downText, autoReplayDue, replayCue, replayRate } from './broadcast.js';
 
 // FootballSim front end: title menu, broadcast HUD, dialogs and the game loop.
 // The simulation runs at a fixed 120 Hz step; rendering is throttled separately.
@@ -31,7 +32,6 @@ const VENUES = [
 const PASS_STYLES = ['timing', 'bullet', 'touch', 'lob'];
 // Keep tap/hold selection, meter fill and its tick marks on the same scale.
 const PASS_CHARGE = { touch: 0.12, bullet: 0.24, full: 0.30 };
-const DOWN_NAMES = ['', '1ST', '2ND', '3RD', '4TH'];
 // Gamepad buttons that pass after the snap, in the same slots as the keys
 // A W S D Space (plays.js PASS_KEYS): pad A, X, Y, B, RB.
 const PASS_BUTTONS = [0, 2, 3, 1, 5];
@@ -51,7 +51,7 @@ const storage = {
 };
 
 function loadPrefs() {
-  const prefs = { graphics: 'auto', lighting: 'day', venue: 'stadium', camera: 'game', passStyle: 'timing', fieldStrip: false, record: {}, ...storage.read() };
+  const prefs = { graphics: 'auto', lighting: 'day', venue: 'stadium', camera: 'game', passStyle: 'timing', fieldStrip: false, autoReplay: true, record: {}, ...storage.read() };
   // Older versions saved 'wide' and 'qb' camera ids; anything unknown falls back to the game camera.
   if (!CAMERAS.some(c => c.id === prefs.camera)) prefs.camera = 'game';
   if (!LIGHTING.some(l => l.id === prefs.lighting)) prefs.lighting = 'day';
@@ -59,6 +59,8 @@ function loadPrefs() {
   if (!PASS_STYLES.includes(prefs.passStyle)) prefs.passStyle = 'timing';
   if (prefs.graphics !== 'auto' && !PROFILES.some(profile => profile.id === prefs.graphics)) prefs.graphics = 'auto';
   prefs.fieldStrip = prefs.fieldStrip === true;
+  // A replay after a big play, unless it has been turned off.
+  prefs.autoReplay = prefs.autoReplay !== false;
   // Comebacks won, lost and sent to overtime, kept across sessions.
   const record = prefs.record && typeof prefs.record === 'object' ? prefs.record : {};
   prefs.record = Object.fromEntries(['win', 'loss', 'tie'].map(k => [k, Math.max(0, Math.floor(Number(record[k]) || 0))]));
@@ -77,6 +79,9 @@ document.body.classList.toggle('touch-active', isTouch);
 let view, graphics;
 let inMenu = true, paused = false, started = false, showArt = true;
 let replay = null, charge = null, frameId = 0;
+// The result whose play has had its replay (after a big play, or opened by
+// hand), so a play is replayed on its own once at most.
+let replayedResult = null;
 let activeDialog = null, dialogReturn = null;
 let toastTimer = 0, playFilter = 'all', hotReceiver = 0, menuIndex = 0, padStickLatch = 0;
 let audiblePage = 0;
@@ -116,10 +121,7 @@ function fieldPosition(z) {
 
 // `at`: the down to name (the simulation's, or a comeback's next one).
 function downAndDistance(at = sim) {
-  if (sim.kick) return sim.kick.kind === 'xp' ? 'EXTRA POINT' : 'FIELD GOAL';
-  if (game()?.stage === 'try') return '2-POINT TRY';
-  const goal = at.spot + at.toGo >= GOAL;
-  return DOWN_NAMES[at.down] + ' & ' + (goal ? 'GOAL' : at.toGo);
+  return downText({ down: at.down, toGo: at.toGo, spot: at.spot, kick: sim.kick, stage: game()?.stage });
 }
 
 // The comeback in progress, or null in the practice formats.
@@ -365,7 +367,7 @@ function syncPlay() {
   seenSerial = sim.serial;
   // The line to gain: with downs to play, and not for a kick or a try.
   const chains = sim.config.mode !== 'reps' && !sim.kick && game()?.stage !== 'try';
-  view?.setPlay(sim.effectivePlay, sim.spot, sim.config.flip, chains ? sim.toGo : null);
+  view?.setPlay(sim.effectivePlay, sim.spot, sim.config.flip, chains ? sim.toGo : null, chains ? downAndDistance() : null);
   $('offense').value = sim.config.offense;
   $('random-play').setAttribute('aria-pressed', String(sim.config.offense === 'random' && !game()));
   $('play-name').textContent = sim.kick ? (sim.kick.kind === 'xp' ? 'Extra point' : 'Field goal') : sim.play.name;
@@ -383,6 +385,8 @@ function syncPlay() {
 
 function snap() {
   if (inMenu) { start(); return; }
+  // Space, Enter or the pad's A skips a big play's replay.
+  if (replay?.cue && !paused) { closeReplay(); return; }
   if (paused || replay) return;
   const g = game();
   if (g?.over) { showFinal(); return; }
@@ -772,8 +776,26 @@ function renderPause() {
 // ---------- Replay ----------
 function setReplayPlaying(playing) {
   replay.playing = playing;
+  // Paused, it is the viewer's replay: it no longer closes by itself.
+  if (!playing) replay.cue = null;
   $('replay-play').classList.toggle('is-paused', !playing);
   $('replay-play').setAttribute('aria-label', playing ? 'Pause replay' : 'Play replay');
+}
+
+function setReplaySpeed() {
+  const rate = replayRate(replay.time, replay.cue);
+  setText2(document.querySelector('.replay-speed'), rate === 1 ? '1x' : rate + 'x');
+}
+
+// After a big play its replay comes up on its own once the result has had
+// its moment, unless something else is on screen or a comeback's clock runs.
+function autoReplay() {
+  const g = game();
+  const due = autoReplayDue({
+    result: sim.phase === 'dead' ? sim.result : null, deadTime: sim.deadTime, enabled: prefs.autoReplay,
+    replayed: replayedResult === sim.result, clockRunning: !!g?.running, stage: g?.stage, over: !!g?.over, frames: sim.recording.length,
+  });
+  if (due && !activeDialog && !held && !reveal && !charge) openReplay(true);
 }
 
 // The recording holds a frame every 0.05 s; the replay shows the moment in
@@ -796,14 +818,20 @@ function replayFrame(frames, time) {
   return { ...a, time: mix(a.time, b.time), deadTime: mix(a.deadTime, b.deadTime), players, ball };
 }
 
-function openReplay() {
+// `auto`: the replay of a big play, cut to the play (broadcast.js replayCue)
+// and closed at its end. One opened by hand shows the whole recording at
+// half speed and stays until it is closed.
+function openReplay(auto = false) {
   if (sim.phase !== 'dead' || sim.recording.length < 2) return;
   if (game()?.running) { toast('The clock is running'); return; }
   clearInput();
   wipe();
+  replayedResult = sim.result;
   // One frame every 0.05 s, the last ones after the whistle (the simulation clock has stopped there).
-  replay = { time: 0, playing: true, frames: sim.recording.slice(), duration: (sim.recording.length - 1) * .05 };
+  const frames = sim.recording.slice(), cue = auto ? replayCue(frames) : null;
+  replay = { time: cue ? cue.start : 0, playing: true, frames, duration: (frames.length - 1) * .05, cue };
   setReplayPlaying(true);
+  setReplaySpeed();
   $('replay-controls').hidden = false;
   $('result').hidden = true;
   audio.suspend();
@@ -1222,6 +1250,7 @@ function buildSettings() {
   $('camera').value = prefs.camera;
   $('pass-style').value = prefs.passStyle;
   $('field-strip').value = prefs.fieldStrip ? 'on' : 'off';
+  $('auto-replay').value = prefs.autoReplay ? 'on' : 'off';
 
   // Display and control preferences apply immediately; practice settings wait for Apply.
   $('graphics').onchange = () => { prefs.graphics = $('graphics').value; savePrefs(); graphics?.select(prefs.graphics); };
@@ -1230,6 +1259,7 @@ function buildSettings() {
   $('camera').onchange = () => setCamera($('camera').value);
   $('pass-style').onchange = () => { prefs.passStyle = $('pass-style').value; savePrefs(); };
   $('field-strip').onchange = () => { prefs.fieldStrip = $('field-strip').value === 'on'; savePrefs(); renderHUD(); };
+  $('auto-replay').onchange = () => { prefs.autoReplay = $('auto-replay').value === 'on'; savePrefs(); };
 }
 
 $('start').onclick = startPractice;
@@ -1277,7 +1307,7 @@ $('art-button').onclick = () => {
   showArt = !showArt;
   $('art-button').setAttribute('aria-pressed', String(showArt));
 };
-$('replay-open').onclick = openReplay;
+$('replay-open').onclick = () => openReplay();
 $('replay-close').onclick = () => closeReplay();
 $('replay-play').onclick = () => {
   if (!replay) return;
@@ -1535,10 +1565,15 @@ function frame(now) {
     if (sim.phase !== hudPhase) renderHUD();
     for (const text of sim.drainNotices()) toast(text);
     showFinal(false);
+    autoReplay();
   }
   if (replay && replay.playing && !held && !reveal) {
-    replay.time = Math.min(replay.duration, replay.time + dt * .5);
-    if (replay.time >= replay.duration) setReplayPlaying(false);
+    const cue = replay.cue;
+    replay.time = Math.min(replay.duration, replay.time + dt * replayRate(replay.time, cue));
+    setReplaySpeed();
+    // A big play's replay ends on its own and goes back to the result.
+    if (cue && replay.time >= cue.end) closeReplay();
+    else if (replay.time >= replay.duration) setReplayPlaying(false);
   }
 
   // The title screen renders at 20 fps; the game is capped at 60 fps.

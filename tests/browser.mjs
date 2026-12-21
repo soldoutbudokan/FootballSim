@@ -35,8 +35,10 @@ const activeMenuItem = () => game(() => document.querySelector('.menu-item.is-ac
 
 try {
   // A preference saved by an older version ('wide' camera) must fall back to the game camera.
+  // Replays after big plays are off: the steps below open and close the replay themselves,
+  // and a long gain must not bring one up under them.
   await page.addInitScript(() => {
-    try { localStorage.setItem('footballsim.preferences.v1', JSON.stringify({ camera: 'wide' })); } catch { /* ignore */ }
+    try { localStorage.setItem('footballsim.preferences.v1', JSON.stringify({ camera: 'wide', autoReplay: false })); } catch { /* ignore */ }
   });
   await page.goto(url + '/?debug=1');
   await waitFor(() => window.footballsim?.view.assetsReady && window.footballsim.view.renderer.info.render.calls > 0);
