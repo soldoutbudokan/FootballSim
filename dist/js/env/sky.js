@@ -64,9 +64,16 @@ col = mix(col, cloud, density * cloudOpacity);
 // cloud has a level base in its own grey shade and a billowed top in the sun;
 // the billows eat into its outline. The rows read the noise along the azimuth
 // (whole turns of it, so they close without a seam), three reads a row, and
-// only the low sky pays for them.
+// only the low sky pays for them. The azimuth jumps by a turn behind the
+// field; its derivatives are taken from whichever of two copies, wrapping on
+// opposite sides, is smooth at the pixel, so the mip level does not jump there.
+float turn = atan(direction.x, -direction.z) / 6.2832;
+vec2 dTurn = vec2(dFdx(turn), dFdy(turn));
+float turnB = fract(turn + 0.5);
+vec2 dTurnB = vec2(dFdx(turnB), dFdy(turnB));
+if (dot(dTurnB, dTurnB) < dot(dTurn, dTurn)) dTurn = dTurnB;
+vec2 dY = vec2(dFdx(direction.y), dFdy(direction.y));
 if (direction.y < 0.2 && cloudOpacity > 0.0) {
-  float turn = atan(direction.x, -direction.z) / 6.2832;
   vec2 flat2 = normalize(direction.xz + vec2(1e-5));
   // Faces turned to the viewer are lit when the sun is behind the viewer.
   float facing = 0.5 - 0.5 * dot(flat2, normalize(vSunDirection.xz + vec2(1e-4)));
@@ -74,10 +81,14 @@ if (direction.y < 0.2 && cloudOpacity > 0.0) {
     float row = float(i);
     float cycles = row > 0.5 ? 6.0 : 9.0;
     float u = turn * cycles + cloudOffset.x * (1.5 + row) + row * 0.43;
-    float shape = texture2D(cloudMap, vec2(u, 0.17 + 0.29 * row)).r + 0.06;
-    float turrets = texture2D(cloudMap, vec2(u * (3.7 + 4.0 * row), 0.61 + 0.23 * row)).r;
+    vec2 du = dTurn * cycles;
+    float shape = textureGrad(cloudMap, vec2(u, 0.17 + 0.29 * row), vec2(du.x, 0.0), vec2(du.y, 0.0)).r + 0.06;
+    // A whole number of noise periods per cloud cycle, as for the others.
+    float tm = 4.0 + 4.0 * row;
+    float turrets = textureGrad(cloudMap, vec2(u * tm, 0.61 + 0.23 * row), vec2(du.x * tm, 0.0), vec2(du.y * tm, 0.0)).r;
     // Billows: square on screen, so the height is scaled like the azimuth.
-    float billow = texture2D(cloudMap, vec2(u * 9.0, direction.y * cycles * 9.0 / 6.2832 + row * 0.5)).r;
+    float bv = cycles * 9.0 / 6.2832;
+    float billow = textureGrad(cloudMap, vec2(u * 9.0, direction.y * bv + row * 0.5), vec2(du.x * 9.0, dY.x * bv), vec2(du.y * 9.0, dY.y * bv)).r;
     float base = mix(0.075, 0.11, row) + 0.012 * (shape - 0.5);
     float height = mix(0.03, 0.056, row) * sqrt(clamp((shape - 0.5) / 0.28, 0.0, 1.0)) * (0.45 + 0.85 * turrets);
     float rise = (direction.y - base) / max(height, 1e-4);

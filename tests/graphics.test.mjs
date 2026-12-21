@@ -426,9 +426,14 @@ cameraTest('the stadium keeps every time of day, with the floodlights on from go
     assert.equal(presetFor(id, 'facility'), PRESETS[id]);
     assert.equal(presetFor(id), PRESETS[id], 'the facility is the default venue');
     // The same sun in both venues; at golden hour the bowl is turned so that
-    // it sets over the rim at a height that clears it, so only its light matches.
-    if (id === 'sunset') assert.deepEqual([p.sun.color, p.sun.intensity], [PRESETS[id].sun.color, PRESETS[id].sun.intensity], `${id}: the same sunlight in both venues`);
-    else assert.deepEqual(p.sun, PRESETS[id].sun, `${id}: the same sun in both venues`);
+    // it sets over the rim at a height that clears it, and a higher sun
+    // crosses less air, so it is as strong and a little less red.
+    if (id === 'sunset') {
+      const here = new THREE.Color(p.sun.color), there = new THREE.Color(PRESETS[id].sun.color);
+      assert.equal(p.sun.intensity, PRESETS[id].sun.intensity, `${id}: the same sunlight in both venues`);
+      assert.ok(p.sun.elevation > PRESETS[id].sun.elevation, `${id}: the stadium's sun clears the rim`);
+      assert.ok(here.b / here.r > there.b / there.r && here.b < here.r, `${id}: a higher sun is less red, still warm`);
+    } else assert.deepEqual(p.sun, PRESETS[id].sun, `${id}: the same sun in both venues`);
     assert.equal(p.environment.source, 'sky', `${id}: reflections come from the bowl, not the facility's photograph`);
     const house = p.stadium;
     assert.ok(house && house.signs > 0.5 && house.signs < 2, `${id}: the boards are lit`);

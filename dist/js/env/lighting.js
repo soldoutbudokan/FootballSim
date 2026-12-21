@@ -102,8 +102,10 @@ const STADIUM_LIGHT = {
     // clear it: the south half of the field is in low warm sun, every player
     // there throws a long shadow back toward the camera, and the roof's
     // shadow edge crosses the field diagonally into the lamp-lit shade. At
-    // the facility's 9 degrees the roof would shade the whole field.
-    sun: { ...PRESETS.sunset.sun, elevation: 20, azimuth: 330 },
+    // the facility's 9 degrees the roof would shade the whole field. Higher,
+    // the sun passes through less air and is less red; with the facility's
+    // deep orange the lit grass went olive under the sunset grade.
+    sun: { ...PRESETS.sunset.sun, elevation: 20, azimuth: 330, color: '#ffb47a' },
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
