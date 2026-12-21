@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, patchShader, sceneZ, standard } from './common.js';
 import { LAYOUT } from './facility.js';
+import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
 
 // Everything beyond the fence: trees, gentle terrain, a distant tree line,
 // a parking lot and a few low buildings on the horizon. No city skyline.
@@ -159,11 +160,15 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 // is two crossed cards and a flat one on top showing a whole lobe, about a
 // quarter of the cards and half the pixels of a near crown. Trees are the facility's dearest
 // pixels, and what they cost is cards drawn over cards.
-function treeGeometry(random, tint, cards, far = false) {
+// `kind` 'edge': a broadleaf at a wood's edge, where the light reaches the
+// whole tree and it carries foliage nearly to the ground; 'shrub': one low
+// lobe of undergrowth.
+function treeGeometry(random, tint, cards, far = false, kind = 'tree') {
   const parts = [];
-  const conifer = random() < 0.2;
-  const height = conifer ? 10 + random() * 10 : 7 + random() * 10;
-  const trunkTop = height * (conifer ? 0.3 : 0.42);
+  const edge = kind === 'edge', shrub = kind === 'shrub';
+  const conifer = kind === 'tree' && random() < 0.2;
+  const height = shrub ? 1.8 + random() * 1.6 : edge ? 6 + random() * 5 : conifer ? 10 + random() * 10 : 7 + random() * 10;
+  const trunkTop = height * (shrub ? 0.1 : edge ? 0.2 + random() * 0.06 : conifer ? 0.3 : 0.42);
   const trunk = new THREE.CylinderGeometry(0.14, 0.27, trunkTop, 6, 1, true);
   trunk.translate(0, trunkTop / 2, 0);
   parts.push({ geometry: trunk, matrix: new THREE.Matrix4(), color: new THREE.Color('#3f372e') });
@@ -182,10 +187,14 @@ function treeGeometry(random, tint, cards, far = false) {
     }
   } else {
     // Two to four lobes: a main crown and smaller ones pushed out to the sides.
-    const radius = height * (0.3 + random() * 0.07);
-    const main = new THREE.Vector3(0, height * 0.59, 0);
+    const radius = height * (shrub ? 0.5 : edge ? 0.36 + random() * 0.06 : 0.3 + random() * 0.07);
+    const main = new THREE.Vector3(0, height * (shrub ? 0.5 : edge ? 0.56 : 0.59), 0);
     const lobes = [{ centre: main, radius }];
-    const extra = 1 + Math.floor(random() * 3);
+    const extra = shrub ? 0 : 1 + Math.floor(random() * 3);
+    if (edge) {
+      const a = random() * Math.PI * 2;
+      lobes.push({ centre: new THREE.Vector3(Math.cos(a) * radius * 0.6, height * 0.27, Math.sin(a) * radius * 0.6), radius: radius * 0.62 });
+    }
     for (let i = 0; i < extra; i++) {
       const a = random() * Math.PI * 2, r = radius * (0.55 + random() * 0.35);
       lobes.push({
@@ -207,7 +216,7 @@ function treeGeometry(random, tint, cards, far = false) {
       }
     }
     for (const lobe of far ? [] : lobes) {
-      const clumps = Math.max(3, Math.round(7 * lobe.radius / radius));
+      const clumps = shrub ? 3 : Math.max(3, Math.round(7 * lobe.radius / radius));
       for (let i = 0; i < clumps; i++) {
         // On the lobe's shell, a few more of them on the upper half.
         const a = random() * Math.PI * 2, e = Math.asin(Math.min(1, random() * 1.75 - 0.75));
@@ -253,6 +262,30 @@ export const TREE_TIERS = [0.35, 0.7, 1];
 // camera comes near, is drawn from the far templates: about three in four.
 const farSite = site => Math.hypot(Math.max(0, Math.abs(site.x) - 40), Math.max(0, -15 - site.z, site.z - 135)) > 50;
 
+const inFieldhouse = site => {
+  const H = LAYOUT.fieldhouse;
+  return site.x > H.west - 6 && site.x < H.east + 6 && site.z > H.south - 6 && site.z < H.north + 6;
+};
+
+// The edges of the belts that face the fields: low-crowned trees and
+// undergrowth, so a belt ends in a wall of leaves rather than a row of trunks
+// standing on a bright lawn. Two in five are shrubs, a little in front.
+function edgeSites(random) {
+  const sites = [], F = LAYOUT.fence;
+  const edge = (x0, z0, x1, z1, step, out) => {
+    const length = Math.hypot(x1 - x0, z1 - z0);
+    for (let d = random() * step; d < length; d += step * (0.6 + random() * 0.8)) {
+      const t = d / length, shrub = random() < 0.4, back = (shrub ? 0 : 2.5) + random() * 4;
+      const site = { x: x0 + (x1 - x0) * t + out[0] * back, z: z0 + (z1 - z0) * t + out[1] * back, scale: 1, kind: shrub ? 'shrub' : 'edge' };
+      if (!inFieldhouse(site)) sites.push(site);
+    }
+  };
+  edge(-150, F.north + 9, 190, F.north + 9, 4.6, [0, 1]);       // south face of the north belt
+  edge(F.west - 11, -78, F.west - 11, F.north + 9, 4.6, [-1, 0]); // east face of the west belt
+  edge(F.east + 13, -28, F.east + 13, F.north + 9, 6, [1, 0]);   // west face of the east belt
+  return sites;
+}
+
 // Positions of trees (simulation coordinates) in belts around the facility.
 function treeSites(random) {
   const sites = [];
@@ -279,7 +312,7 @@ function treeSites(random) {
     const j = Math.floor(random() * (i + 1));
     [sites[i], sites[j]] = [sites[j], sites[i]];
   }
-  return sites;
+  return sites.filter(site => !inFieldhouse(site));
 }
 
 // The sun as the leaves see it, shared by the trees and the distant tree line:
@@ -290,7 +323,8 @@ const TREE_LIGHT = { treeSun: { value: new THREE.Vector3(0, 1, 0) }, treeSunColo
 export function buildTrees(parent) {
   const random = makeRandom(8123);
   const templates = [];
-  const tints = ['#a9bd86', '#93ae7c', '#bcc78a', '#839c74', '#c8cc8c', '#9bb583', '#beb87c', '#8ea57f'].map(c => new THREE.Color(c));
+  // Summer greens, from yellowish to the darker, bluer oak and maple.
+  const tints = ['#a9bd86', '#93ae7c', '#bcc78a', '#839c74', '#c8cc8c', '#9bb583', '#beb87c', '#8ea57f', '#7f9a74', '#6f8f68'].map(c => new THREE.Color(c));
   const cards = {
     clump: CLUMP_UV.map(c => atlasCard(c, OCTAGON(0.47))), lobe: LOBE_UV.map(c => atlasCard(c, OCTAGON(0.455))),
     spruce: SPRUCE_UV.map(c => atlasCard(c, SPRUCE_OUTLINE)),
@@ -298,7 +332,11 @@ export function buildTrees(parent) {
   for (let i = 0; i < 20; i++) templates.push(treeGeometry(random, tints[i % tints.length], cards));
   const farRandom = makeRandom(8124), farTemplates = [];
   for (let i = 0; i < 20; i++) farTemplates.push(treeGeometry(farRandom, tints[i % tints.length], cards, true));
-  const sites = treeSites(random);
+  const kindRandom = makeRandom(8125), kinds = { edge: [], shrub: [] };
+  for (let i = 0; i < 8; i++) kinds.edge.push(treeGeometry(kindRandom, tints[(i * 3) % tints.length], cards, false, 'edge'));
+  for (let i = 0; i < 6; i++) kinds.shrub.push(treeGeometry(kindRandom, tints[8 + (i % 2)].clone().multiplyScalar(0.85), cards, false, 'shrub'));
+  // The belts' edges come first, so that every tier has them.
+  const sites = [...edgeSites(makeRandom(8126)), ...treeSites(random)];
   // Each tier draws a prefix of the shuffled sites (TREE_TIERS). Within each
   // tier's share they go near to far, so a GPU can skip the cards hidden
   // behind nearer crowns.
@@ -310,7 +348,7 @@ export function buildTrees(parent) {
   const parts = [], ranges = [];
   let indexCount = 0;
   for (const site of sites) {
-    const set = farSite(site) ? farTemplates : templates;
+    const set = kinds[site.kind] || (farSite(site) ? farTemplates : templates);
     const template = set[Math.floor(random() * set.length)];
     const scale = (0.85 + random() * 0.35) * site.scale;
     const m = new THREE.Matrix4().compose(
@@ -647,6 +685,25 @@ function officeTexture() {
   });
 }
 
+// The water tower's tank: white, with the club's navy band, name and mark.
+function tankTexture() {
+  const draw = (c, w, h) => {
+    c.fillStyle = '#e4e7e8';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = CLUB.navy;
+    c.fillRect(0, h * 0.4, w, h * 0.22);
+    c.fillStyle = CLUB.white;
+    c.font = lettering(Math.round(h * 0.15));
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    for (const u of [0.25, 0.75]) {
+      fitText(c, CLUB.name, w * u + h * 0.07, h * 0.515, w * 0.24);
+      drawMark(c, w * u - w * 0.14, h * 0.51, h * 0.17, CLUB.silver, CLUB.white);
+    }
+  };
+  return letteredTexture(canvasTexture(1024, 256, draw), draw);
+}
+
 export function buildHorizonBuildings(parent) {
   const batch = new StaticBatch('horizon');
   const office = new THREE.MeshStandardMaterial({ map: officeTexture(), roughness: 0.8, metalness: 0.1 });
@@ -663,7 +720,7 @@ export function buildHorizonBuildings(parent) {
     const a = i / 6 * Math.PI * 2;
     batch.tube(plain, [wx + Math.cos(a) * 5, 0, wz + Math.sin(a) * 5], [wx + Math.cos(a) * 3.4, 30, wz + Math.sin(a) * 3.4], 0.35, { segments: 6 });
   }
-  batch.place(plain, new THREE.SphereGeometry(7, 24, 12), wx, 34, wz, { scale: [1, 0.62, 1] });
+  batch.place(new THREE.MeshStandardMaterial({ map: tankTexture(), roughness: 0.55, metalness: 0.2 }), new THREE.SphereGeometry(7, 32, 16), wx, 34, wz, { scale: [1, 0.62, 1] });
   batch.tube(plain, [wx, 29, wz], [wx, 33, wz], 6.4, { segments: 24 });
   batch.build(parent, { castShadow: false, receiveShadow: false });
 }

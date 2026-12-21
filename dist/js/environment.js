@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { ContactShadows, FIELD, noiseTexture, sceneZ } from './env/common.js';
 import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality, setTurfVenue } from './env/field.js';
-import { buildFence, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
+import { buildFence, buildFieldhouse, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
 import { SkyDome } from './env/sky.js';
@@ -61,6 +61,7 @@ export class Environment {
     this.lampGlow = buildLampGlow(F, poles.heads);
     this.lighting.addPoleLights(poles.heads);
     buildFilmTower(F, shadows);
+    this.fieldhouse = buildFieldhouse(F);
     this.sideline = buildSidelineProps(F, shadows);
     this.trees = buildTrees(F);
     buildTerrain(F);
@@ -150,6 +151,7 @@ export class Environment {
     this.lampGlow.visible = p.lamps > 0.5;
     if (this.stadium) this.stadium.setLighting(p.stadium || {});
     this.building.glass.emissiveIntensity = p.windows;
+    this.fieldhouse.glazing.emissiveIntensity = p.lamps * 0.5;
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
     this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, p.poles > 0 ? 0 : p.sun.intensity);
     this.lighting.followFocus(this.shadowFocus, true);

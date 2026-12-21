@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, makeRandom, mergeGeometries, sceneZ, standard, weathered } from './common.js';
+import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
 
 // Large practice-facility structures: the team building south of the fields,
 // the windscreen fence, the four light poles and the film tower.
@@ -13,6 +14,9 @@ export const LAYOUT = {
   ],
   poleHeight: 25,
   tower: { x: -33, z: 127.5, height: 12 },
+  // The indoor fieldhouse beyond the north-east trees: a barrel roof over a
+  // full-length field, its gable end to the practice fields.
+  fieldhouse: { west: 70, east: 126, south: 194, north: 284, eaves: 13, crown: 21 },
 };
 
 export const materials = {
@@ -73,15 +77,22 @@ function panelTexture() {
   });
 }
 
+// The tower's sign: the club's mark and name over the building's own.
 function signTexture() {
-  return canvasTexture(1024, 128, (c, w, h) => {
+  const draw = (c, w, h) => {
     c.clearRect(0, 0, w, h);
-    c.fillStyle = '#d3d6da';
-    c.font = '600 74px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
-    c.textAlign = 'center';
+    drawMark(c, w * 0.12, h * 0.36, h * 0.6, CLUB.silver, '#eef0f2');
+    c.fillStyle = '#e6e8eb';
+    c.font = lettering(Math.round(h * 0.42));
+    c.textAlign = 'left';
     c.textBaseline = 'middle';
-    c.fillText('P E R F O R M A N C E   C E N T E R', w / 2, h / 2 + 4);
-  });
+    fitText(c, CLUB.name, w * 0.2, h * 0.38, w * 0.78);
+    c.fillStyle = '#c3c7cc';
+    c.font = '600 46px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+    c.textAlign = 'center';
+    fitText(c, 'P E R F O R M A N C E   C E N T E R', w / 2, h * 0.82, w * 0.94);
+  };
+  return letteredTexture(canvasTexture(1024, 256, draw), draw);
 }
 
 export function buildTeamBuilding(parent, shadows) {
@@ -142,30 +153,180 @@ export function buildTeamBuilding(parent, shadows) {
   batch.block(concrete, 2, -0.035, front - 8.5, 4, 0.1, 6);
   batch.build(parent, { castShadow: true, receiveShadow: true });
 
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 1.2), new THREE.MeshStandardMaterial({
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 2.4), new THREE.MeshStandardMaterial({
     map: signTexture(), transparent: true, roughness: 0.4, metalness: 0.7, color: '#ffffff',
   }));
   sign.rotation.y = Math.PI;
-  sign.position.set(B.west + towerW / 2, B.height - 0.2, front - 0.23);
+  sign.position.set(B.west + towerW / 2, B.height - 0.6, front - 0.23);
   parent.add(sign);
   shadows.add(cx, front - 1.0, width + 2, 3.0, { strength: 0.55 });
   return { glass };
 }
 
 // ---------------------------------------------------------------------------
+// Indoor fieldhouse beyond the north-east trees: the silhouette that says an
+// NFL club trains here. Pale ribbed cladding over a navy base, a clerestory
+// of translucent panels under the eaves (lit from inside after dark), a
+// shallow barrel roof, and the club's mark on the gable facing the fields.
+
+function claddingTexture() {
+  // 8 yd of wall across, the full gable height up (v = y / crown).
+  const random = makeRandom(4711);
+  return canvasTexture(256, 512, (c, w, h) => {
+    c.fillStyle = '#dde1e3';
+    c.fillRect(0, 0, w, h);
+    // Standing ribs every half yard: a lit edge and a shaded one.
+    for (let x = 0; x < w; x += 16) {
+      c.fillStyle = 'rgba(255,255,255,0.22)'; c.fillRect(x, 0, 2, h);
+      c.fillStyle = 'rgba(0,0,0,0.16)'; c.fillRect(x + 3, 0, 2, h);
+    }
+    // Rain streaks from the eaves and a little grime near the ground.
+    for (let i = 0; i < 40; i++) {
+      const x = random() * w, len = h * (0.1 + random() * 0.4);
+      const top = h * (1 - LAYOUT.fieldhouse.eaves / LAYOUT.fieldhouse.crown);
+      const g = c.createLinearGradient(0, top, 0, top + len);
+      g.addColorStop(0, `rgba(70,74,70,${0.05 + random() * 0.08})`);
+      g.addColorStop(1, 'rgba(70,74,70,0)');
+      c.fillStyle = g;
+      c.fillRect(x, top, 2 + random() * 5, len);
+    }
+    // The navy base, 3 yd tall.
+    const base = h * 3 / LAYOUT.fieldhouse.crown;
+    c.fillStyle = CLUB.navy;
+    c.fillRect(0, h - base, w, base);
+    c.fillStyle = 'rgba(255,255,255,0.08)';
+    for (let x = 0; x < w; x += 16) c.fillRect(x, h - base, 2, base);
+  });
+}
+
+function gableSign() {
+  const draw = (c, w, h) => {
+    c.clearRect(0, 0, w, h);
+    drawMark(c, h * 0.42, h * 0.52, h * 0.78, CLUB.navy, CLUB.silver);
+    c.fillStyle = CLUB.navy;
+    c.font = lettering(Math.round(h * 0.62));
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    fitText(c, CLUB.name, h * 0.88, h * 0.56, w - h * 0.95);
+  };
+  return letteredTexture(canvasTexture(1024, 192, draw), draw);
+}
+
+export function buildFieldhouse(parent) {
+  const H = LAYOUT.fieldhouse;
+  const x0 = H.west, x1 = H.east, south = sceneZ(H.south), north = sceneZ(H.north);
+  const span = x1 - x0, rise = H.crown - H.eaves, R = (span * span / 4 + rise * rise) / (2 * rise);
+  const cx = (x0 + x1) / 2, cy = H.crown - R, half = Math.asin(span / 2 / R);
+  const arch = Array.from({ length: 25 }, (_, i) => {
+    const a = -half + 2 * half * i / 24;
+    return [cx + R * Math.sin(a), cy + R * Math.cos(a)];
+  });
+  // Triangles wound to face `out`; u and v in yards, scaled by the texture.
+  const build = (tris, uScale, vScale) => {
+    const position = [], uv = [];
+    for (const [a, b, c, out, ua, ub, uc] of tris) {
+      const ab = new THREE.Vector3().subVectors(b, a), ac = new THREE.Vector3().subVectors(c, a);
+      const flip = ab.cross(ac).dot(out) < 0;
+      for (const [p, u] of flip ? [[a, ua], [c, uc], [b, ub]] : [[a, ua], [b, ub], [c, uc]]) {
+        position.push(p.x, p.y, p.z);
+        uv.push(u[0] * uScale, u[1] * vScale);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const walls = [];
+  const quad = (a, b, c, d, out, ua, ub, uc, ud) => walls.push([a, b, c, out, ua, ub, uc], [a, c, d, out, ua, uc, ud]);
+  // Long walls (u along the wall, v up).
+  for (const [x, out] of [[x0, V(-1, 0, 0)], [x1, V(1, 0, 0)]]) {
+    const L = south - north;
+    quad(V(x, 0, south), V(x, 0, north), V(x, H.eaves, north), V(x, H.eaves, south), out, [0, 0], [L, 0], [L, H.eaves], [0, H.eaves]);
+  }
+  // Gable ends: a fan from a bottom corner, up the arch.
+  for (const [z, out] of [[south, V(0, 0, 1)], [north, V(0, 0, -1)]]) {
+    const ring = [[x0, 0], [x1, 0], ...arch.slice().reverse()];
+    for (let i = 1; i < ring.length - 1; i++) {
+      walls.push([V(...ring[0], z), V(...ring[i], z), V(...ring[i + 1], z), out, [ring[0][0] - x0, ring[0][1]], [ring[i][0] - x0, ring[i][1]], [ring[i + 1][0] - x0, ring[i + 1][1]]]);
+    }
+  }
+  const clad = new THREE.MeshStandardMaterial({ map: claddingTexture(), roughness: 0.62, metalness: 0.25 });
+  clad.map.wrapS = THREE.RepeatWrapping;
+  const wallMesh = new THREE.Mesh(build(walls, 1 / 8, 1 / H.crown), clad);
+  // The roof: the arch carried the length of the hall, a yard past each gable.
+  const roof = [];
+  for (let i = 0; i < arch.length - 1; i++) {
+    const [ax, ay] = arch[i], [bx, by] = arch[i + 1];
+    const out = V((ax + bx) / 2 - cx, (ay + by) / 2 - cy, 0).normalize();
+    const a = V(ax, ay + 0.15, south + 1), b = V(bx, by + 0.15, south + 1), c = V(bx, by + 0.15, north - 1), d = V(ax, ay + 0.15, north - 1);
+    roof.push([a, b, c, out, [0, 0], [0, 0], [0, 0]], [a, c, d, out, [0, 0], [0, 0], [0, 0]]);
+  }
+  const roofGeometry = build(roof, 1, 1);
+  // Smooth the barrel: average the facet normals along the arch.
+  const rn = roofGeometry.attributes.normal, rp = roofGeometry.attributes.position;
+  for (let i = 0; i < rn.count; i++) {
+    const n = V(rp.getX(i) - cx, rp.getY(i) - cy, 0).normalize();
+    rn.setXYZ(i, n.x, n.y, n.z);
+  }
+  const roofMesh = new THREE.Mesh(roofGeometry, standard('#aeb4b8', 0.42, 0.55));
+  // Clerestory: translucent panels along both long walls under the eaves.
+  const glazing = new THREE.MeshStandardMaterial({ color: '#dfe5e8', roughness: 0.3, metalness: 0.1, emissive: '#ffe9c8', emissiveIntensity: 0 });
+  const strip = [];
+  for (const [x, out] of [[x0 - 0.05, V(-1, 0, 0)], [x1 + 0.05, V(1, 0, 0)]]) {
+    for (let z = south - 2; z > north + 2; z -= 6) {
+      const a = V(x, H.eaves - 3, z), b = V(x, H.eaves - 3, z - 5.4), c = V(x, H.eaves - 0.8, z - 5.4), d = V(x, H.eaves - 0.8, z);
+      strip.push([a, b, c, out, [0, 0], [0, 0], [0, 0]], [a, c, d, out, [0, 0], [0, 0], [0, 0]]);
+    }
+  }
+  const glazingMesh = new THREE.Mesh(build(strip, 1, 1), glazing);
+  // High on the gable, where it clears the trees in front.
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(30, 5.6), new THREE.MeshStandardMaterial({ map: gableSign(), transparent: true, roughness: 0.6, alphaTest: 0.02 }));
+  sign.position.set(cx, H.eaves + 2, south + 0.06);
+  const group = new THREE.Group();
+  group.name = 'fieldhouse';
+  for (const mesh of [wallMesh, roofMesh, glazingMesh, sign]) {
+    mesh.name = 'fieldhouse';
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    group.add(mesh);
+  }
+  parent.add(group);
+  return { group, glazing };
+}
+
+// ---------------------------------------------------------------------------
 // Windscreen fence on chain-link posts
 
+// Windscreen fabric in the club's navy, a panel every 24 yd: the name, the
+// mark, the name, the mark, in white, between hemmed and grommeted edges.
+const SCREEN_PANEL = 24;
 function windscreenTexture() {
-  return canvasTexture(256, 128, (c, w, h) => {
-    c.fillStyle = '#1d3a2b';
+  const draw = (c, w, h) => {
+    c.fillStyle = CLUB.navy;
     c.fillRect(0, 0, w, h);
     // Weave and vertical folds.
     for (let x = 0; x < w; x += 2) {
-      c.fillStyle = `rgba(0,0,0,${0.06 + 0.06 * Math.sin(x * 0.11)})`;
+      c.fillStyle = `rgba(0,0,0,${0.05 + 0.05 * Math.sin(x * 0.11 / 8)})`;
       c.fillRect(x, 0, 1, h);
     }
+    for (let y = 9; y < h - 9; y += 2) {
+      c.fillStyle = 'rgba(255,255,255,0.025)';
+      c.fillRect(0, y, w, 1);
+    }
+    c.fillStyle = '#f4f5f6';
+    c.font = lettering(Math.round(h * 0.52));
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    for (let k = 0; k < 2; k++) {
+      fitText(c, CLUB.name, w * (0.25 + 0.5 * k), h * 0.54, w * 0.28);
+      drawMark(c, w * 0.5 * k, h * 0.52, h * 0.62, CLUB.silver, CLUB.white);
+      if (k === 0) drawMark(c, w, h * 0.52, h * 0.62, CLUB.silver, CLUB.white);   // the half that wraps
+    }
     // Hems with grommets.
-    c.fillStyle = '#16301f';
+    c.fillStyle = '#0a1a2e';
     c.fillRect(0, 0, w, 7);
     c.fillRect(0, h - 7, w, 7);
     c.fillStyle = '#9aa29c';
@@ -173,7 +334,8 @@ function windscreenTexture() {
       c.beginPath(); c.arc(x, 3.5, 2.2, 0, Math.PI * 2); c.fill();
       c.beginPath(); c.arc(x, h - 3.5, 2.2, 0, Math.PI * 2); c.fill();
     }
-  });
+  };
+  return letteredTexture(canvasTexture(2048, 128, draw), draw);
 }
 
 function chainLinkTexture() {
@@ -219,7 +381,7 @@ export function buildFence(parent) {
       batch.tube(post, [a.x, 0.08, a.z], [b.x, 0.08, b.z], 0.02, { segments: 5 });
       // Windscreen panel and the chain link above it.
       const screenGeometry = new THREE.PlaneGeometry(length, screen);
-      screenGeometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 2 === 0) arr[i] = v * length / 4; });
+      screenGeometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 2 === 0) arr[i] = v * length / SCREEN_PANEL; });
       batch.place(fabric, screenGeometry, mid.x, screen / 2 + 0.04, mid.z, { yaw });
       const linkGeometry = new THREE.PlaneGeometry(length, height - screen);
       linkGeometry.attributes.uv.array.forEach((v, i, arr) => { arr[i] = i % 2 === 0 ? v * length / 0.09 : v * (height - screen) / 0.09; });
