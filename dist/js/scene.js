@@ -31,7 +31,7 @@ export class FieldScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, ...attributes });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // Only Performance draws to the canvas with the materials' own tone
-    // mapping: the broadcast curve of the post pipeline (see env/post.js).
+    // mapping: the broadcast curve of the post pipeline, refitted (env/post.js).
     this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.toneMappingExposure = 1;
     this.renderer.shadowMap.enabled = true;

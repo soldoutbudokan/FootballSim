@@ -21,7 +21,7 @@ import * as THREE from '../../vendor/three.module.js';
 //      lateral colour at the frame edge on the cinematic cameras, occlusion,
 //      exposure, the local exposure, bloom and streak, the broadcast tone
 //      curve (ACES with its shoulder carried to white and contrast on
-//      luminance; the Performance tier's materials use the same curve), the
+//      luminance; the Performance tier's materials use a refit of it), the
 //      per-lighting grade (saturation, vibrance, split toning), vignette,
 //      sRGB encoding and a little grain that also dithers away banding.
 // Anti-aliasing is the scene target's multisampling. Everything is written
@@ -250,7 +250,8 @@ varying vec2 vUv;
 vec3 hot(vec2 uv) {
   vec3 c = texture2D(tColor, uv).rgb;
   // Nothing from beyond the frame's edge, where the texture repeats its edge.
-  vec2 inside = smoothstep(vec2(0.5), vec2(0.46), abs(uv - 0.5));
+  // (Written falling with the edges in order: smoothstep is undefined for edge0 >= edge1.)
+  vec2 inside = 1.0 - smoothstep(vec2(0.46), vec2(0.5), abs(uv - 0.5));
   // Compressed: a ghost is as faint behind a bright lamp as behind a brighter one.
   float l = max(c.r, max(c.g, c.b));
   return c * (smoothstep(floorLevel, floorLevel * 2.5, l) / (1.0 + l) * inside.x * inside.y);
@@ -386,8 +387,9 @@ void main() {
 //     luminance (Rec. 709, linear light), so a colour grows more vivid
 //     without changing its brightness or turning its hue: done on linear
 //     values the grass turned yellow as its blue ran out.
-// The same GLSL tone maps every material on the Performance tier, through
-// three's CustomToneMapping with a fixed grade, so the tiers look alike.
+// The Performance tier's materials take the same curve on grey, refitted
+// into the form of the ACES fit itself (see PERFORMANCE_FIT), so the tiers
+// look alike at no cost.
 const acesFit = v => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
 // The ACES fit of a grey of exposed scene level x (its matrices leave grey grey).
 export const acesGrey = x => Math.min(1, Math.max(0, acesFit(x / 0.6)));
@@ -444,17 +446,35 @@ function replaceOnce(source, search, replacement) {
 }
 
 // Performance draws straight to the canvas, and there the materials tone map
-// themselves: three calls CustomToneMapping when the renderer asks for it.
-// It is the broadcast curve with a fixed grade near the presets' average
-// (the only uniform three passes it is the exposure), so a device Auto moves
-// between Balanced and Performance keeps the character of its picture.
-// Patched when this module loads, before anything is compiled.
-export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.16, saturation: 1.03, vibrance: 0.2 };
+// themselves: three calls CustomToneMapping when the renderer asks for it,
+// once for every fragment drawn, overdraw included. Run there, the
+// composite's curve and grade cost the tier 3 to 18 % a frame in software
+// rendering (noisy in-page measurements). Instead the ACES fit,
+// (v (v + a) - b) / (v (c v + d) + e) between the same matrices, is given
+// new coefficients, fitted (least squares on display values) so that a grey
+// follows toneCurve() with PERFORMANCE_GRADE: within 2/255 rms and 6/255 at
+// most, its white point reached at 2.5 and nothing clipped below 2.4. It
+// costs exactly what three's ACESFilmicToneMapping did. Contrast acts per
+// channel here, which saturates the mids about as much as the grade's
+// vibrance does in the composite. A device that Auto moves between Balanced
+// and Performance keeps the character of its picture. Patched when this
+// module loads, before anything is compiled.
+export const PERFORMANCE_GRADE = { white: 2.5, contrast: 1.16 };
+export const PERFORMANCE_FIT = [0.0221365, 0.000191325, 0.996698, -0.0533556, 0.373968];
+// The Performance curve for a grey of exposed scene level x, in display light (0 to 1).
+export function performanceGrey(x) {
+  const [a, b, c, d, e] = PERFORMANCE_FIT, v = x / 0.6;
+  return Math.min(1, Math.max(0, (v * (v + a) - b) / (v * (c * v + d) + e)));
+}
+const signed = k => (k < 0 ? '- ' : '+ ') + Math.abs(k);
 THREE.ShaderChunk.tonemapping_pars_fragment = replaceOnce(THREE.ShaderChunk.tonemapping_pars_fragment,
-  'vec3 CustomToneMapping( vec3 color ) { return color; }', `${BROADCAST_GLSL}
-vec3 CustomToneMapping( vec3 color ) {
-  const vec4 grade = vec4(${[whiteKnee(PERFORMANCE_GRADE.white), PERFORMANCE_GRADE.contrast, PERFORMANCE_GRADE.saturation, PERFORMANCE_GRADE.vibrance].map(v => v.toFixed(5)).join(', ')});
-  return broadcastColour(broadcastCurve(color * toneMappingExposure, grade.x, grade.y), grade.z, grade.w);
+  'vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
+  const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+  const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+  vec3 v = ACESInputMat * (color * (toneMappingExposure / 0.6));
+  vec3 a = v * (v ${signed(PERFORMANCE_FIT[0])}) ${signed(-PERFORMANCE_FIT[1])};
+  vec3 b = v * (${PERFORMANCE_FIT[2]} * v ${signed(PERFORMANCE_FIT[3])}) ${signed(PERFORMANCE_FIT[4])};
+  return clamp(ACESOutputMat * (a / b), 0.0, 1.0);
 }`);
 
 const COMPOSITE_FRAGMENT = /* glsl */`
@@ -583,6 +603,8 @@ const MOTION = { maxPixels: 22, shutterTime: 1 / 120 };
 // What streaks: only what the bloom prefilter left brighter than this, in
 // units of paper white.
 const STREAK_FLOOR = 1.6;
+// The streak passes' tap spacing, in texels of each one's source.
+const STREAK_SPACING = [2, 4, 3];
 // What throws ghosts: the same at the eighth-resolution level, where a lamp
 // is a few texels: the stadium's lamps reach about 1.7 there, sunlit grass
 // and sky at most 0.45.
@@ -665,7 +687,7 @@ export class PostPipeline {
     this.dofFar = null;
     this.streakTargets = null;
     this.motionTarget = null;
-    this.variant = '';
+    this.variant = -1;
     // The camera of the frame before, for the motion blur.
     this.viewProjection = new THREE.Matrix4();
     this.previousViewProjection = new THREE.Matrix4();
@@ -726,21 +748,22 @@ export class PostPipeline {
     this.settings = settings;
     this.disposeTargets();
     if (!settings) return;
-    // Where nothing reads a target's alpha it is R11G11B10F, four bytes a
-    // pixel instead of RGBA16F's eight, where the GPU can draw to it. The
-    // scene's alpha marks the athletes for the motion blur, so the scene
-    // target is packed only without one (Balanced), and only if the format
-    // takes as many samples as half float: a target asked for more is
-    // incomplete. The depth is kept only for a pass that reads it; three
-    // then neither resolves nor stores the multisampled depth.
+    // The streak and the motion blur's output, whose alpha nothing reads,
+    // are R11G11B10F, four bytes a pixel instead of RGBA16F's eight, where
+    // the GPU can draw to it. The multisampled scene target stays half float
+    // on every profile: packed, Balanced measured 5 % slower in software
+    // rendering (four samples converted per pixel), and the format's six-
+    // and five-bit mantissas leave the dark sky's gradients little room. (On
+    // a GPU it would halve that target's traffic: worth measuring there.)
+    // The depth is kept only for a pass that reads it; three then neither
+    // resolves nor stores the multisampled depth.
     const gl = this.renderer.getContext?.(), wanted = Math.min(settings.msaa, this.renderer.capabilities.maxSamples || 0);
     const float16 = [THREE.HalfFloatType, THREE.RGBAFormat];
     const packed = gl && this.renderer.extensions?.has('EXT_color_buffer_float') ? [THREE.UnsignedInt101111Type, THREE.RGBFormat] : float16;
-    let samples = msaaSamples(gl, wanted), [type, format] = float16;
-    if (!settings.motion && packed !== float16 && msaaSamples(gl, wanted, gl.R11F_G11F_B10F) >= samples) [type, format] = packed;
+    const samples = msaaSamples(gl, wanted);
     const readsDepth = !!(settings.ao || settings.motion || settings.dof);
     this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type, format, colorSpace: THREE.LinearSRGBColorSpace,
+      type: THREE.HalfFloatType, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
       samples, depthBuffer: true, stencilBuffer: false,
       depthTexture: readsDepth ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null,
@@ -773,7 +796,7 @@ export class PostPipeline {
       }
     }
     this.hasPrevious = false;
-    this.variant = null;
+    this.variant = -1;
     this.applySize();
   }
 
@@ -814,19 +837,22 @@ export class PostPipeline {
   // The composite's compile-time switches. Each combination is compiled once
   // and kept by the renderer, so going in and out of a replay costs nothing
   // after the first time.
-  setVariant({ dof, streak, fringe, local }) {
+  // (Called every frame: the switches are compared as bits, and an object
+  // is made only when they change.)
+  setVariant(dof, streak, fringe, local) {
     const s = this.settings;
-    const defines = {};
-    if (s.ao) defines.USE_AO = '';
-    if (s.bloom) defines.USE_BLOOM = '';
-    if (local) defines.USE_LOCAL = '';
-    if (s.sharpen) defines.USE_SHARPEN = '';
-    if (streak) defines.USE_STREAK = '';
-    if (dof) defines.USE_DOF = '';
-    if (fringe) defines.USE_FRINGE = '';
-    const key = Object.keys(defines).join();
+    const key = (s.ao ? 1 : 0) | (s.bloom ? 2 : 0) | (local ? 4 : 0) | (s.sharpen ? 8 : 0)
+      | (streak ? 16 : 0) | (dof ? 32 : 0) | (fringe ? 64 : 0);
     if (key === this.variant) return;
     this.variant = key;
+    const defines = {};
+    if (key & 1) defines.USE_AO = '';
+    if (key & 2) defines.USE_BLOOM = '';
+    if (key & 4) defines.USE_LOCAL = '';
+    if (key & 8) defines.USE_SHARPEN = '';
+    if (key & 16) defines.USE_STREAK = '';
+    if (key & 32) defines.USE_DOF = '';
+    if (key & 64) defines.USE_FRINGE = '';
     this.compositeMaterial.defines = defines;
     this.compositeMaterial.needsUpdate = true;
   }
@@ -963,13 +989,13 @@ export class PostPipeline {
         // quarter), 4 (quarter to eighth) and 3 (eighth).
         const u = this.streakMaterial.uniforms, targets = this.streakTargets;
         let source = down[0];
-        [[2, STREAK_FLOOR], [4, 0], [3, 0]].forEach(([spacing, floor], i) => {
+        for (let i = 0; i < 3; i++) {
           u.tColor.value = source.texture;
-          u.texel.value.set(spacing / source.width, 0);
-          u.floorLevel.value = floor;
+          u.texel.value.set(STREAK_SPACING[i] / source.width, 0);
+          u.floorLevel.value = i === 0 ? STREAK_FLOOR : 0;
           this.pass(this.streakMaterial, targets[i]);
           source = targets[i];
-        });
+        }
         // The ghosts and the streak (tinted) go to the eighth-resolution
         // target the streak has finished with; the composite then adds it as it is.
         const ghosts = this.grade.ghost > 0 && down.length > 2;
@@ -987,7 +1013,7 @@ export class PostPipeline {
       }
     }
 
-    this.setVariant({ dof: useDof, streak: useStreak, fringe: cinematic && settings.fringe, local: useLocal });
+    this.setVariant(useDof, useStreak, cinematic && settings.fringe, useLocal);
     composite.tColor.value = color;
     composite.texel.value.set(1 / w, 1 / h);
     composite.fringe.value = FRINGE;

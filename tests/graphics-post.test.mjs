@@ -108,16 +108,33 @@ vendored('every preset sets its local exposure about the field', () => {
   assert.equal(lighting.PRESETS.night.grade.local, 0);
 });
 
-vendored('Performance tone maps its materials with the same curve, and the page draws its vignette', async () => {
+vendored('Performance tone maps its materials with the same curve at ACES\'s cost, and the page draws its vignette', async () => {
   const { readFile } = await import('node:fs/promises');
+  const { performanceGrey, toneCurve, PERFORMANCE_GRADE, PERFORMANCE_FIT } = post;
   const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
-  assert.ok(chunk.includes(post.BROADCAST_GLSL), 'the materials share the composite\'s GLSL');
-  assert.ok(/vec3 CustomToneMapping\( vec3 color \) \{\n  const vec4 grade = vec4\([\d., ]+\);\n  return broadcastColour\(broadcastCurve\(color \* toneMappingExposure/.test(chunk));
-  // Its fixed grade lies among the presets'.
-  const grades = allPresets().map(([, p]) => p.grade), g = post.PERFORMANCE_GRADE;
-  for (const key of ['white', 'contrast', 'saturation', 'vibrance']) {
+  const custom = chunk.slice(chunk.indexOf('vec3 CustomToneMapping( vec3 color ) {'));
+  // Run for every fragment drawn: the ACES fit's own form and operations,
+  // with its coefficients refitted, and nothing more.
+  assert.ok(custom.includes('ACESInputMat * (color * (toneMappingExposure / 0.6))') && custom.includes('clamp(ACESOutputMat * (a / b), 0.0, 1.0)'));
+  for (const k of PERFORMANCE_FIT) assert.ok(custom.includes(String(Math.abs(k))), `coefficient ${k} in the chunk`);
+  assert.ok(!custom.includes('pow(') && !custom.includes('sqrt(') && !custom.includes('broadcast'), 'no more work than ACES');
+  // On grey it follows the composite's curve with Performance's grade.
+  let last = -1, worst = 0;
+  for (let x = 0.004; x < 6; x *= 1.03) {
+    const v = srgb(performanceGrey(x)), want = toneCurve(x, PERFORMANCE_GRADE);
+    worst = Math.max(worst, Math.abs(v - want));
+    assert.ok(v >= last, `rises at ${x.toFixed(3)}`);
+    if (x < 0.95 * PERFORMANCE_GRADE.white) assert.ok(performanceGrey(x) < 0.999, `nothing clips below the white point (${x.toFixed(3)})`);
+    last = v;
+  }
+  assert.ok(worst < 6.5 / 255, `within 6/255 of the composite's curve (${(worst * 255).toFixed(1)})`);
+  assert.ok(performanceGrey(PERFORMANCE_GRADE.white) > 0.997, 'the white point reaches white');
+  assert.ok(Math.abs(srgb(performanceGrey(0.18)) - toneCurve(0.18, PERFORMANCE_GRADE)) < 2 / 255, 'mid grey where the composite puts it');
+  // Its grade lies among the presets'.
+  const grades = allPresets().map(([, p]) => p.grade);
+  for (const key of ['white', 'contrast']) {
     const values = grades.map(v => v[key]);
-    assert.ok(g[key] >= Math.min(...values) && g[key] <= Math.max(...values), `${key} ${g[key]}`);
+    assert.ok(PERFORMANCE_GRADE[key] >= Math.min(...values) && PERFORMANCE_GRADE[key] <= Math.max(...values), `${key} ${PERFORMANCE_GRADE[key]}`);
   }
   const scene = await readFile(new URL('../dist/js/scene.js', import.meta.url), 'utf8');
   assert.ok(scene.includes('toneMapping = THREE.CustomToneMapping'));
@@ -141,20 +158,21 @@ vendored('targets: packed where alpha is unread, depth only where a pass reads i
   const balanced = postSettings({ post: { msaa: 4, bloom: 4, streak: true } });
   pipeline.configure(balanced);
   const scene = pipeline.sceneTarget;
-  assert.equal(scene.texture.type, THREE.UnsignedInt101111Type, 'Balanced draws the scene to four bytes a pixel');
-  assert.equal(scene.texture.format, THREE.RGBFormat);
+  // The multisampled scene stays half float: packed, it cost Balanced 5 %
+  // in software rendering and leaves dark gradients little precision.
+  assert.equal(scene.texture.type, THREE.HalfFloatType);
+  assert.equal(scene.texture.format, THREE.RGBAFormat);
   assert.equal(scene.samples, 4);
   assert.equal(scene.depthTexture, null, 'nothing reads its depth');
   assert.equal(scene.resolveDepthBuffer, false);
-  assert.ok(pipeline.streakTargets.every(t => t.texture.type === THREE.UnsignedInt101111Type));
+  assert.ok(pipeline.streakTargets.every(t => t.texture.type === THREE.UnsignedInt101111Type && t.texture.format === THREE.RGBFormat));
   assert.ok(pipeline.bloomDown.every(t => t.texture.type === THREE.HalfFloatType), 'the pyramid keeps its alpha: the key');
-  // Fewer samples in the packed format than in half float: half float.
-  counts[2] = new Int32Array([2, 1]);
+  // Half float multisampled less than the context allows: as many as it takes.
+  counts[1] = new Int32Array([2, 1]);
   pipeline.configure(null);
   pipeline.configure(balanced);
-  assert.equal(pipeline.sceneTarget.texture.type, THREE.HalfFloatType);
-  assert.equal(pipeline.sceneTarget.texture.format, THREE.RGBAFormat);
-  counts[2] = counts[1];
+  assert.equal(pipeline.sceneTarget.samples, 2);
+  counts[1] = counts[2];
   // The motion blur reads the scene's alpha (what moves by itself) and its depth.
   pipeline.configure(postSettings({ post: { msaa: 4, ao: 8, bloom: 5, streak: true, motion: 8 } }));
   assert.equal(pipeline.sceneTarget.texture.type, THREE.HalfFloatType);
