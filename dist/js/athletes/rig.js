@@ -254,21 +254,26 @@ function dimensionsFor(spec) {
 
 // Baked occlusion for the cloth: armpits and the sides under the arms, the
 // jersey tucked into the belt, the seat and crotch of the pants, skin under
-// the sleeves and socks under the pant cuffs.
+// the sleeves and socks under the pant cuffs, the inside of the upper arm
+// against the body and the neck inside the helmet. It dims the light from
+// all round, not the cloth's colour (skin.js), so it is baked a quarter
+// stronger than an albedo darkening would be.
 const side = t => Math.abs(Math.cos(t)) ** 6;
 const AO = {
   // Under the arms, under the edge of the shoulder pads (front and back), and
   // down by the belt.
-  chest: (v, t) => (1 - 0.34 * side(t) * smoothstep(0.15, 0.5, v) * (1 - smoothstep(0.58, 0.8, v)))
-    * (1 - 0.3 * bumpAt(v, 0.335, 0.045) * Math.abs(Math.sin(t)))
-    * (1 - 0.3 * smoothstep(0.93, 1, v)),
-  abdomen: (v, t) => (0.66 + 0.34 * smoothstep(0.08, 0.5, v)) * (1 - 0.1 * side(t)),
-  upperArm: v => 1 - 0.36 * (1 - smoothstep(0.3, 0.62, v)),       // v = 0 at the shoulder, under the sleeve
-  sleeve: (v, t) => (1 - 0.3 * smoothstep(0.3, 1, Math.cos(t)) * smoothstep(0.15, 0.6, v)) * (1 - 0.18 * bumpAt(v, 0.63, 0.05)),
-  neck: v => 0.5 + 0.38 * v,
-  sock: v => 1 - 0.4 * (1 - smoothstep(0.1, 0.22, v)),
-  forearm: v => 0.9 + 0.1 * smoothstep(0, 0.6, v),
-  collar: v => 0.8 + 0.2 * v,
+  chest: (v, t) => (1 - 0.42 * side(t) * smoothstep(0.15, 0.5, v) * (1 - smoothstep(0.58, 0.8, v)))
+    * (1 - 0.36 * bumpAt(v, 0.335, 0.045) * Math.abs(Math.sin(t)))
+    * (1 - 0.36 * smoothstep(0.93, 1, v)),
+  abdomen: (v, t) => (0.58 + 0.42 * smoothstep(0.08, 0.5, v)) * (1 - 0.14 * side(t)),
+  // v = 0 at the shoulder, under the sleeve; the inside (+X) faces the body.
+  upperArm: (v, t) => (1 - 0.45 * (1 - smoothstep(0.3, 0.62, v))) * (1 - 0.28 * smoothstep(0.2, 1, Math.cos(t)) * (1 - smoothstep(0.55, 0.95, v))),
+  sleeve: (v, t) => (1 - 0.38 * smoothstep(0.3, 1, Math.cos(t)) * smoothstep(0.15, 0.6, v)) * (1 - 0.22 * bumpAt(v, 0.63, 0.05)),
+  // Dark under the collar and again up inside the helmet.
+  neck: v => (0.4 + 0.5 * v) * (1 - 0.4 * smoothstep(0.7, 1, v)),
+  sock: v => 1 - 0.5 * (1 - smoothstep(0.1, 0.22, v)),
+  forearm: v => 0.87 + 0.13 * smoothstep(0, 0.6, v),
+  collar: v => 0.75 + 0.25 * v,
 };
 // A soft 0..1 bump of half-width w centred on c.
 function bumpAt(x, c, w) { const d = (x - c) / w; return Math.exp(-d * d); }

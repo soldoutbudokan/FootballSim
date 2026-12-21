@@ -99,17 +99,19 @@ export class SkinnedGeometryBuilder {
   //   keeps its faces outwards.
   // weights(p, i) -> [[bone, share], ...] for a bind-space point (vertex i of
   //   the part), or the two-bone form [ownBone, otherBone, ownShare]
-  // color: linear THREE.Color multiplied into the vertex colour (baked AO)
+  // color: linear THREE.Color multiplied into the vertex colour
+  // The part's own `occlusion` attribute (geometry.js loft), if it has one, is
+  // its baked ambient occlusion; it rides as the surface's fourth value.
   // uv: function(u, v, i) -> [u, v] remapping the part's own uv (vertex i);
   //   it may add the point's place in the fold map: [u, v, foldU, foldV]
-  // surface: [roughness, metalness, sheen]
+  // surface: [roughness, metalness, sheen] (occlusion is added as a fourth)
   // grain: [layer, tilesU, tilesV, strength] in the detail texture array
   //   (uniform.js); the part's own uv times the tile counts is its detail uv
   // owner: the athlete index (per-athlete draw ranges, level of detail)
   // warp(v): reshapes a vertex of the part in place before it is placed
   add(geometry, { bind, weights, color, uv = null, surface = [0.8, 0, 0], grain = NO_GRAIN, detail = false, owner = 0, warp = null }) {
     const pos = geometry.attributes.position, nor = geometry.attributes.normal;
-    const uvs = geometry.attributes.uv, col = geometry.attributes.color;
+    const uvs = geometry.attributes.uv, col = geometry.attributes.color, occ = geometry.attributes.occlusion;
     _n.getNormalMatrix(bind);
     const base = this.vertexCount;
     for (let i = 0; i < pos.count; i++) {
@@ -126,7 +128,7 @@ export class SkinnedGeometryBuilder {
       if (mapped && mapped.length > 3) this.fold.push(mapped[2], mapped[3]); else this.fold.push(-1, -1);
       const ao = col ? col.getX(i) : 1, g = col ? col.getY(i) : 1, bl = col ? col.getZ(i) : 1;
       this.color.push(color.r * ao, color.g * g, color.b * bl);
-      this.surface.push(surface[0], surface[1], surface[2] || 0);
+      this.surface.push(surface[0], surface[1], surface[2] || 0, occ ? occ.getX(i) : 1);
       this.grain.push(u0 * grain[1], v0 * grain[2], grain[0], grain[3]);
     }
     const target = detail ? this.detailIndices : this.indices;
@@ -146,7 +148,7 @@ export class SkinnedGeometryBuilder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
     g.setAttribute('athBones', new THREE.Uint16BufferAttribute(this.bones, 4));
     g.setAttribute('athWeights', new THREE.Uint8BufferAttribute(this.weights, 3, true));
-    g.setAttribute('athSurface', new THREE.Float32BufferAttribute(this.surface, 3));
+    g.setAttribute('athSurface', new THREE.Float32BufferAttribute(this.surface, 4));
     g.setAttribute('athDetail', new THREE.Float32BufferAttribute(this.grain, 4));
     g.setAttribute('athFold', new THREE.Float32BufferAttribute(this.fold, 2));
     const all = this.indices.concat(this.detailIndices);
@@ -282,16 +284,16 @@ mat4 athSkin() {
 `;
 
 const SURFACE_HEADER = `
-attribute vec3 athSurface;
+attribute vec4 athSurface;
 attribute vec4 athDetail;
 attribute vec2 athFold;
-varying vec3 vAthSurface;
+varying vec4 vAthSurface;
 varying vec4 vAthDetail;
 varying vec2 vAthFold;
 `;
 
 const FRAGMENT_HEADER = `
-varying vec3 vAthSurface;
+varying vec4 vAthSurface;
 varying vec4 vAthDetail;
 uniform vec3 athFill;
 uniform vec3 athBounce;
@@ -364,6 +366,29 @@ const LIGHT = `
 }
 `;
 
+// Baked occlusion (vAthSurface.w, the share of the sky a point sees) dims the
+// light that comes from all round: the sky fill and the bounce, the
+// environment's reflections, the cloth's sheen and the rim. That glow left in
+// the armpits, between the legs and behind the knees is what makes a body
+// read as plastic. The sun is dimmed only a little (the crease's own shadow,
+// finer than the shadow map): it still lights a fold in the cloth's colour.
+const OCCLUSION = `
+{
+  float athAO = vAthSurface.w;
+  reflectedLight.indirectDiffuse *= athAO;
+  reflectedLight.indirectSpecular *= computeSpecularOcclusion(saturate(dot(geometryNormal, geometryViewDir)), athAO, material.roughness);
+  reflectedLight.directDiffuse *= mix(1.0, athAO, 0.45);
+  reflectedLight.directSpecular *= athAO;
+  #ifdef USE_SHEEN
+  sheenSpecularIndirect *= athAO;
+  sheenSpecularDirect *= athAO;
+  #endif
+  #ifdef USE_CLEARCOAT
+  clearcoatSpecularIndirect *= athAO;
+  #endif
+}
+`;
+
 // light: { fill, bounce, rim }, each [colour, strength]; null turns it off.
 export function setCharacterLight(light) {
   for (const [key, name] of [['fill', 'athFill'], ['bounce', 'athBounce'], ['rim', 'athRim']]) {
@@ -378,10 +403,17 @@ export function setCharacterLight(light) {
 // surfaces only: nothing reads the alpha but that pass.
 const MOVING = '#include <dithering_fragment>\ngl_FragColor.a = 0.0;';
 
+// Every injection must find its place in three's shader, or the change would
+// be lost silently: a missing chunk throws.
+function patch(source, search, replacement) {
+  if (!source.includes(search)) throw new Error('Athlete shader chunk not found: ' + search);
+  return source.replace(search, replacement);
+}
+
 // For a material that is not skinned (the ball).
 export function markMoving(material) {
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', MOVING);
+    shader.fragmentShader = patch(shader.fragmentShader, '#include <dithering_fragment>', MOVING);
     // In the stadium the roof's shadow falls on the ball as on whoever carries it.
     applyBowlShade(shader);
   };
@@ -397,9 +429,8 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
   material.onBeforeCompile = shader => {
     shader.uniforms.athBoneTexture = { value: boneTexture };
     if (depth) {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\n' + header)
-        .replace('#include <begin_vertex>', 'mat4 athM = athSkin();\nvec3 transformed = (athM * vec4(position, 1.0)).xyz;');
+      shader.vertexShader = patch(patch(shader.vertexShader, '#include <common>', '#include <common>\n' + header),
+        '#include <begin_vertex>', 'mat4 athM = athSkin();\nvec3 transformed = (athM * vec4(position, 1.0)).xyz;');
       return;
     }
     // Always present: three.js keeps one uniforms object per material, the
@@ -408,22 +439,24 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (detailMap) shader.uniforms.athDetailMap = { value: detailMap };
     if (foldMap) shader.uniforms.athFoldMap = { value: foldMap };
     Object.assign(shader.uniforms, CHARACTER_LIGHT);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\n' + header + SURFACE_HEADER)
-      .replace('#include <beginnormal_vertex>', 'mat4 athM = athSkin();\nvec3 objectNormal = normalize(mat3(athM) * normal);')
-      .replace('#include <begin_vertex>', 'vec3 transformed = (athM * vec4(position, 1.0)).xyz;\nvAthSurface = athSurface;\nvAthDetail = athDetail;\nvAthFold = athFold;');
-    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAGMENT_HEADER)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGHNESS)
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAthSurface.y;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL)
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT)
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif')
-      .replace('#include <dithering_fragment>', MOVING);
+    let vertex = shader.vertexShader, fragment = shader.fragmentShader;
+    vertex = patch(vertex, '#include <common>', '#include <common>\n' + header + SURFACE_HEADER);
+    vertex = patch(vertex, '#include <beginnormal_vertex>', 'mat4 athM = athSkin();\nvec3 objectNormal = normalize(mat3(athM) * normal);');
+    vertex = patch(vertex, '#include <begin_vertex>', 'vec3 transformed = (athM * vec4(position, 1.0)).xyz;\nvAthSurface = athSurface;\nvAthDetail = athDetail;\nvAthFold = athFold;');
+    fragment = patch(fragment, '#include <common>', '#include <common>\n' + FRAGMENT_HEADER);
+    fragment = patch(fragment, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGHNESS);
+    fragment = patch(fragment, '#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAthSurface.y;');
+    fragment = patch(fragment, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
+    fragment = patch(fragment, '#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT);
+    fragment = patch(fragment, '#include <aomap_fragment>', '#include <aomap_fragment>\n' + OCCLUSION);
+    fragment = patch(fragment, '#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif');
+    fragment = patch(fragment, '#include <dithering_fragment>', MOVING);
+    shader.vertexShader = vertex;
+    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + fragment;
     // In the stadium the roof's shadow falls on the players too.
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-3-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-4-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
   return material;
 }
 
