@@ -106,8 +106,11 @@ const STADIUM_LIGHT = {
     // A bright field under a dark bowl: the lamps light the grass about as
     // brightly as the afternoon sun does, the stands and the roof fall away
     // into the dark above it, and the sky is black. The moon is only a trace
-    // of fill, and the lenses burn above the bloom threshold.
-    exposure: 1.1, poles: 15000, turfReflection: 0.45, fillScale: 0.25, lamps: 1.35,
+    // of fill, and the lenses burn above the bloom threshold. Without the
+    // moon's fill and at the lower exposure the grass would lose a quarter
+    // of its light with the bowl, so the banks are brighter (15000 before):
+    // the field keeps its brightness, and only the stands and roof go dark.
+    exposure: 1.1, poles: 18500, turfReflection: 0.45, fillScale: 0.25, lamps: 1.35,
     hemisphere: { sky: '#1d2a44', ground: '#1a2414', intensity: 0.3 },
     // The air in a lit bowl glows a little, without lifting the far stands into a daytime haze.
     fog: '#1b2331', fogDensity: 0.0012,
@@ -182,7 +185,7 @@ function dropShadowMap(light) {
 }
 
 const SHADOW_SIZE = 48;   // yards covered by the sun's shadow map during play
-const FIELD_UNDER_LAMPS = new THREE.Color(0.034, 0.092, 0.012);   // linear radiance of the turf under the lamps
+const FIELD_UNDER_LAMPS = new THREE.Color(0.034, 0.092, 0.012);   // linear radiance of the turf under 15000 cd stadium banks
 const LAMP_RING = 48;     // lamp clusters round the stadium's roof edge in its environment map
 const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
 const UP = new THREE.Vector3(0, 1, 0);
@@ -320,10 +323,11 @@ export class Lighting {
       roof.position.y = 24;
       envScene.add(stands, roof);
     }
-    // Lit turf: its albedo times the lamps' irradiance (about 3) over pi; the
-    // practice field's pools are about half as bright.
+    // Lit turf: its albedo times the lamps' irradiance (about 3 under 15000 cd
+    // banks, and in step with them) over pi; the practice field's pools are
+    // about half as bright.
     const lit = p.poles > 0 && mode === 'night';
-    const groundColor = lit ? FIELD_UNDER_LAMPS.clone().multiplyScalar(stadium ? 1 : 0.5) : new THREE.Color(p.hemisphere.ground).multiplyScalar(mode === 'night' ? 0.25 : 0.9);
+    const groundColor = lit ? FIELD_UNDER_LAMPS.clone().multiplyScalar(stadium ? p.poles / 15000 : 0.5) : new THREE.Color(p.hemisphere.ground).multiplyScalar(mode === 'night' ? 0.25 : 0.9);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: groundColor }));
     ground.position.y = -1.5;
     envScene.add(ground);
