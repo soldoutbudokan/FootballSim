@@ -323,14 +323,17 @@ function paintShared(ctx, x0, y0) {
 
 // The atlas can be painted again at another scale (atlas.repaint(px), into a
 // new texture); every place in it is a fraction of its size, so the bodies'
-// texture coordinates hold at any scale.
-export function buildJerseyAtlas(players, { scale: px = 2 } = {}) {
+// texture coordinates hold at any scale. With `defer` a paint waits for
+// atlas.flush() (the athletes call it before each frame), so a scale chosen
+// and then changed before the first frame (the scene starts at Balanced,
+// then takes the player's tier) is painted only once.
+export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {}) {
   const { cols, rows } = ATLAS;
   if (players.length >= cols * rows) throw new Error('Jersey atlas holds ' + (cols * rows - 1) + ' players');
   const last = cols * rows - 1, offsets = new Map();
   const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
   players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
-  let ctx = null;
+  let ctx = null, pending = false;
   const paint = () => {
     const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px;
     PX = px;
@@ -348,18 +351,26 @@ export function buildJerseyAtlas(players, { scale: px = 2 } = {}) {
   const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
   const atlas = {
     offsets, scale, white, shared, texture: null, px: 0,
-    // Paints the atlas at px times the cell size into a new texture; the old
-    // one is the caller's to dispose.
+    // Paints the atlas at px times the cell size into a new texture (at the
+    // next flush() when deferred); the old one is the caller's to dispose.
     repaint(scaleTo) {
       px = scaleTo;
       const c = canvas(cols * ATLAS.cellW * px, rows * ATLAS.cellH * px);
       ctx = c.getContext('2d');
-      paint();
       const texture = new THREE.CanvasTexture(c);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = 8;
       atlas.texture = texture; atlas.px = px;
+      pending = true;
+      if (!defer) atlas.flush();
       return texture;
+    },
+    // Paints a deferred repaint; nothing to do otherwise.
+    flush() {
+      if (!pending) return;
+      pending = false;
+      paint();
+      atlas.texture.needsUpdate = true;
     },
   };
   atlas.repaint(px);
@@ -367,7 +378,7 @@ export function buildJerseyAtlas(players, { scale: px = 2 } = {}) {
   // loaded yet they were painted in a fallback, so paint again once it is.
   const face = '700 20px "Barlow Condensed"';
   if (typeof document !== 'undefined' && document.fonts?.load && !document.fonts.check(face)) {
-    document.fonts.load(face).then(found => { if (found.length) { paint(); atlas.texture.needsUpdate = true; } }).catch(() => {});
+    document.fonts.load(face).then(found => { if (found.length && !pending) { paint(); atlas.texture.needsUpdate = true; } }).catch(() => {});
   }
   return atlas;
 }
@@ -584,8 +595,8 @@ export const SURFACE = {
 // their numbers and the striped pants and socks; the detail array carries the
 // weave of each fabric, the stain noise the wear of a session), one
 // clear-coated material for the helmets, and the ball.
-export function createMaterials(players, { atlasScale = 2 } = {}) {
-  const atlas = buildJerseyAtlas(players, { scale: atlasScale });
+export function createMaterials(players, { atlasScale = 2, defer = false } = {}) {
+  const atlas = buildJerseyAtlas(players, { scale: atlasScale, defer });
   return {
     atlas,
     detail: detailTexture(),

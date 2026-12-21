@@ -64,7 +64,8 @@ export class Athletes {
     this.camera = options.camera || null;
     this.handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
     this.fixedAtlas = options.atlasScale !== undefined;
-    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality) });
+    // (Painted before the first frame: setQuality may change its size first.)
+    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality), defer: true });
     const geometry = createGeometries(), low = createGeometries({ low: true });
     this.squad = new Squad(scene, players.length, this.materials);
     this.group = this.squad.group;
@@ -156,9 +157,13 @@ export class Athletes {
 
   // The camera's lens: tan of half its field of view, and how much nearer
   // than through the game camera's lens a man looks.
+  // (One object, refilled: this runs twice a frame.)
   lens() {
-    const fov = this.camera?.fov ?? REFERENCE_FOV, tan = Math.tan(fov * Math.PI / 360);
-    return { fov, tan, scale: tan / Math.tan(REFERENCE_FOV * Math.PI / 360) };
+    const lens = this.lensState ||= { fov: 0, tan: 0, scale: 0 };
+    lens.fov = this.camera?.fov ?? REFERENCE_FOV;
+    lens.tan = Math.tan(lens.fov * Math.PI / 360);
+    lens.scale = lens.tan / Math.tan(REFERENCE_FOV * Math.PI / 360);
+    return lens;
   }
 
   // Full or reduced meshes per athlete, by his height on screen, cross-faded
@@ -221,6 +226,7 @@ export class Athletes {
 
   // height: the drawing buffer's height (px), for the level of detail.
   update(state, dt, { menu = false, replay = false, height = 0 } = {}) {
+    this.materials.atlas.flush();
     const ctx = this.frameContext(state, dt, menu);
     if (ctx.presnap && !menu && this.heroDistance > 0 && !this.prebaked) {
       this.prebaked = true;

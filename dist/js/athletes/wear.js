@@ -64,42 +64,52 @@ export class Wear {
   }
 
   // One frame of live play: dt is simulation time (zero while it stands still).
+  // (No closures or temporaries: this runs for every man every frame.)
   update(state, index, dt) {
     if (!(dt > 0)) return;
     for (const p of state.players) {
       const i = index.get(p.id);
       if (i === undefined || this.clean[i]) continue;
-      const W = this.rigs[i].world, w = this.row(i), t = i * 8, speed = Math.hypot(p.vx || 0, p.vz || 0);
+      const rig = this.rigs[i], W = rig.world, w = this.row(i), t = i * 8, speed = Math.hypot(p.vx || 0, p.vz || 0);
       // Sliding along the turf smears more than resting on it.
       const slide = dt * (1 + 0.25 * Math.min(speed, 6));
-      const touch = (k, on, add) => {
-        if (on) add(slide + (this.touching[t + k] ? 0 : SMEAR));
-        this.touching[t + k] = on ? 1 : 0;
-      };
-      const put = (slot, amount) => { w[slot] = Math.min(WEAR_CAP, w[slot] + amount); };
       for (let s = 0; s < 2; s++) {
-        touch(s, W.knees[s].y < GROUND.knee, a => { put(WEAR.kneeL + s, a * RATE.knee); put(WEAR.thighL + s, a * RATE.knee * 0.25); });
-        touch(2 + s, W.elbows[s].y < GROUND.elbow, a => put(WEAR.elbowL + s, a * RATE.elbow));
-        touch(4 + s, W.palms[s].y < GROUND.palm, a => put(WEAR.gloves, a * RATE.hand));
+        let a = this.touch(t + s, W.knees[s].y < GROUND.knee, slide);
+        if (a) { put(w, WEAR.kneeL + s, a * RATE.knee); put(w, WEAR.thighL + s, a * RATE.knee * 0.25); }
+        a = this.touch(t + 2 + s, W.elbows[s].y < GROUND.elbow, slide);
+        if (a) put(w, WEAR.elbowL + s, a * RATE.elbow);
+        a = this.touch(t + 4 + s, W.palms[s].y < GROUND.palm, slide);
+        if (a) put(w, WEAR.gloves, a * RATE.hand);
       }
       // On the ground: which way the chest faces says what took the turf.
       const pelvis = W.pelvis.y < GROUND.pelvis, chest = W.chest.y < GROUND.chest;
       if (pelvis || chest) {
-        const rig = this.rigs[i];
         const down = -_f.set(0, 0, 1).applyQuaternion(rig.chestQuat).y, leftDown = -_l.set(1, 0, 0).applyQuaternion(rig.chestQuat).y;
-        touch(6, pelvis, a => {
-          a *= RATE.body;
-          if (down > 0.4) { put(WEAR.front, a * 0.5); put(WEAR.thighL, a * 0.6); put(WEAR.thighR, a * 0.6); }
-          else if (down < -0.4) put(WEAR.seat, a);
-          else put(leftDown > 0 ? WEAR.hipL : WEAR.hipR, a);
-        });
-        touch(7, chest, a => put(down > -0.2 ? WEAR.front : WEAR.back, a * RATE.body));
+        let a = this.touch(t + 6, pelvis, slide) * RATE.body;
+        if (a) {
+          if (down > 0.4) { put(w, WEAR.front, a * 0.5); put(w, WEAR.thighL, a * 0.6); put(w, WEAR.thighR, a * 0.6); }
+          else if (down < -0.4) put(w, WEAR.seat, a);
+          else put(w, leftDown > 0 ? WEAR.hipL : WEAR.hipR, a);
+        }
+        a = this.touch(t + 7, chest, slide);
+        if (a) put(w, down > -0.2 ? WEAR.front : WEAR.back, a * RATE.body);
       } else this.touching[t + 6] = this.touching[t + 7] = 0;
       // Sweat comes with running.
       w[WEAR.sweat] = Math.min(1, w[WEAR.sweat] + dt * (0.002 + 0.0015 * Math.min(speed, 9)));
     }
   }
+
+  // A contact k this frame: how much it wears (0 when off the turf), the
+  // moment of touching down counting SMEAR seconds more.
+  touch(k, on, slide) {
+    const was = this.touching[k];
+    this.touching[k] = on ? 1 : 0;
+    return on ? slide + (was ? 0 : SMEAR) : 0;
+  }
 }
+
+// Adds wear to one region of a man's row, up to the cap.
+function put(w, slot, amount) { w[slot] = Math.min(WEAR_CAP, w[slot] + amount); }
 
 // The noise that breaks the wear into smears: a tiling 32-cube of fractal
 // value noise (red, equalised so that wear w covers about a share w of a

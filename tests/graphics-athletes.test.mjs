@@ -195,3 +195,33 @@ gfxTest('close-ups are baked in idle time, the men at the snap first; the jersey
     delete globalThis.requestIdleCallback;
   }
 });
+
+gfxTest('the jersey atlas is painted once, at the size of the tier it is first drawn at', () => {
+  // Each canvas counts the cells painted into it (one clip per cell).
+  const made = [], create = globalThis.document.createElement;
+  globalThis.document.createElement = () => {
+    const c = { width: 0, height: 0, style: {}, clips: 0 };
+    const ctx = new Proxy({}, { get: (t, k) => (k === 'clip' ? () => { c.clips++; } : k in t ? t[k] : noop), set: (t, k, v) => { t[k] = v; return true; } });
+    c.getContext = () => ctx;
+    made.push(c);
+    return c;
+  };
+  try {
+    const sim = new Simulation(7, { offense: 'mesh', coverage: 'cover3', personnel: 'nickel' });
+    const players = fullSquad(sim.players), camera = new THREE.PerspectiveCamera(46, 1.6, 0.1, 500);
+    camera.position.set(0, 12, -sim.spot + 14);
+    // The scene starts at Balanced and takes the player's tier before its first frame.
+    const athletes = new Athletes(new THREE.Scene(), players, { camera, quality: { id: 'balanced' } });
+    athletes.setQuality({ id: 'high', shadow: 2048, hero: 9 });
+    const atlases = () => made.filter(c => c.width === 2048 || c.width === 4096);
+    assert.ok(atlases().every(c => c.clips === 0), 'nothing painted before the first frame');
+    athletes.update(sim.snapshot(), 1 / 60);
+    assert.deepEqual(atlases().map(c => [c.width, c.clips > 0]), [[2048, false], [4096, true]], 'only the 4096 px atlas is painted');
+    const painted = atlases()[1].clips;
+    athletes.update(sim.snapshot(), 1 / 60);
+    assert.equal(atlases()[1].clips, painted, 'and only once');
+    athletes.dispose();
+  } finally {
+    globalThis.document.createElement = create;
+  }
+});
