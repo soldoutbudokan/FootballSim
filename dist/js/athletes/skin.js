@@ -321,6 +321,9 @@ uniform mediump sampler3D athStainMap;
 varying vec4 vAthWear;
 varying vec3 vAthBind;
 #endif
+#ifdef ATH_FADE
+varying float vAthFade;
+#endif
 `;
 
 // The detail layer's blue channel varies the roughness; its alpha darkens the
@@ -368,9 +371,18 @@ float athWearAt(int b, vec3 p, vec3 n, float knee, vec4 w0, vec4 w1, vec4 w2) {
   return 0.0;
 }
 #endif
+#ifdef ATH_FADE
+varying float vAthFade;
+#endif
 #define ATH_STRIDE ${stride}
 `;
 const WEAR_VERTEX = `
+#ifdef ATH_FADE
+{
+  int athId = int(athBones.x + 0.5), athRow = athId / ATH_STRIDE;
+  vAthFade = texelFetch(athBoneTexture, ivec2((ATH_STRIDE - 1) * 4 + 3, athRow), 0).w;
+}
+#endif
 #ifdef ATH_WEAR
 {
   int athId = int(athBones.x + 0.5), athRow = athId / ATH_STRIDE, athX = (ATH_STRIDE - 1) * 4;
@@ -379,6 +391,24 @@ const WEAR_VERTEX = `
   vAthWear = vec4(athWearAt(athId - athRow * ATH_STRIDE, position, normal, athW3.z, athW0, athW1, athW2), athW3.xy, 0.0);
   // Each man's stains fall on another part of the noise.
   vAthBind = position + fract(vec3(0.618, 0.382, 0.271) * float(athRow)) * 4.0;
+}
+#endif
+`;
+
+// A man changing level of detail (athletes.js) is drawn by both levels for a
+// moment, each keeping its share of a 4x4 ordered dither: the reduced level
+// the pixels under his fade (0 to 1), the full level the rest.
+const FADE = `
+#ifdef ATH_FADE
+{
+  const float athBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+  ivec2 athPx = ivec2(gl_FragCoord.xy) & 3;
+  bool athLow = (athBayer[athPx.y * 4 + athPx.x] + 0.5) / 16.0 < vAthFade;
+  #ifdef ATH_FADE_LOW
+  if (!athLow) discard;
+  #else
+  if (athLow) discard;
+  #endif
 }
 #endif
 `;
@@ -536,7 +566,8 @@ export function markMoving(material) {
 }
 
 // boneTexture: BoneTexture.texture (it carries the stride of its rows).
-export function skinMaterial(material, boneTexture, { depth = false, detailMap = null, foldMap = null, stainMap = null } = {}) {
+// fade: 'full' or 'low' compiles the cross-fade variant of that level.
+export function skinMaterial(material, boneTexture, { depth = false, detailMap = null, foldMap = null, stainMap = null, fade = null } = {}) {
   const detailed = () => !!detailMap && material.userData.athDetail !== false;
   const folded = () => !!foldMap && material.userData.athDetail !== false;
   const worn = () => !!stainMap && detailed();
@@ -560,6 +591,7 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     vertex = patch(vertex, '#include <beginnormal_vertex>', 'mat4 athM = athSkin();\nvec3 objectNormal = normalize(mat3(athM) * normal);');
     vertex = patch(vertex, '#include <begin_vertex>', 'vec3 transformed = (athM * vec4(position, 1.0)).xyz;\nvAthSurface = athSurface;\nvAthDetail = athDetail;\nvAthFold = athFold;\n' + WEAR_VERTEX);
     fragment = patch(fragment, '#include <common>', '#include <common>\n' + FRAGMENT_HEADER);
+    if (fade) fragment = patch(fragment, '#include <clipping_planes_fragment>', FADE + '#include <clipping_planes_fragment>');
     fragment = patch(fragment, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGHNESS + STAIN);
     fragment = patch(fragment, '#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAthSurface.y;');
     fragment = patch(fragment, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
@@ -570,8 +602,9 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     // mip sharper: numerals and nameplates stay legible a fifth further out.
     if (detailed()) fragment = patch(fragment, '#include <map_fragment>', patch(THREE.ShaderChunk.map_fragment, 'texture2D( map, vMapUv )', 'texture( map, vMapUv, -0.5 )'));
     fragment = patch(fragment, '#include <dithering_fragment>', MOVING);
-    shader.vertexShader = (worn() ? '#define ATH_WEAR\n' : '') + vertex;
-    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + (worn() ? '#define ATH_WEAR\n' : '') + fragment;
+    const fading = fade ? '#define ATH_FADE\n' + (fade === 'low' ? '#define ATH_FADE_LOW\n' : '') : '';
+    shader.vertexShader = (worn() ? '#define ATH_WEAR\n' : '') + fading + vertex;
+    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + (worn() ? '#define ATH_WEAR\n' : '') + fading + fragment;
     // In the stadium the roof's shadow falls on the players too.
     applyBowlShade(shader);
     // Then each direct light, the bowl's shade and the shadows already in its
@@ -580,7 +613,7 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
     shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-6-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-6-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
   return material;
 }
 
