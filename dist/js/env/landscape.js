@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, sceneZ, standard } from './common.js';
+import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, patchShader, sceneZ, standard } from './common.js';
 import { LAYOUT } from './facility.js';
 
 // Everything beyond the fence: trees, gentle terrain, a distant tree line,
@@ -213,6 +213,11 @@ function treeSites(random) {
   return sites;
 }
 
+// The sun as the leaves see it, shared by the trees and the distant tree line:
+// world direction, and colour x intensity (none at night, when the "sun" is a
+// pole bank).
+const TREE_LIGHT = { treeSun: { value: new THREE.Vector3(0, 1, 0) }, treeSunColor: { value: new THREE.Color(0, 0, 0) } };
+
 export function buildTrees(parent) {
   const random = makeRandom(8123);
   const templates = [];
@@ -239,7 +244,7 @@ export function buildTrees(parent) {
     alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide,
   });
   // Sunlight through the canopy: looking toward the sun, leaves glow yellow-green.
-  const uniforms = { treeSun: { value: new THREE.Vector3(0, 1, 0) }, treeSunColor: { value: new THREE.Color(0, 0, 0) } };
+  const uniforms = TREE_LIGHT;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.fragmentShader = 'uniform vec3 treeSun;\nuniform vec3 treeSunColor;\n' + shader.fragmentShader
@@ -314,68 +319,164 @@ export function buildTerrain(parent) {
   return mesh;
 }
 
+// The distant tree line: three rings of painted forest standing on the
+// terrain, each farther, higher and hazier than the last. A ring is seen from
+// inside, so a facet's own normal would light it by the side of the compass it
+// happens to stand on (the north arc faced away from the afternoon sun and
+// read as a slate-blue cutout). Instead every texel says which way the foliage
+// there faces: the band is drawn as rounded crowns, lit on top and on their
+// sun side, with dark understorey between the trunks, in the near trees' greens.
+// r: how light the foliage is (a ramp from shaded blue-green to sunlit yellow
+// green), g: facing across the band, b: facing up, a: coverage. One fetch.
+const LINE = { width: 2048, height: 256 };
+// Linear albedo at the two ends of the ramp: its middle is the near trees' mean.
+const LINE_DARK = new THREE.Color(0.009, 0.022, 0.013), LINE_LIGHT = new THREE.Color(0.056, 0.104, 0.014);
+
 function treeLineTexture() {
-  const random = makeRandom(4412);
-  return canvasTexture(2048, 256, (c, w, h) => {
-    c.clearRect(0, 0, w, h);
-    // Rows of crowns from back (higher, paler) to front (lower, darker). Each
-    // crown is a core plus a ring of lobes so the canopy edge reads as foliage.
-    const rows = [[0.5, 22, 0.86], [0.6, 20, 0.74], [0.7, 18, 0.64], [0.8, 16, 0.56]];
-    for (const [rowY, size, tone] of rows) {
-      for (let x = -30; x < w + 30; x += size * (0.5 + random() * 0.6)) {
-        const conifer = random() < 0.25;
-        const r = size * (0.6 + random() * 0.8), top = h * rowY - random() * h * 0.2 - r;
-        const t = tone * (0.85 + random() * 0.25);
-        const light = `rgb(${Math.round(104 * t)},${Math.round(128 * t)},${Math.round(84 * t)})`;
-        const dark = `rgb(${Math.round(50 * t)},${Math.round(68 * t)},${Math.round(46 * t)})`;
-        const g = c.createLinearGradient(0, top, 0, top + 2.4 * r);
-        g.addColorStop(0, light);
-        g.addColorStop(1, dark);
-        c.fillStyle = g;
-        c.beginPath();
-        if (conifer) {
-          c.moveTo(x, top - r * 0.8);
-          for (let k = 0; k <= 6; k++) {
-            const yy = top - r * 0.8 + k * r * 0.5, ww = r * 0.18 * (k + 1);
-            c.lineTo(x + ww, yy); c.lineTo(x + ww * 0.55, yy);
-          }
-          c.lineTo(x - r * 0.7, top + r * 2.4);
-          for (let k = 6; k >= 0; k--) {
-            const yy = top - r * 0.8 + k * r * 0.5, ww = r * 0.18 * (k + 1);
-            c.lineTo(x - ww * 0.55, yy); c.lineTo(x - ww, yy);
-          }
-          c.closePath();
-          c.fill();
-        } else {
-          c.ellipse(x, top + r, r, r * 0.95, 0, 0, Math.PI * 2);
-          c.fill();
-          for (let k = 0; k < 11; k++) {
-            const a = Math.PI * (1.05 + random() * 0.9), lr = r * (0.28 + random() * 0.25);
-            c.beginPath();
-            c.arc(x + Math.cos(a) * r * 0.9, top + r + Math.sin(a) * r * 0.85, lr, 0, Math.PI * 2);
-            c.fill();
-          }
-        }
-        c.fillRect(x - r, top + r, 2 * r, h - top - r);
+  const { width: W, height: H } = LINE, random = makeRandom(4412);
+  const data = new Uint8Array(W * H * 4);
+  const hash = (x, y) => {
+    let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  // Rows run top to bottom on the canvas; the texture's first row is its
+  // bottom, and x wraps so the band tiles round the ring without a seam.
+  const put = (x, y, tone, nx, ny) => {
+    if (y < 0 || y >= H) return;
+    const i = ((H - 1 - y) * W + ((x % W) + W) % W) * 4;
+    data[i] = Math.max(0, Math.min(255, tone * 255));
+    data[i + 1] = 127.5 + 127 * Math.max(-1, Math.min(1, nx));
+    data[i + 2] = 127.5 + 127 * Math.max(-1, Math.min(1, ny));
+    data[i + 3] = 255;
+  };
+  // A mass of foliage: a disc with a sphere's normals and a leafy, lumpy rim,
+  // darker where it turns away and in the gaps between leaf clumps.
+  const lobe = (cx, cy, r, tone, squash = 1) => {
+    const phase = random() * 6.28, lumps = 4 + Math.floor(random() * 4);
+    for (let y = Math.floor(cy - r * 1.1); y <= Math.ceil(cy + r * 1.1); y++) {
+      for (let x = Math.floor(cx - r * 1.1); x <= Math.ceil(cx + r * 1.1); x++) {
+        const dx = (x + 0.5 - cx) / r, dy = (y + 0.5 - cy) / (r * squash), d2 = dx * dx + dy * dy;
+        const edge = 0.9 + 0.07 * Math.sin(Math.atan2(dy, dx) * lumps + phase) + 0.16 * (hash(x, y) - 0.5);
+        if (d2 > edge * edge) continue;
+        const nz = Math.sqrt(Math.max(0, 1 - d2)), leaf = 0.8 + 0.4 * hash(x >> 1, (y >> 1) + 7919);
+        put(x, y, tone * (0.66 + 0.34 * nz) * leaf, dx, -dy + 0.15);
       }
     }
-  });
+  };
+  // Trunks and undergrowth below a crown: dark, facing out, ragged at the sides.
+  const skirt = (cx, top, r, tone) => {
+    for (let y = Math.floor(top); y < H; y++) {
+      const depth = (y - top) / Math.max(1, H - top), w = r * (0.85 - 0.2 * depth);
+      for (let x = Math.floor(cx - w - 2); x <= Math.ceil(cx + w + 2); x++) {
+        if (Math.abs(x + 0.5 - cx) > w + 2.5 * (hash(x, y) - 0.5)) continue;
+        put(x, y, tone * (0.42 - 0.2 * depth) * (0.8 + 0.4 * hash(x, y + 4001)), 0.2 * (hash(x + 9, y) - 0.5), 0.12);
+      }
+    }
+  };
+  // A spruce: stacked tiers narrowing to a spire, its sides turned away.
+  const spruce = (cx, tip, height, half, tone) => {
+    const tiers = 6 + Math.floor(random() * 4);
+    for (let y = Math.floor(tip); y < tip + height; y++) {
+      const t = (y - tip) / height, tier = (t * tiers) % 1;
+      const w = half * Math.pow(t, 0.9) * (0.7 + 0.3 * tier) + 0.6;
+      for (let x = Math.floor(cx - w - 1); x <= Math.ceil(cx + w + 1); x++) {
+        const across = (x + 0.5 - cx) / w;
+        if (Math.abs(across) > 1 + 0.25 * (hash(x, y) - 0.5)) continue;
+        put(x, y, tone * (0.75 + 0.25 * tier) * (0.8 + 0.4 * hash(x >> 1, (y >> 1) + 131)), 0.8 * across, 0.3);
+      }
+    }
+  };
+  // Rows from the back (crowns highest on the band) to the front; [crown
+  // centre as a share of the band's height, crown radius in texels].
+  for (const [row, size] of [[0.42, 19], [0.52, 18], [0.62, 16], [0.72, 15]]) {
+    for (let x = 0; x < W; x += size * (0.55 + random() * 0.7)) {
+      const kind = random(), tone = 0.5 + random() * 0.4;
+      const r = size * (0.65 + random() * 0.7) * (kind > 0.93 ? 1.45 : 1);   // now and then a tall crown above the rest
+      const cy = H * row - random() * H * 0.14 - (kind > 0.93 ? r * 0.6 : 0);
+      if (kind < 0.2) {
+        // Conifers, some of them spires standing clear of the canopy.
+        const tall = r * (2 + random() * 1.2) * (kind < 0.03 ? 1.35 : 1);
+        skirt(x, cy + r * 0.6, r * 0.6, tone);
+        spruce(x, cy + r * 0.9 - tall, tall, tall * (0.26 + random() * 0.08), tone * 0.62);
+        continue;
+      }
+      skirt(x, cy, r, tone);
+      lobe(x, cy, r, tone, 0.92);
+      // The crown's surface: smaller masses round its upper half, lowest first.
+      const masses = [];
+      for (let k = 0, n = 3 + Math.floor(random() * 4); k < n; k++) {
+        const a = Math.PI * (1.08 + random() * 0.84), d = r * (0.5 + random() * 0.3);
+        masses.push([x + Math.cos(a) * d, cy + Math.sin(a) * d * 0.9, r * (0.38 + random() * 0.24)]);
+      }
+      masses.sort((a, b) => b[1] - a[1]);
+      for (const [mx, my, mr] of masses) lobe(mx, my, mr, tone * (0.95 + random() * 0.15));
+    }
+  }
+  // Transparent texels take the mean of the covered ones, so the mip-mapped
+  // edges blend into foliage, not into black (as the leaf atlas does).
+  const mean = [0, 0, 0];
+  let covered = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    mean[0] += data[i]; mean[1] += data[i + 1]; mean[2] += data[i + 2]; covered++;
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]) continue;
+    data[i] = mean[0] / covered; data[i + 1] = 128; data[i + 2] = mean[2] / covered;
+  }
+  const texture = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
 }
 
+// [radius, height, base y, times the band repeats round the ring]. The
+// repeats differ so that the layers never line up.
+const LINE_RINGS = [[262, 24, -2.5, 7], [318, 34, -2, 9], [470, 46, 6, 13]];
+
 export function buildTreeLine(parent) {
-  const texture = treeLineTexture();
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.repeat.set(9, 1);
   const material = new THREE.MeshStandardMaterial({
-    map: texture, roughness: 1, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide,
+    map: treeLineTexture(), roughness: 1, metalness: 0, alphaTest: 0.5, alphaToCoverage: true, side: THREE.BackSide,
   });
+  const uniforms = { lineDark: { value: LINE_DARK }, lineLight: { value: LINE_LIGHT } };
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms, TREE_LIGHT);
+    shader.fragmentShader = 'uniform vec3 lineDark;\nuniform vec3 lineLight;\nuniform vec3 treeSun;\nuniform vec3 treeSunColor;\n' + patchShader(shader.fragmentShader, [
+      ['#include <map_fragment>', /* glsl */`
+        vec4 lineTexel = texture2D(map, vMapUv);
+        diffuseColor = vec4(mix(lineDark, lineLight, lineTexel.r), opacity * lineTexel.a);`],
+      // The facet's normal points into the ring (it is drawn from inside):
+      // with world up it spans the crown's frame, and the texel turns it.
+      ['#include <normal_fragment_begin>', /* glsl */`#include <normal_fragment_begin>
+        {
+          vec3 lineIn = normalize(vNormal), lineUp = normalize(viewMatrix[1].xyz);
+          vec3 lineAcross = normalize(cross(lineIn, lineUp));
+          vec2 lineFacing = lineTexel.gb * 2.0 - 1.0;
+          normal = normalize(lineAcross * lineFacing.x + lineUp * lineFacing.y + lineIn * sqrt(max(0.04, 1.0 - dot(lineFacing, lineFacing))));
+          nonPerturbedNormal = normal;
+        }`],
+      // The same glow through the leaves toward the sun as the near trees.
+      ['#include <lights_fragment_end>', /* glsl */`#include <lights_fragment_end>
+        float lineThrough = pow(clamp(dot(-geometryViewDir, normalize((viewMatrix * vec4(treeSun, 0.0)).xyz)), 0.0, 1.0), 2.0);
+        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.05, 0.45) * treeSunColor * (lineThrough * 0.11 + 0.03);`],
+    ]);
+  };
+  material.customProgramCacheKey = () => 'tree-line-v2';
   const group = new THREE.Group();
   group.name = 'tree-line';
-  for (const [radius, height, y] of [[318, 34, -2], [470, 46, 6]]) {
+  for (const [radius, height, y, repeat] of LINE_RINGS) {
     const geometry = new THREE.CylinderGeometry(radius, radius, height, 96, 1, true);
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * repeat);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(GROUND_CENTER.x, y + height / 2, sceneZ(GROUND_CENTER.z));
     mesh.rotation.y = radius * 0.01;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     group.add(mesh);
   }
   parent.add(group);

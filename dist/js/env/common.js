@@ -284,6 +284,16 @@ export class StaticBatch {
 // the authored normal on both faces.
 export const KEEP_NORMAL_FRAGMENT = '#include <normal_fragment_begin>\nnormal = normalize( vNormal );\nnonPerturbedNormal = normal;';
 
+// Shader edits made with onBeforeCompile: each [search, replacement] pair must
+// match, so a renamed chunk in a three.js update fails loudly, not silently.
+export function patchShader(source, pairs) {
+  for (const [search, replacement] of pairs) {
+    if (!source.includes(search)) throw new Error('Shader chunk not found: ' + search);
+    source = source.replace(search, replacement);
+  }
+  return source;
+}
+
 // Soft, dark ground decals ("contact AO") under props. One instanced mesh for
 // the whole facility; each blob is an ellipse or rounded rectangle.
 export class ContactShadows {
