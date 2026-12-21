@@ -298,7 +298,18 @@ varying vec4 vAthDetail;
 uniform vec3 athFill;
 uniform vec3 athBounce;
 uniform vec3 athRim;
+uniform float athBackRim;
 varying vec2 vAthFold;
+// Each direct light that stands behind a player, as the camera sees him,
+// catches his edges: a rim on the side the light comes from (a warm outline
+// against a low sun, the lamp banks behind the play at night). Cloth with a
+// sheen already glows at those angles, so it takes a little less.
+void athBacklight(const in IncidentLight directLight, const in vec3 n, const in vec3 v, inout ReflectedLight reflectedLight) {
+  float back = saturate(dot(directLight.direction, -v));
+  float edge = 1.0 - saturate(dot(n, v));
+  float wrap = saturate(dot(n, directLight.direction) + 0.35);
+  reflectedLight.directSpecular += directLight.color * (athBackRim * (1.0 - vAthSurface.z) * back * back * edge * edge * edge * wrap);
+}
 #ifdef ATH_DETAIL
 uniform mediump sampler2DArray athDetailMap;
 #endif
@@ -356,7 +367,7 @@ const NORMAL = `
 // the edges that face away from the camera keeps a dark jersey apart from a
 // dark background. Shared by every athlete material; setCharacterLight sets
 // it for the lighting preset.
-const CHARACTER_LIGHT = { athFill: { value: new THREE.Color(0, 0, 0) }, athBounce: { value: new THREE.Color(0, 0, 0) }, athRim: { value: new THREE.Color(0, 0, 0) } };
+const CHARACTER_LIGHT = { athFill: { value: new THREE.Color(0, 0, 0) }, athBounce: { value: new THREE.Color(0, 0, 0) }, athRim: { value: new THREE.Color(0, 0, 0) }, athBackRim: { value: 0 } };
 const LIGHT = `
 {
   vec3 athUp = inverseTransformDirection(normal, viewMatrix);
@@ -389,12 +400,40 @@ const OCCLUSION = `
 }
 `;
 
-// light: { fill, bounce, rim }, each [colour, strength]; null turns it off.
+// The sheen (the soft glow of cloth at grazing angles) takes the cloth's own
+// colour, so a navy or red jersey does not wear a whitish edge; white stays white.
+const SHEEN = `
+#ifdef USE_SHEEN
+material.sheenColor *= vAthSurface.z * mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3)), 0.6);
+#endif
+`;
+
+// A helmet's glints stay steady: where the shell curves fast across a pixel
+// (a small or distant helmet) its clear coat and paint are made rougher by
+// how much the normal turns within that pixel, so the sun's highlight is a
+// small spot that blooms the same every frame, not a one-pixel star that
+// twinkles as the head bobs.
+const GLINT = `
+#ifdef USE_CLEARCOAT
+{
+  vec3 athDx = dFdx(nonPerturbedNormal), athDy = dFdy(nonPerturbedNormal);
+  float athSpread = min(2.0 * (dot(athDx, athDx) + dot(athDy, athDy)), 0.18);
+  material.clearcoatRoughness = min(sqrt(sqrt(pow4(material.clearcoatRoughness) + athSpread)), 1.0);
+  material.roughness = min(sqrt(sqrt(pow4(material.roughness) + athSpread)), 1.0);
+}
+#endif
+`;
+
+// light: { fill, bounce, rim }, each [colour, strength], and backRim, the
+// strength of the rim the real lights draw (athBacklight); null turns it off.
+// The rim that only follows the camera is kept at half the preset's strength:
+// the outline mostly comes from where the lights really are.
 export function setCharacterLight(light) {
-  for (const [key, name] of [['fill', 'athFill'], ['bounce', 'athBounce'], ['rim', 'athRim']]) {
+  for (const [key, name, k] of [['fill', 'athFill', 1], ['bounce', 'athBounce', 1], ['rim', 'athRim', 0.5]]) {
     const value = CHARACTER_LIGHT[name].value;
-    if (light?.[key]) value.set(light[key][0]).multiplyScalar(light[key][1]); else value.setScalar(0);
+    if (light?.[key]) value.set(light[key][0]).multiplyScalar(light[key][1] * k); else value.setScalar(0);
   }
+  CHARACTER_LIGHT.athBackRim.value = light ? light.backRim ?? 0.25 : 0;
 }
 
 // What moves by itself says so in the alpha it writes (0; the still world
@@ -405,10 +444,13 @@ const MOVING = '#include <dithering_fragment>\ngl_FragColor.a = 0.0;';
 
 // Every injection must find its place in three's shader, or the change would
 // be lost silently: a missing chunk throws.
-function patch(source, search, replacement) {
+function patch(source, search, replacement, all = false) {
   if (!source.includes(search)) throw new Error('Athlete shader chunk not found: ' + search);
-  return source.replace(search, replacement);
+  return all ? source.replaceAll(search, replacement) : source.replace(search, replacement);
 }
+
+// Every direct light's shading in three's lights_fragment_begin.
+const RE_DIRECT = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 
 // For a material that is not skinned (the ball).
 export function markMoving(material) {
@@ -449,14 +491,22 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     fragment = patch(fragment, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     fragment = patch(fragment, '#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT);
     fragment = patch(fragment, '#include <aomap_fragment>', '#include <aomap_fragment>\n' + OCCLUSION);
-    fragment = patch(fragment, '#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_SHEEN\nmaterial.sheenColor *= vAthSurface.z;\n#endif');
+    fragment = patch(fragment, '#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + SHEEN + GLINT);
+    // With the weave layers (Balanced and up) the jersey atlas is read half a
+    // mip sharper: numerals and nameplates stay legible a fifth further out.
+    if (detailed()) fragment = patch(fragment, '#include <map_fragment>', patch(THREE.ShaderChunk.map_fragment, 'texture2D( map, vMapUv )', 'texture( map, vMapUv, -0.5 )'));
     fragment = patch(fragment, '#include <dithering_fragment>', MOVING);
     shader.vertexShader = vertex;
     shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + fragment;
     // In the stadium the roof's shadow falls on the players too.
     applyBowlShade(shader);
+    // Then each direct light, the bowl's shade and the shadows already in its
+    // colour, also draws its backlight rim.
+    let lit = shader.fragmentShader;
+    if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
+    shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-4-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-5-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
   return material;
 }
 

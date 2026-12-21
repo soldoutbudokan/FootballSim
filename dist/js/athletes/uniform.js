@@ -9,6 +9,9 @@ import { foldTexture } from './folds.js';
 export const TEAM = {
   navy: '#0e2440',
   white: '#eeeeea',
+  // The white jersey's cloth is a step below paint white, so its sunlit side
+  // keeps its folds instead of clipping flat (numbers and trim stay white).
+  whiteJersey: '#e0e0da',
   red: '#b9281f',
   silver: '#b4b9c0',
   pants: '#8e949d',
@@ -24,7 +27,7 @@ export const SKIN_TONES = ['#e2b08d', '#c98f66', '#a86d47', '#855536', '#633d2b'
 export function jerseyFor(spec) {
   if (spec.role === 'qb') return { jersey: TEAM.red, number: TEAM.numberLight, outline: '#0b1522', trim: TEAM.numberLight, light: false };
   if (spec.team === 'offense') return { jersey: TEAM.navy, number: TEAM.numberLight, outline: TEAM.silver, trim: TEAM.silver, light: false };
-  return { jersey: TEAM.white, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, light: true };
+  return { jersey: TEAM.whiteJersey, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, light: true };
 }
 
 // Per-player look that does not depend on the jersey: skin, gloves, cleats,
@@ -180,7 +183,7 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   const pxU = t.W / TORSO.around, pxV = t.H / TORSO.span, squeeze = pxU / pxV;
   // Ventilated side panels under the arms and their seams.
   for (const u of [0, 0.5, 1]) {
-    t.rect(u - 0.045, 0, u + 0.045, 0.6, shade + (look.light ? '0.07)' : '0.16)'));
+    t.rect(u - 0.045, 0, u + 0.045, 0.6, shade + (look.light ? '0.1)' : '0.16)'));
     for (const e of [-0.045, 0.045]) t.rect(u + e - 0.002, 0, u + e + 0.002, 0.6, shade + '0.2)');
   }
   // The yoke seam over the shoulder pads, front and back, and a faint
@@ -189,9 +192,11 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   t.rect(0, 0.742, 1, 0.93, tintTo + '0.035)');
   // Folds shaded into the cloth: pulled from under the arms towards the
   // middle of the body, and bunched where the jersey goes into the belt.
+  // Each has a shaded and a lit edge; on white cloth the shade is softer but
+  // still there, or a white jersey reads as a flat shape.
   const fold = (u0, v0, u1, v1, width, strength) => {
     ctx.lineCap = 'round';
-    for (const [dy, color, k] of [[0, shade, 1], [-width * 0.55 * PX, tintTo, look.light ? 0 : 0.5]]) {
+    for (const [dy, color, k] of [[0, shade, 1], [-width * 0.55 * PX, tintTo, look.light ? 0.35 : 0.5]]) {
       for (const w of [1, 0.55]) {
         ctx.strokeStyle = color + (strength * k * 0.5) + ')'; ctx.lineWidth = width * w * PX;
         ctx.beginPath(); ctx.moveTo(t.x(u0), t.y(v0) + dy);
@@ -203,12 +208,12 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   for (const [centre, dir] of [[0.75, 1], [0.75, -1], [0.25, 1], [0.25, -1]]) {
     for (let i = 0; i < 3; i++) {
       const v = 0.5 - i * 0.13 - 0.06 * rnd(i + centre * 8 + dir);
-      fold(centre + dir * 0.2, v, centre + dir * (0.05 + 0.05 * rnd(i + 20)), v - 0.12 - 0.08 * rnd(i + 40), 7, look.light ? 0.08 : 0.15);
+      fold(centre + dir * 0.2, v, centre + dir * (0.05 + 0.05 * rnd(i + 20)), v - 0.12 - 0.08 * rnd(i + 40), 7, look.light ? 0.13 : 0.15);
     }
   }
   for (let i = 0; i < 9; i++) {
     const u = (i + rnd(i + 60)) / 9, len = 0.05 + 0.06 * rnd(i + 70), v = 0.03 + 0.12 * rnd(i + 80);
-    fold(u, v, u + len, v + 0.03 * (rnd(i + 90) - 0.5), 5, look.light ? 0.08 : 0.15);
+    fold(u, v, u + len, v + 0.03 * (rnd(i + 90) - 0.5), 5, look.light ? 0.13 : 0.15);
   }
   // Ribbed collar with a V at the front and the club's diamond under it.
   t.rect(0, 0.955, 1, 1.02, look.trim);
@@ -557,7 +562,7 @@ export const SURFACE = {
 };
 
 // The squad's materials: one for every body (vertex colours carry the skin,
-// glove and cleat colours and baked occlusion; the atlas carries the jerseys,
+// glove and cleat colours; the atlas carries the jerseys,
 // their numbers and the striped pants and socks; the detail array carries the
 // weave of each fabric), one clear-coated material for the helmets, and the
 // ball.
@@ -568,7 +573,7 @@ export function createMaterials(players, { atlasScale = 2 } = {}) {
     detail: detailTexture(),
     folds: foldTexture(),
     body: new THREE.MeshPhysicalMaterial({ name: 'athlete-body', map: atlas.texture, vertexColors: true, roughness: 1, metalness: 1, sheen: 1, sheenRoughness: 0.5, sheenColor: '#ffffff' }),
-    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.06 }),
+    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.08 }),
     leather: new THREE.MeshStandardMaterial({ name: 'ball-leather', map: leatherTexture(), normalMap: leatherNormal(), normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.58 }),
     laces: new THREE.MeshStandardMaterial({ name: 'ball-laces', color: '#efece2', roughness: 0.75 }),
   };
