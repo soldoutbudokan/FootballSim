@@ -599,6 +599,94 @@ function suiteTexture() {
   }));
 }
 
+// The rooms behind the glass, from Balanced up (interior mapping). The view
+// ray goes on through the glass into the bay's room, 1.5 yd wide and 2.4
+// deep, and stops at the first of its back wall, side walls, ceiling or
+// floor: so the rooms shift with parallax as the camera moves. A panel of
+// light in each ceiling, a screen on some back walls, and up to two people
+// standing at the glass, dark against the room. What comes through the glass
+// is what the glass does not reflect (Fresnel). Its light is the suites'
+// intensity of the lighting preset. Performance keeps the flat picture.
+const SUITE_PARS = /* glsl */`
+#ifdef SUITE_ROOMS
+float suiteHash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
+// 1 where x < edge, softened over aa.
+float suiteBelow(float x, float edge, float aa) { return 1.0 - smoothstep(edge - aa, edge + aa, x); }
+// g: where on the glass (yards along the strip, up from its foot); s: yards
+// across and up the ray moves per yard into the room; aa: yards per pixel.
+vec3 suiteRoom(vec2 g, vec2 s, float aa) {
+  float bay = floor(g.x / 1.5), h = suiteHash(bay);
+  vec2 q = vec2(g.x - bay * 1.5, g.y);
+  // The frames: a mullion between bays, a sill and a head.
+  float pane = (1.0 - suiteBelow(q.x, 0.05, aa)) * suiteBelow(q.x, 1.45, aa) * (1.0 - suiteBelow(q.y, 0.4, aa)) * suiteBelow(q.y, 3.4, aa);
+  if (pane <= 0.0) return vec3(0.0);
+  float tx = s.x > 0.0 ? (1.45 - q.x) / s.x : (0.05 - q.x) / min(s.x, -1e-4);
+  float ty = s.y > 0.0 ? (3.45 - q.y) / s.y : (0.3 - q.y) / min(s.y, -1e-4);
+  float t = min(2.4, min(tx, ty));
+  vec2 p = q + s * t;
+  // Each room its own walls, and its lights up, down, or (one in ten) off.
+  vec3 wall = h < 0.3 ? vec3(0.13, 0.16, 0.24) : mix(vec3(0.4, 0.33, 0.25), vec3(0.37, 0.36, 0.35), fract(h * 7.0));
+  float on = fract(h * 31.0) < 0.1 ? 0.06 : 0.5 + 0.5 * fract(h * 17.0);
+  float lit = 0.25 + 0.75 * smoothstep(0.3, 3.4, p.y);
+  vec3 color;
+  if (t == ty && s.y > 0.0) {
+    float panel = suiteBelow(abs(p.x - 0.75), 0.4, aa) * suiteBelow(abs(t - 1.2), 0.65, aa * 2.0);
+    color = mix(vec3(0.3, 0.28, 0.25), vec3(2.4, 2.1, 1.6), panel);
+  } else if (t == ty) {
+    color = vec3(0.13, 0.11, 0.1) * (1.0 - 0.3 * t / 2.4);
+  } else if (t == tx) {
+    color = wall * 0.75 * lit;
+  } else {
+    float screen = step(0.55, fract(h * 13.0)) * suiteBelow(abs(p.x - 0.75), 0.32, aa) * suiteBelow(abs(p.y - 2.1), 0.2, aa);
+    color = mix(wall * lit, vec3(0.3, 0.5, 0.85), screen);
+  }
+  for (int k = 0; k < 2; k++) {
+    float hk = suiteHash(bay * 3.1 + float(k) * 7.7 + 1.0);
+    float d = 0.45 + 0.9 * fract(hk * 11.0);
+    if (hk > 0.6 || d > t) continue;
+    vec2 r = q + s * d;
+    float cx = 0.35 + 0.8 * fract(hk * 5.3);
+    // Legs, a trunk with its shoulders, a head; a shirt lit from above.
+    float body = suiteBelow(abs(r.x - cx), r.y < 0.95 ? 0.15 : 0.24, aa) * suiteBelow(r.y, 1.56, aa);
+    float head = suiteBelow(length((r - vec2(cx, 1.72)) / vec2(0.11, 0.13)), 1.0, aa * 8.0);
+    float who = max(body, head);
+    vec3 shirt = fract(hk * 23.0) < 0.5 ? vec3(0.03, 0.05, 0.11) : fract(hk * 23.0) < 0.8 ? vec3(0.3) : vec3(0.06);
+    vec3 dress = r.y < 0.95 ? vec3(0.03) : shirt;
+    color = mix(color, mix(dress, vec3(0.3, 0.2, 0.14), head) * (0.45 + 0.8 * smoothstep(0.4, 1.9, r.y)), who);
+    t = mix(t, d, step(0.5, who));
+  }
+  return color * pane * on * vec3(1.0, 0.92, 0.8);
+}
+#endif
+`;
+
+const SUITE_EMISSIVE = /* glsl */`
+#ifdef SUITE_ROOMS
+{
+  vec3 ray = -vViewPosition * mat3(viewMatrix), n = normalize(vNormal) * mat3(viewMatrix);
+  vec2 into = -normalize(n.xz);
+  float depth = max(dot(ray.xz, into), 0.04 * length(ray));
+  vec2 g = vec2(vEmissiveMapUv.x * 24.0, vEmissiveMapUv.y * 3.7);
+  vec2 s = vec2(dot(ray.xz, vec2(-into.y, into.x)), ray.y) / depth;
+  float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(depth / length(ray), 0.0, 1.0), 5.0);
+  totalEmissiveRadiance *= suiteRoom(g, s, fwidth(g.x) + 1e-4) * (1.0 - fresnel);
+}
+#else
+#include <emissivemap_fragment>
+#endif
+`;
+
+// The suite level's glass in front of its rooms.
+function suiteGlass() {
+  const material = new THREE.MeshStandardMaterial({ name: 'suites', color: '#1a222c', roughness: 0.1, metalness: 0.6, emissive: '#ffffff', emissiveMap: suiteTexture(), emissiveIntensity: 0.25 });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = SUITE_PARS + inject(shader.fragmentShader, '#include <emissivemap_fragment>', SUITE_EMISSIVE);
+    applyBowlShade(shader);
+  };
+  material.customProgramCacheKey = () => 'suites' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
+  return material;
+}
+
 // The video boards. `info`: { home, away, clock, quarter, line } or null for the club card.
 function drawBoard(c, w, h, info) {
   const g = c.createLinearGradient(0, 0, w, h);
@@ -971,10 +1059,7 @@ export function buildStadium(lens) {
   group.add(new Loft(samples).strip([0, 0], [0, S.wall], { uScale: 32, v0: 0, v1: 1, dRef: 0 }).mesh(wall, 'stadium:wall'));
   // Smooth enough that a lamp bank or the low sun shows in the glass as a
   // glint; any rougher and each one spreads into a patch of glow.
-  const suites = sign(suiteTexture(), 0.25);
-  suites.roughness = 0.1;
-  suites.metalness = 0.6;
-  suites.color.set('#1a222c');
+  const suites = suiteGlass();
   group.add(new Loft(samples).strip([e1[0], e1[1]], [e1[0], 17], { uScale: 24, v0: 0, v1: 1 }).mesh(suites, 'stadium:suites'));
   let ribbonWords = RIBBON.idle;
   const paintRibbon = (c, w, h) => drawRibbon(c, w, h, ribbonWords, ribbonWords !== RIBBON.idle);
@@ -1124,6 +1209,10 @@ export function buildStadium(lens) {
       for (const m of cutouts) if (m.alphaToCoverage !== full) { m.alphaToCoverage = full; m.needsUpdate = true; }
       glare.visible = glareTier && lens.emissiveIntensity > 0;
       const lite = (profile.props ?? 1) < 1;
+      if (lite === (suites.defines?.SUITE_ROOMS !== undefined)) {
+        suites.defines = lite ? {} : { SUITE_ROOMS: '' };
+        suites.needsUpdate = true;
+      }
       if (lite === (crowd.defines?.CROWD_LITE !== undefined)) return;
       crowd.defines = lite ? { CROWD_LITE: '' } : {};
       crowd.needsUpdate = true;
