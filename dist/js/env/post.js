@@ -214,6 +214,7 @@ uniform sampler2D tDepth;
 uniform mat4 reproject;   // this frame's clip space -> the last frame's
 uniform float shutter;    // share of the frame-to-frame path that is exposed
 uniform vec2 maxBlur;     // longest blur, in uv
+uniform vec2 size;        // the frame, in pixels
 varying vec2 vUv;
 void main() {
   vec4 centre = texture2D(tColor, vUv);
@@ -227,10 +228,14 @@ void main() {
   if (over > 1.0) path /= over;
   if (still < 0.02 || before.w <= 0.0 || over < 0.03) { gl_FragColor = centre; return; }
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  // About one tap per 1.3 pixels of path: following play the path is a few
+  // pixels, and more taps than that would read the same texels again.
+  int taps = int(clamp(ceil(length(path * size) * 0.75), 2.0, float(MOTION_SAMPLES)));
   vec3 sum = centre.rgb;
   float weight = 1.0;
   for (int i = 0; i < MOTION_SAMPLES; i++) {
-    float t = (float(i) + 0.5 + jitter) / float(MOTION_SAMPLES) - 0.5;
+    if (i >= taps) break;
+    float t = (float(i) + 0.5 + jitter) / float(taps) - 0.5;
     vec4 tap = texture2D(tColor, vUv + path * t);
     float w = clamp(tap.a, 0.0, 1.0);
     sum += min(tap.rgb, vec3(16.0)) * w;
@@ -529,9 +534,9 @@ function material(fragmentShader, uniforms, defines = {}) {
 }
 
 // `mipmaps`: the renderer makes them each time the target has been drawn to.
-function colorTarget(type, filter = THREE.LinearFilter, mipmaps = false) {
+function colorTarget([type, format], filter = THREE.LinearFilter, mipmaps = false) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
-    type, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
+    type, format, colorSpace: THREE.LinearSRGBColorSpace,
     minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : filter, magFilter: filter,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: mipmaps,
   });
@@ -553,11 +558,12 @@ export function postSettings(profile) {
 }
 
 // The most samples, up to `wanted`, that this GPU gives a multisampled
-// half-float target. The context's own limit (MAX_SAMPLES) is for formats in
-// general; a float format may take fewer, or none, and a target asked for
-// more than that is incomplete: a black picture, not an error on screen.
-export function msaaSamples(gl, wanted) {
-  const counts = typeof gl?.getInternalformatParameter === 'function' ? gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) : null;
+// target of `format` (half float unless asked). The context's own limit
+// (MAX_SAMPLES) is for formats in general; a float format may take fewer,
+// or none, and a target asked for more than that is incomplete: a black
+// picture, not an error on screen.
+export function msaaSamples(gl, wanted, format = gl?.RGBA16F) {
+  const counts = typeof gl?.getInternalformatParameter === 'function' ? gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) : null;
   if (!counts) return wanted;
   let most = 0;
   for (const count of counts) if (count <= wanted && count > most) most = count;
@@ -612,7 +618,7 @@ export class PostPipeline {
     this.streakMaterial = material(STREAK_FRAGMENT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, floorLevel: { value: 0 } });
     this.motionMaterial = material(MOTION_FRAGMENT, {
       tColor: { value: null }, tDepth: { value: null }, reproject: { value: new THREE.Matrix4() },
-      shutter: { value: 0.5 }, maxBlur: { value: new THREE.Vector2() },
+      shutter: { value: 0.5 }, maxBlur: { value: new THREE.Vector2() }, size: { value: new THREE.Vector2(1, 1) },
     }, { MOTION_SAMPLES: 8 });
     this.dofFarMaterial = material(DOF_FAR_FRAGMENT, { ...depth(), tColor: { value: null }, texel: { value: new THREE.Vector2() }, focus: { value: 20 }, range: { value: 60 } });
     const far = this.dofFarMaterial.uniforms;
@@ -641,31 +647,47 @@ export class PostPipeline {
     this.settings = settings;
     this.disposeTargets();
     if (!settings) return;
+    // Where nothing reads a target's alpha it is R11G11B10F, four bytes a
+    // pixel instead of RGBA16F's eight, where the GPU can draw to it. The
+    // scene's alpha marks the athletes for the motion blur, so the scene
+    // target is packed only without one (Balanced), and only if the format
+    // takes as many samples as half float: a target asked for more is
+    // incomplete. The depth is kept only for a pass that reads it; three
+    // then neither resolves nor stores the multisampled depth.
+    const gl = this.renderer.getContext?.(), wanted = Math.min(settings.msaa, this.renderer.capabilities.maxSamples || 0);
+    const float16 = [THREE.HalfFloatType, THREE.RGBAFormat];
+    const packed = gl && this.renderer.extensions?.has('EXT_color_buffer_float') ? [THREE.UnsignedInt101111Type, THREE.RGBFormat] : float16;
+    let samples = msaaSamples(gl, wanted), [type, format] = float16;
+    if (!settings.motion && packed !== float16 && msaaSamples(gl, wanted, gl.R11F_G11F_B10F) >= samples) [type, format] = packed;
+    const readsDepth = !!(settings.ao || settings.motion || settings.dof);
     this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, format: THREE.RGBAFormat, colorSpace: THREE.LinearSRGBColorSpace,
+      type, format, colorSpace: THREE.LinearSRGBColorSpace,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
-      samples: msaaSamples(this.renderer.getContext?.(), Math.min(settings.msaa, this.renderer.capabilities.maxSamples || 0)),
-      depthBuffer: true, stencilBuffer: false,
-      depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
+      samples, depthBuffer: true, stencilBuffer: false,
+      depthTexture: readsDepth ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null,
     });
+    this.sceneTarget.resolveDepthBuffer = readsDepth;
+    const bytes = [THREE.UnsignedByteType, THREE.RGBAFormat];
     if (settings.ao) {
-      this.aoTargets = [colorTarget(THREE.UnsignedByteType), colorTarget(THREE.UnsignedByteType)];
+      this.aoTargets = [colorTarget(bytes), colorTarget(bytes)];
       if (this.aoMaterial.defines.AO_SAMPLES !== settings.ao) {
         this.aoMaterial.defines.AO_SAMPLES = settings.ao;
         this.aoMaterial.needsUpdate = true;
       }
     }
+    // (The bloom levels' alpha carries the local exposure's key; the depth of
+    // field's carries its weights.)
     for (let i = 0; i < settings.bloom; i++) {
-      this.bloomDown.push(colorTarget(THREE.HalfFloatType));
-      if (i < settings.bloom - 1) this.bloomUp.push(colorTarget(THREE.HalfFloatType));
+      this.bloomDown.push(colorTarget(float16));
+      if (i < settings.bloom - 1) this.bloomUp.push(colorTarget(float16));
     }
     if (settings.dof) {
-      this.dofTarget = colorTarget(THREE.HalfFloatType);
-      this.dofFar = colorTarget(THREE.HalfFloatType, THREE.LinearFilter, true);
+      this.dofTarget = colorTarget(float16);
+      this.dofFar = colorTarget(float16, THREE.LinearFilter, true);
     }
-    if (settings.streak && settings.bloom) this.streakTargets = [colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType), colorTarget(THREE.HalfFloatType)];
+    if (settings.streak && settings.bloom) this.streakTargets = [colorTarget(packed), colorTarget(packed), colorTarget(packed)];
     if (settings.motion) {
-      this.motionTarget = colorTarget(THREE.HalfFloatType);
+      this.motionTarget = colorTarget(packed);
       if (this.motionMaterial.defines.MOTION_SAMPLES !== settings.motion) {
         this.motionMaterial.defines.MOTION_SAMPLES = settings.motion;
         this.motionMaterial.needsUpdate = true;
@@ -802,6 +824,7 @@ export class PostPipeline {
       u.tDepth.value = depthTexture;
       const pixels = MOTION.maxPixels * h / 900;
       u.maxBlur.value.set(pixels / w, pixels / h);
+      u.size.value.set(w, h);
       this.pass(this.motionMaterial, this.motionTarget);
       color = this.motionTarget.texture;
     }

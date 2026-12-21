@@ -127,3 +127,50 @@ vendored('Performance tone maps its materials with the same curve, and the page 
   const css = await readFile(new URL('../dist/style.css', import.meta.url), 'utf8');
   assert.ok(/\.lens \{[^}]*pointer-events: none; display: none;[^}]*radial-gradient/.test(css) && css.includes('#field.direct + .lens { display: block; }'));
 });
+
+vendored('targets: packed where alpha is unread, depth only where a pass reads it', () => {
+  const { PostPipeline, postSettings } = post;
+  // A GPU that draws to R11G11B10F and multisamples it as half float.
+  const counts = { 1: new Int32Array([4, 2, 1]), 2: new Int32Array([4, 2, 1]) };
+  const gl = { RENDERBUFFER: 0, SAMPLES: 0, RGBA16F: 1, R11F_G11F_B10F: 2, getInternalformatParameter: (a, format) => counts[format] };
+  const renderer = {
+    capabilities: { maxSamples: 4 }, toneMappingExposure: 1, extensions: { has: name => name === 'EXT_color_buffer_float' },
+    getContext: () => gl, setRenderTarget() {}, render() {},
+  };
+  const pipeline = new PostPipeline(renderer);
+  const balanced = postSettings({ post: { msaa: 4, bloom: 4, streak: true } });
+  pipeline.configure(balanced);
+  const scene = pipeline.sceneTarget;
+  assert.equal(scene.texture.type, THREE.UnsignedInt101111Type, 'Balanced draws the scene to four bytes a pixel');
+  assert.equal(scene.texture.format, THREE.RGBFormat);
+  assert.equal(scene.samples, 4);
+  assert.equal(scene.depthTexture, null, 'nothing reads its depth');
+  assert.equal(scene.resolveDepthBuffer, false);
+  assert.ok(pipeline.streakTargets.every(t => t.texture.type === THREE.UnsignedInt101111Type));
+  assert.ok(pipeline.bloomDown.every(t => t.texture.type === THREE.HalfFloatType), 'the pyramid keeps its alpha: the key');
+  // Fewer samples in the packed format than in half float: half float.
+  counts[2] = new Int32Array([2, 1]);
+  pipeline.configure(null);
+  pipeline.configure(balanced);
+  assert.equal(pipeline.sceneTarget.texture.type, THREE.HalfFloatType);
+  assert.equal(pipeline.sceneTarget.texture.format, THREE.RGBAFormat);
+  counts[2] = counts[1];
+  // The motion blur reads the scene's alpha (what moves by itself) and its depth.
+  pipeline.configure(postSettings({ post: { msaa: 4, ao: 8, bloom: 5, streak: true, motion: 8 } }));
+  assert.equal(pipeline.sceneTarget.texture.type, THREE.HalfFloatType);
+  assert.ok(pipeline.sceneTarget.depthTexture && pipeline.sceneTarget.resolveDepthBuffer);
+  assert.equal(pipeline.motionTarget.texture.type, THREE.UnsignedInt101111Type);
+  // Without EXT_color_buffer_float nothing is packed.
+  pipeline.dispose();
+  const plain = new PostPipeline({ ...renderer, extensions: { has: () => false } });
+  plain.configure(balanced);
+  assert.equal(plain.sceneTarget.texture.type, THREE.HalfFloatType);
+  assert.ok(plain.streakTargets.every(t => t.texture.type === THREE.HalfFloatType));
+  plain.dispose();
+});
+
+vendored('the motion blur takes about one tap per pixel and a third of its path', () => {
+  const shader = new post.PostPipeline({ capabilities: { maxSamples: 4 }, toneMappingExposure: 1 }).motionMaterial.fragmentShader;
+  assert.ok(shader.includes('int taps = int(clamp(ceil(length(path * size) * 0.75), 2.0, float(MOTION_SAMPLES)));'));
+  assert.ok(shader.includes('if (i >= taps) break;') && shader.includes('/ float(taps) - 0.5'));
+});
