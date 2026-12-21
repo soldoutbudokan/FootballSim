@@ -87,7 +87,10 @@ modelTest('all body types keep both skinning levels stable through a deep crouch
       const g = mesh.geometry;
       assert.ok(outwardShare(g) > 0.97, `${mesh.name} faces outwards (${outwardShare(g).toFixed(3)})`);
       assert.equal(g.attributes.athDetail.count, g.attributes.position.count);
-      assert.equal(g.attributes.athSurface.itemSize, 3);
+      // Roughness, metalness, sheen and the baked occlusion (a share of the sky, never none).
+      assert.equal(g.attributes.athSurface.itemSize, 4);
+      const surface = g.attributes.athSurface;
+      for (let i = 0; i < surface.count; i++) assert.ok(surface.getW(i) > 0.1 && surface.getW(i) <= 1, `${mesh.name} occlusion ${surface.getW(i)}`);
       assert.ok([...g.attributes.athDetail.array].every(Number.isFinite), `${mesh.name} detail`);
     }
     for (const crouch of [false, true]) {

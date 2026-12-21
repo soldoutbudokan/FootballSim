@@ -9,6 +9,7 @@ import { Football } from './athletes/ball.js';
 import { Markers } from './athletes/markers.js';
 import { tackleContext, inferTackle, contactThreats, recentMiss } from './athletes/tackle.js';
 import { handoffMesh } from './athletes/ballskills.js';
+import { Wear } from './athletes/wear.js';
 
 // Everything that moves: the athletes, the ball, the control indicator and
 // the contact shadows. Scene units are yards; simulation +z maps to scene -z.
@@ -19,16 +20,22 @@ import { handoffMesh } from './athletes/ballskills.js';
 // Interface (plan section 3.5):
 //   new Athletes(scene, players, {camera})  players = the squad (id, team, role, number, speed)
 //   setQuality(profile)
-//   update(state, dt, {menu}) -> the controlled player's snapshot
+//   update(state, dt, {menu, replay, height}) -> the controlled player's snapshot
 // update() poses every rig, the ball, the indicator and the shadows, and leaves
 // their world matrices and instance buffers ready for renderer.render().
-// Distance from the camera (yards) beyond which an athlete is drawn with the
-// reduced meshes, per graphics tier; High and Ultra always draw full detail.
-// An athlete switches back inside the distance minus LOD_HYSTERESIS. At
-// Balanced the game camera sits about 30 yd from the deep safeties, so the
-// switch is pushed past them (and the band widened) to keep them from popping.
-export const LOD_DISTANCE = { performance: 20, balanced: 40 };
-const LOD_HYSTERESIS = { performance: 2, balanced: 4 };
+// Level of detail by size on screen: an athlete less than LOD_PIXELS tall
+// (drawing-buffer pixels, per graphics tier) is drawn from the reduced
+// meshes, and from the full ones again once he is LOD_BAND taller than that.
+// Under about 90 px the two cannot be told apart, so High and Ultra use the
+// reduced level too, for the far side of the field; the broadcast camera's
+// long lens keeps its players large, and so detailed. A man changing level
+// fades from one to the other over LOD_FADE seconds (a dither, skin.js) instead
+// of popping. FIGURE is a player's height (yards) for the projection.
+export const LOD_PIXELS = { performance: 84, balanced: 64, high: 90, ultra: 120 };
+const LOD_BAND = 0.1, LOD_FADE = 0.25, FIGURE = 2.1;
+// Fingers and close-ups go by distance (yards) seen through the game
+// camera's lens (REFERENCE_FOV); a longer lens brings them nearer.
+const REFERENCE_FOV = 46;
 // The close-up level: on the tiers that have it (profile.hero, yards from the
 // camera) the nearest few athletes inside that distance are drawn from finer
 // bodies of their own. A man keeps his until he is HERO_BAND further out. His
@@ -37,6 +44,11 @@ const LOD_HYSTERESIS = { performance: 2, balanced: 4 };
 // apart), and the HERO_KEEP most recently used are kept.
 export const HERO_MAX = 6;
 const HERO_BAND = 1.5, HERO_AHEAD = 2, HERO_KEEP = 12, HERO_SPACING = 4;
+// Close-ups are baked off the frame, in the browser's idle time (within
+// BAKE_WAIT ms at the latest); the men nearest the ball at the snap are baked
+// at the first presnap, before anyone needs them. Without idle callbacks
+// (Node) a bake runs in the frame, HERO_SPACING frames apart.
+const PREBAKE = ['R', 'C', 'LG', 'RG'], BAKE_WAIT = 400;
 // Highest ball (yards) a player reaches for: a leaping two-hand catch.
 const CATCH_TOP = 2.6;
 
@@ -45,14 +57,15 @@ export const HELMET_REFLECTION = 1.6;
 
 export class Athletes {
   // options.camera: the scene camera, for the distance level of detail
-  // (without it the controlled player stands in for the camera).
+  // (without it the controlled player stands in for the camera);
+  // options.quality: the graphics profile it starts with.
   constructor(scene, players, options = {}) {
     this.scene = scene;
     this.camera = options.camera || null;
-    // Phones and tablets keep the 2048 px jersey atlas; everything else paints
-    // it at twice the size.
-    const handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
-    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? (handheld ? 1 : 2) });
+    this.handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+    this.fixedAtlas = options.atlasScale !== undefined;
+    // (Painted before the first frame: setQuality may change its size first.)
+    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality), defer: true });
     const geometry = createGeometries(), low = createGeometries({ low: true });
     this.squad = new Squad(scene, players.length, this.materials);
     this.group = this.squad.group;
@@ -71,16 +84,23 @@ export class Athletes {
     for (const g of [...Object.values(geometry), ...Object.values(low)]) g.dispose();
     this.index = new Map(players.map((spec, i) => [spec.id, i]));
     this.levels = new Uint8Array(players.length);
-    this.lodDistance = Infinity;
-    this.lodBand = 2;
+    this.lodPixels = 0;
+    this.low = new Uint8Array(players.length);
+    this.fade = new Float32Array(players.length);
+    this.lastX = new Float32Array(players.length); this.lastZ = new Float32Array(players.length);
+    this.lastEye = null; this.lastFov = 0;
     this.heroDistance = 0;
     this.heroGeometry = null;
     this.heroUsed = new Float64Array(players.length);
     this.frame = 0;
     this.lastBake = -Infinity;
+    this.bakes = new Set();   // athletes waiting for their close-up body, nearest first
+    this.idle = 0;
+    this.prebaked = false;
     this.ball = new Football(this.group, this.materials);
     this.markers = new Markers(this.group, players.length);
     this.qbId = players.find(p => p.role === 'qb')?.id ?? 'QB';
+    this.wear = new Wear(this.squad, this.rigList, players, this.qbId);
     this.lastClock = null;
     this.time = 0;
     this.byId = new Map();
@@ -92,48 +112,97 @@ export class Athletes {
     // Small parts (towels, tape, belts, chin straps) are skipped on the lowest tier.
     this.squad.setDetail(profile.detail !== false);
     this.squad.setFabric(profile.detail !== false);
+    this.squad.setShadows(profile.shadow !== 0);
     this.markers.setQuality(profile);
-    this.lodDistance = LOD_DISTANCE[profile.id] ?? Infinity;
-    this.lodBand = LOD_HYSTERESIS[profile.id] ?? 2;
+    this.lodPixels = LOD_PIXELS[profile.id] ?? 0;
     this.heroDistance = profile.hero || 0;
-    if (!this.heroDistance) for (const i of [...this.squad.hero.keys()]) this.squad.removeHero(i);
+    this.squad.warmFades();
+    if (!this.heroDistance) {
+      for (const i of [...this.squad.hero.keys()]) this.squad.removeHero(i);
+      this.bakes.clear(); this.prebaked = false;
+    }
+    if (!this.fixedAtlas) this.setAtlas(this.atlasScale(profile));
+  }
+
+  // The jersey atlas: 4096 px on High and Ultra, where close-ups show it;
+  // 2048 px on the lower tiers and on phones and tablets.
+  atlasScale(profile) {
+    return !this.handheld && (profile?.id === 'high' || profile?.id === 'ultra') ? 2 : 1;
+  }
+
+  setAtlas(px) {
+    const atlas = this.materials.atlas;
+    if (atlas.px === px) return;
+    const old = atlas.texture, texture = atlas.repaint(px);
+    for (const material of this.squad.variants('body')) { material.map = texture; material.needsUpdate = true; }
+    old.dispose();
   }
 
   // The lighting preset's fill, bounce and rim for the players (env/lighting.js).
   setLighting(preset) {
     setCharacterLight(preset?.athletes || null);
+    this.squad.warmFades();
   }
 
   // A helmet's clear coat mirrors the sky, the stands and the lamps more
   // strongly than the scene's general level (three.js applies a material's
   // own intensity only to a map the material holds itself).
   setEnvironment(texture, preset) {
-    const helmet = this.materials.helmet;
-    helmet.envMap = texture || null;
-    helmet.envMapIntensity = (preset?.environment?.intensity ?? 1) * HELMET_REFLECTION;
+    for (const helmet of this.squad.variants('helmet')) {
+      helmet.envMap = texture || null;
+      helmet.envMapIntensity = (preset?.environment?.intensity ?? 1) * HELMET_REFLECTION;
+    }
+    this.squad.warmFades();
   }
 
-  // Full or reduced meshes per athlete, by distance from the camera; an
-  // athlete who is not in the state is hidden.
-  chooseLevels(state, controlled) {
-    const eye = this.camera?.position;
-    const far = this.lodDistance, near = eye ? this.heroDistance : 0;
+  // The camera's lens: tan of half its field of view, and how much nearer
+  // than through the game camera's lens a man looks.
+  // (One object, refilled: this runs twice a frame.)
+  lens() {
+    const lens = this.lensState ||= { fov: 0, tan: 0, scale: 0 };
+    lens.fov = this.camera?.fov ?? REFERENCE_FOV;
+    lens.tan = Math.tan(lens.fov * Math.PI / 360);
+    lens.scale = lens.tan / Math.tan(REFERENCE_FOV * Math.PI / 360);
+    return lens;
+  }
+
+  // Full or reduced meshes per athlete, by his height on screen, cross-faded
+  // over LOD_FADE; close-ups for the nearest; an athlete who is not in the
+  // state is hidden. height: the drawing buffer's (px); dt: real seconds.
+  chooseLevels(state, controlled, height = 0, dt = 0) {
+    const eye = this.camera?.position, lens = this.lens();
+    const near = eye ? this.heroDistance : 0, perYard = FIGURE * (height || 720) / (2 * lens.tan);
     const levels = this.levels, here = this.here ||= new Uint8Array(levels.length), close = this.close ||= [];
+    const fresh = this.fresh ||= new Uint8Array(levels.length);
     close.length = 0;
-    here.fill(0);
+    here.fill(0); fresh.fill(0);
     for (const p of state.players) { const i = this.index.get(p.id); if (i !== undefined) here[i] = 1; }
-    for (let i = 0; i < levels.length; i++) if (!here[i]) levels[i] = HIDDEN; else if (levels[i] === HIDDEN) levels[i] = 0;
+    for (let i = 0; i < levels.length; i++) if (!here[i]) levels[i] = HIDDEN; else if (levels[i] === HIDDEN) { levels[i] = 0; fresh[i] = 1; }
+    // A new shot (a cut, a change of lens) starts with everybody at his level.
+    const cut = !eye || !this.lastEye || this.lastEye.distanceToSquared(eye) > 9 || Math.abs(lens.fov - this.lastFov) > 8;
     for (const p of state.players) {
       const i = this.index.get(p.id);
       if (i === undefined) continue;
-      let d = 0;
-      if (Number.isFinite(far) || near > 0) d = eye ? Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) : Math.hypot(p.x - controlled.x, p.z - controlled.z) + 11;
-      const was = this.levels[i], limit = was === 1 ? far - this.lodBand : far;
-      this.levels[i] = d > limit ? 1 : 0;
-      if (near > 0 && d < near + HERO_AHEAD) close.push([d, i, was === HERO]);
+      const d = eye ? Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) : Math.hypot(p.x - controlled.x, p.z - controlled.z) + 11;
+      const was = levels[i];
+      this.low[i] = this.lodPixels > 0 && perYard / d < this.lodPixels * (this.low[i] ? 1 + LOD_BAND : 1) ? 1 : 0;
+      levels[i] = this.low[i];
+      if (near > 0 && d * lens.scale < near + HERO_AHEAD) close.push([d * lens.scale, i, was === HERO]);
     }
     if (near > 0) this.chooseHeroes(close, near);
-    this.squad.setLevels(this.levels);
+    for (const p of state.players) {
+      const i = this.index.get(p.id);
+      if (i === undefined) continue;
+      // Nobody fades into a close-up, onto the field, or across a jump of
+      // the simulation (a new rep).
+      const target = levels[i] === HERO ? 0 : this.low[i], jump = Math.hypot(p.x - this.lastX[i], p.z - this.lastZ[i]) > 2;
+      if (levels[i] === HERO || cut || fresh[i] || jump || !(dt > 0)) this.fade[i] = target;
+      else this.fade[i] += Math.max(-dt / LOD_FADE, Math.min(dt / LOD_FADE, target - this.fade[i]));
+      if (levels[i] !== HERO) levels[i] = this.fade[i] >= 0.5 ? 1 : 0;
+      this.lastX[i] = p.x; this.lastZ[i] = p.z;
+    }
+    if (eye) { (this.lastEye ||= new THREE.Vector3()).copy(eye); this.lastFov = lens.fov; }
+    this.squad.setLevels(levels, this.fade);
   }
 
   // The nearest athletes inside the close-up distance take the HERO level
@@ -141,17 +210,13 @@ export class Athletes {
   chooseHeroes(close, near) {
     close.sort((a, b) => a[0] - b[0]);
     this.frame++;
-    let heroes = 0, baked = this.frame - this.lastBake < HERO_SPACING;
+    let heroes = 0;
     for (const [d, i, was] of close) {
       if (heroes < HERO_MAX && d < (was ? near + HERO_BAND : near)) { this.levels[i] = HERO; heroes++; }
       if (this.squad.hero.has(i)) this.heroUsed[i] = this.frame;
-      else if (!baked) {
-        this.heroGeometry ||= createGeometries({ hero: true });
-        this.squad.addHero(i, this.rigList[i].buildHero(this.heroGeometry));
-        this.heroUsed[i] = this.lastBake = this.frame;
-        baked = true;
-      }
+      else this.bakes.add(i);
     }
+    this.drainBakes();
     if (this.squad.hero.size > HERO_KEEP) {
       let stale = -1;
       for (const i of this.squad.hero.keys()) if (this.levels[i] !== HERO && (stale < 0 || this.heroUsed[i] < this.heroUsed[stale])) stale = i;
@@ -159,20 +224,33 @@ export class Athletes {
     }
   }
 
-  update(state, dt, { menu = false } = {}) {
+  // height: the drawing buffer's height (px), for the level of detail.
+  update(state, dt, { menu = false, replay = false, height = 0 } = {}) {
+    this.materials.atlas.flush();
     const ctx = this.frameContext(state, dt, menu);
-    const eye = this.camera?.position;
+    if (ctx.presnap && !menu && this.heroDistance > 0 && !this.prebaked) {
+      this.prebaked = true;
+      for (const id of [this.qbId, ...PREBAKE]) if (this.index.has(id) && !this.squad.hero.has(this.index.get(id))) this.bakes.add(this.index.get(id));
+      this.drainBakes();
+    }
+    const eye = this.camera?.position, lens = this.lens();
     for (const p of state.players) {
       const anim = this.animators.get(p.id);
       if (!anim) continue;
-      // Fingers are posed for the men near the camera (within about 24 yd).
-      if (eye) anim.rig.setFingers(Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) < (anim.rig.fingersOn ? 26 : 22));
+      // Fingers are posed for the men near the camera (within about 24 yd
+      // through the game camera's lens).
+      if (eye) anim.rig.setFingers(Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) * lens.scale < (anim.rig.fingersOn ? 26 : 22));
       anim.rig.apply(anim.update(p, ctx), p.x, p.z, anim.yaw);
     }
+    // Stains build up in live play only, never on the title screen or in a
+    // replay; a new session (leaving the title screen) starts clean.
+    if (this.inMenu && !menu) this.wear.reset();
+    this.inMenu = menu;
+    if (!menu && !replay) this.wear.update(state, this.index, ctx.dt);
     this.squad.commit();
     this.ball.update(ctx, this);
     const controlled = state.players.find(p => p.id === (state.carrier || state.selected)) || state.players[0];
-    this.chooseLevels(state, controlled);
+    this.chooseLevels(state, controlled, height, ctx.realDt);
     this.markers.update(ctx, this, controlled, this.ball, menu);
     // Everything this module draws lives under one group; its world matrices
     // are current when update() returns, whatever the scene's auto-update.
@@ -256,6 +334,26 @@ export class Athletes {
     return ctx;
   }
 
+  // Bakes the next close-up body waiting: in an idle callback where there is
+  // one, else in this frame if the last bake was HERO_SPACING frames ago.
+  drainBakes() {
+    if (!this.bakes.size || this.idle) return;
+    if (typeof requestIdleCallback === 'function') {
+      this.idle = requestIdleCallback(() => { this.idle = 0; this.bakeNext(); this.drainBakes(); }, { timeout: BAKE_WAIT });
+    } else if (this.frame - this.lastBake >= HERO_SPACING) this.bakeNext();
+  }
+
+  bakeNext() {
+    for (const i of this.bakes) {
+      this.bakes.delete(i);
+      if (this.disposed || !this.heroDistance || this.squad.hero.has(i)) continue;
+      this.heroGeometry ||= createGeometries({ hero: true });
+      this.squad.addHero(i, this.rigList[i].buildHero(this.heroGeometry));
+      this.heroUsed[i] = this.lastBake = this.frame;
+      return;
+    }
+  }
+
   // Scene-space point at the crown of player `id`'s helmet, wherever his
   // pose puts it (a crouched stance, a dive). Used for the receiver badges.
   helmetTop(id, out) {
@@ -280,6 +378,9 @@ export class Athletes {
   // skinned athletes replace it). Every geometry, material and texture under
   // the group belongs to this instance.
   dispose() {
+    this.disposed = true;
+    if (this.idle && typeof cancelIdleCallback === 'function') cancelIdleCallback(this.idle);
+    this.bakes.clear();
     this.group.removeFromParent();
     const textures = new Set();
     this.group.traverse(o => {
@@ -293,6 +394,7 @@ export class Athletes {
     this.squad.bones.texture.dispose();   // shader uniforms, not material properties
     this.materials.detail?.dispose();
     this.materials.folds?.dispose();
+    this.materials.stain?.dispose();
     if (this.heroGeometry) for (const g of Object.values(this.heroGeometry)) g.dispose();
   }
 

@@ -4,7 +4,7 @@ import { solveTwoBone } from './ik.js';
 import { eulerQuat, SPINE_SPLIT } from './pose.js';
 import { hashString, SIDES, smoothstep, clamp, lerp, bump } from './math.js';
 import { jerseyFor, accessoriesFor, TEAM, SURFACE, REGIONS, GRAIN, GRAIN_TILE } from './uniform.js';
-import { BoneTexture, SkinnedGeometryBuilder, jointWeights, chainWeights, skinnedMesh } from './skin.js';
+import { BoneTexture, SkinnedGeometryBuilder, jointWeights, chainWeights, skinnedMesh, skinMaterial } from './skin.js';
 import { foldUV } from './folds.js';
 
 // ---------------------------------------------------------------------------
@@ -64,6 +64,8 @@ export class Squad {
     this.detail = true;
     this.levels = new Uint8Array(count);   // per athlete: 0 full, 1 reduced, HIDDEN, HERO
     this.hero = new Map();                 // athlete index -> his close-up body mesh
+    this.fading = new Uint8Array(count);   // per athlete: drawn by both levels, cross-fading
+    this.warm = 0;
     this.groupsKey = null;
   }
 
@@ -73,16 +75,70 @@ export class Squad {
     for (const [key, builder] of Object.entries(this.builders)) {
       const material = key.startsWith('body') ? this.materials.body : this.materials.helmet;
       const body = key.startsWith('body');
-      const mesh = skinnedMesh(builder.build(), material, t, names[key], body ? this.materials.detail || null : null, body ? this.materials.folds || null : null);
+      const maps = body ? { detailMap: this.materials.detail || null, foldMap: this.materials.folds || null, stainMap: this.materials.stain || null } : {};
+      const mesh = skinnedMesh(builder.build(), material, t, names[key], maps.detailMap, maps.foldMap, maps.stainMap);
       // A material array makes the renderer (and the shadow pass) draw the
-      // geometry groups, i.e. only the athletes at this mesh's level.
-      mesh.material = [mesh.material];
+      // geometry groups, i.e. only the athletes at this mesh's level. With
+      // the reduced level, the second material draws a man changing level
+      // (dithered; skin.js FADE).
       mesh.userData.level = key.endsWith('Low') ? 1 : 0;
+      mesh.material = [mesh.material];
+      if (this.builders.bodyLow) mesh.material.push(skinMaterial(material.clone(), t, { ...maps, fade: mesh.userData.level ? 'low' : 'full' }));
       this.meshes[key] = mesh;
       this.group.add(mesh);
     }
+    // Shadows are cast from the reduced level, whatever level a man is drawn
+    // at: under the shadow map's blur the mitten hands and coarser limbs cast
+    // the same shadow, at a fifth of the triangles and skinned vertices per
+    // shadow-casting light. A caster per reduced mesh shares its buffers (no
+    // new GPU memory) and draws every athlete on the field in the shadow
+    // pass; in the main pass it draws nothing (its range is moved past the
+    // end of the index while it renders). The reduced lofts lie just inside
+    // the full surface, well within the lights' normal bias, so the full and
+    // close-up bodies do not shadow themselves with acne.
+    this.casters = [];
+    if (this.meshes.bodyLow) {
+      for (const key of ['bodyLow', 'helmetLow']) {
+        const low = this.meshes[key], source = low.geometry, g = new THREE.BufferGeometry();
+        for (const name in source.attributes) g.setAttribute(name, source.attributes[name]);
+        g.setIndex(source.index);
+        g.userData.ranges = source.userData.ranges;
+        g.boundingSphere = source.boundingSphere;
+        const caster = new THREE.Mesh(g, [low.material[0]]);
+        caster.name = low.name.replace('lod1', 'shadow');
+        caster.frustumCulled = false; caster.matrixAutoUpdate = false;
+        caster.castShadow = true; caster.receiveShadow = true;
+        caster.customDepthMaterial = low.customDepthMaterial; caster.customDistanceMaterial = low.customDistanceMaterial;
+        caster.onBeforeRender = () => { g.drawRange.start = Infinity; };
+        caster.onAfterRender = () => { g.drawRange.start = 0; };
+        this.casters.push(caster);
+        this.group.add(caster);
+      }
+      for (const mesh of Object.values(this.meshes)) mesh.castShadow = false;
+    }
     this.builders = null;
+    this.warmFades();
     this.updateGroups();
+  }
+
+  // The cross-fade programs are compiled ahead of their first use: for the
+  // next few frames every mesh also carries an empty group with that
+  // material (three compiles a group's program before it finds nothing to
+  // draw), so no player's first fade stalls a frame. After a change of tier,
+  // lighting or environment, which recompiles them.
+  warmFades(frames = 3) {
+    if (this.meshes.body?.material.length > 1) this.warm = frames;
+  }
+
+  // The materials that draw the bodies or the helmets ('body', 'helmet'):
+  // the base one and its cross-fade variants.
+  variants(kind) {
+    return [...new Set([...this.meshes[kind].material, ...(this.meshes[kind + 'Low']?.material || [])])];
+  }
+
+  // Shadow casting on or off (a tier without shadow maps skips the casters).
+  setShadows(on) {
+    for (const caster of this.casters) caster.visible = on;
   }
 
   setDetail(visible) {
@@ -95,43 +151,70 @@ export class Squad {
   setFabric(on) {
     const body = this.materials.body;
     if (!body || (body.userData.athDetail !== false) === on) return;
-    body.userData.athDetail = on;
-    if ('sheen' in body) body.sheen = on ? 1 : 0;
-    body.needsUpdate = true;
+    for (const material of this.meshes.body ? this.variants('body') : [body]) {
+      material.userData.athDetail = on;
+      if ('sheen' in material) material.sheen = on ? 1 : 0;
+      material.needsUpdate = true;
+    }
+    this.warmFades();
   }
 
   // levels: per athlete 0 (full), 1 (reduced) or HIDDEN (not drawn: a
   // squad member who is not on the field this rep). Without the reduced
-  // meshes 1 draws full detail.
-  setLevels(levels) {
+  // meshes 1 draws full detail. fade (optional): per athlete the share of
+  // him drawn from the reduced level; strictly between 0 and 1 both levels
+  // draw him, dithered. It rides in the spare matrix of his bone row (wear.js).
+  setLevels(levels, fade = null) {
     let changed = false;
+    const low = !!this.meshes.bodyLow;
     for (let i = 0; i < this.count; i++) {
-      let level = levels[i] === 1 && !this.meshes.bodyLow ? 0 : levels[i];
+      let level = levels[i] === 1 && !low ? 0 : levels[i];
       if (level === HERO && !this.hero.has(i)) level = 0;
       if (this.levels[i] !== level) { this.levels[i] = level; changed = true; }
+      const f = low && fade && level < HIDDEN ? fade[i] : level === 1 ? 1 : 0, fading = f > 0 && f < 1 ? 1 : 0;
+      this.bones.data[((i + 1) * BONE_STRIDE - 1) * 16 + 15] = f;
+      if (this.fading[i] !== fading) { this.fading[i] = fading; changed = true; }
     }
+    if (this.warm > 0) { this.warm--; changed = true; }
     if (changed) this.updateGroups();
   }
 
   updateGroups() {
-    const key = this.levels.join('') + (this.detail ? 'd' : '');
+    const key = this.levels.join('') + (this.detail ? 'd' : '') + this.fading.join('') + (this.warm > 0 ? 'w' : '');
     if (key === this.groupsKey) return;
     this.groupsKey = key;
     for (const mesh of Object.values(this.meshes)) {
       const g = mesh.geometry, level = mesh.userData.level, ranges = g.userData.ranges;
       g.clearGroups();
-      const runs = [];
-      const push = ([start, count]) => {
+      // Runs of neighbouring ranges, one list per material.
+      const runs = [[], []];
+      const push = ([start, count], m) => {
         if (!count) return;
-        const last = runs[runs.length - 1];
+        const list = runs[m], last = list[list.length - 1];
         if (last && last[0] + last[1] === start) last[1] += count;
-        else runs.push([start, count]);
+        else list.push([start, count]);
       };
-      // A close-up athlete's helmet is the full one.
-      const here = i => this.levels[i] === level || (mesh === this.meshes.helmet && this.levels[i] === HERO);
-      for (let i = 0; i < this.count; i++) if (ranges[i] && here(i)) push(ranges[i].base);
-      if (this.detail && level === 0) for (let i = 0; i < this.count; i++) if (ranges[i] && here(i)) push(ranges[i].detail);
-      for (const [start, count] of runs) g.addGroup(start, count, 0);
+      // A close-up athlete's helmet is the full one; a man changing level is
+      // drawn by both, with the cross-fade material.
+      const fading = i => this.fading[i] && this.levels[i] < HIDDEN;
+      const here = i => fading(i) || this.levels[i] === level || (mesh === this.meshes.helmet && this.levels[i] === HERO);
+      for (const part of this.detail && level === 0 ? ['base', 'detail'] : ['base']) {
+        for (let i = 0; i < this.count; i++) if (ranges[i] && here(i)) push(ranges[i][part], fading(i) ? 1 : 0);
+      }
+      for (const m of [0, 1]) for (const [start, count] of runs[m]) g.addGroup(start, count, m);
+      if (this.warm > 0 && mesh.material.length > 1) g.addGroup(0, 0, 1);
+    }
+    // The shadow casters: everybody on the field, at the reduced level.
+    for (const caster of this.casters) {
+      const g = caster.geometry, ranges = g.userData.ranges;
+      g.clearGroups();
+      let run = null;
+      for (let i = 0; i < this.count; i++) {
+        if (!ranges[i] || this.levels[i] === HIDDEN || !ranges[i].base[1]) continue;
+        const [start, count] = ranges[i].base;
+        if (run && run.start + run.count === start) run.count += count;
+        else { g.addGroup(start, count, 0); run = g.groups[g.groups.length - 1]; }
+      }
     }
     for (const [i, mesh] of this.hero) mesh.visible = this.levels[i] === HERO;
   }
@@ -142,7 +225,8 @@ export class Squad {
   addHero(index, geometry) {
     const body = this.meshes.body, mesh = new THREE.Mesh(geometry, body.material[0]);
     mesh.name = 'athletes:hero';
-    mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+    // His shadow comes from the reduced caster like everybody's.
+    mesh.frustumCulled = false; mesh.castShadow = !this.casters.length; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
     mesh.customDepthMaterial = body.customDepthMaterial; mesh.customDistanceMaterial = body.customDistanceMaterial;
     mesh.visible = false;
     this.group.add(mesh);
@@ -207,21 +291,26 @@ function dimensionsFor(spec) {
 
 // Baked occlusion for the cloth: armpits and the sides under the arms, the
 // jersey tucked into the belt, the seat and crotch of the pants, skin under
-// the sleeves and socks under the pant cuffs.
+// the sleeves and socks under the pant cuffs, the inside of the upper arm
+// against the body and the neck inside the helmet. It dims the light from
+// all round, not the cloth's colour (skin.js), so it is baked a quarter
+// stronger than an albedo darkening would be.
 const side = t => Math.abs(Math.cos(t)) ** 6;
 const AO = {
   // Under the arms, under the edge of the shoulder pads (front and back), and
   // down by the belt.
-  chest: (v, t) => (1 - 0.34 * side(t) * smoothstep(0.15, 0.5, v) * (1 - smoothstep(0.58, 0.8, v)))
-    * (1 - 0.3 * bumpAt(v, 0.335, 0.045) * Math.abs(Math.sin(t)))
-    * (1 - 0.3 * smoothstep(0.93, 1, v)),
-  abdomen: (v, t) => (0.66 + 0.34 * smoothstep(0.08, 0.5, v)) * (1 - 0.1 * side(t)),
-  upperArm: v => 1 - 0.36 * (1 - smoothstep(0.3, 0.62, v)),       // v = 0 at the shoulder, under the sleeve
-  sleeve: (v, t) => (1 - 0.3 * smoothstep(0.3, 1, Math.cos(t)) * smoothstep(0.15, 0.6, v)) * (1 - 0.18 * bumpAt(v, 0.63, 0.05)),
-  neck: v => 0.5 + 0.38 * v,
-  sock: v => 1 - 0.4 * (1 - smoothstep(0.1, 0.22, v)),
-  forearm: v => 0.9 + 0.1 * smoothstep(0, 0.6, v),
-  collar: v => 0.8 + 0.2 * v,
+  chest: (v, t) => (1 - 0.42 * side(t) * smoothstep(0.15, 0.5, v) * (1 - smoothstep(0.58, 0.8, v)))
+    * (1 - 0.36 * bumpAt(v, 0.335, 0.045) * Math.abs(Math.sin(t)))
+    * (1 - 0.36 * smoothstep(0.93, 1, v)),
+  abdomen: (v, t) => (0.58 + 0.42 * smoothstep(0.08, 0.5, v)) * (1 - 0.14 * side(t)),
+  // v = 0 at the shoulder, under the sleeve; the inside (+X) faces the body.
+  upperArm: (v, t) => (1 - 0.45 * (1 - smoothstep(0.3, 0.62, v))) * (1 - 0.28 * smoothstep(0.2, 1, Math.cos(t)) * (1 - smoothstep(0.55, 0.95, v))),
+  sleeve: (v, t) => (1 - 0.38 * smoothstep(0.3, 1, Math.cos(t)) * smoothstep(0.15, 0.6, v)) * (1 - 0.22 * bumpAt(v, 0.63, 0.05)),
+  // Dark under the collar and again up inside the helmet.
+  neck: v => (0.4 + 0.5 * v) * (1 - 0.4 * smoothstep(0.7, 1, v)),
+  sock: v => 1 - 0.5 * (1 - smoothstep(0.1, 0.22, v)),
+  forearm: v => 0.87 + 0.13 * smoothstep(0, 0.6, v),
+  collar: v => 0.75 + 0.25 * v,
 };
 // A soft 0..1 bump of half-width w centred on c.
 function bumpAt(x, c, w) { const d = (x - c) / w; return Math.exp(-d * d); }
@@ -490,6 +579,8 @@ export class Rig {
     for (const list of [this.uppers, this.pads, this.swings]) for (const o of list) o.quaternion.copy(HALF_TURN);
     this.root.updateMatrixWorld(true);
     this.bindInverse = this.joints.map(j => j.matrixWorld.clone().invert());
+    // The shader finds the knee region of his uniform by this (wear.js).
+    this.kneeHeight = this.joints[BONE_INDEX.knee0].matrixWorld.elements[13];
     // Every node as it stands now, so a part can be baked later (buildHero).
     this.nodes = [];
     this.root.traverse(o => this.nodes.push(o));

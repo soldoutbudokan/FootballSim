@@ -73,9 +73,11 @@ export function mounds(list) {
   };
 }
 
-// `ao(v, t)` optionally bakes ambient occlusion into vertex colours, with v
-// running from the first key (0) to the last (1) and t the angle around the
-// loft (0 = +X). `sculpt(y, t)` pushes the surface out (yards) along the
+// `ao(v, t)` optionally bakes ambient occlusion into an `occlusion`
+// attribute (the share of the sky a point sees, 0..1), with v running from
+// the first key (0) to the last (1) and t the angle around the loft (0 = +X).
+// It shades the light that comes from all round (sky, bounce, reflections,
+// sheen), not the colour of the cloth: a crease stays its colour in the sun. `sculpt(y, t)` pushes the surface out (yards) along the
 // ring's radius: muscle bellies, pads under the cloth, wrinkles. Keys may run
 // up or down (limbs are authored from the joint downwards); `capTop` and
 // `capBottom` always mean the upper and lower end, and faces always point
@@ -83,9 +85,9 @@ export function mounds(list) {
 // its two edges are not welded.
 export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, arcStart = 0, arcLength = TAU } = {}) {
   const rings = interpolateRings(keys, subdiv);
-  const positions = [], uvs = [], indices = [], colors = [];
+  const positions = [], uvs = [], indices = [], colors = [], occlusion = [];
   const cols = radial + 1, y0 = rings[0].y, y1 = rings[rings.length - 1].y, span = (y1 - y0) || 1;
-  const shade = (v, t) => { const k = ao ? ao(v, t) : 1; colors.push(k, k, k); };
+  const shade = (v, t) => { colors.push(1, 1, 1); occlusion.push(ao ? ao(v, t) : 1); };
   for (const r of rings) {
     for (let j = 0; j <= radial; j++) {
       const t = arcStart + (j === radial && arcLength === TAU ? 0 : j / radial * arcLength), v = (r.y - y0) / span;
@@ -127,6 +129,7 @@ export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom =
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('occlusion', new THREE.Float32BufferAttribute(occlusion, 1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   if (Math.abs(arcLength - TAU) < 1e-6) weldSeam(geometry, rings.length, cols);
@@ -164,13 +167,17 @@ export function pants({ low = false, hero = false } = {}) {
   const FRONT = Math.PI / 2, BACK = -Math.PI / 2, OUT = 0, IN = Math.PI, span = PANTS.top - PANTS.cuff, legSpan = PANTS.legTop - PANTS.cuff;
   const g = loft(rows.map(([y, outer, inner, d, z]) => ({ y, w: (outer - inner) / 2, d, x: (outer + inner) / 2 - H, z })), {
     radial, subdiv, capTop: false,
-    // Shaded in the crotch and inside the thigh, under the jersey at the
-    // waist, above the knee pad and at the tucked cuff.
+    // Shaded in the crotch and down the inside of the thigh, under the
+    // jersey at the waist, in the fold under the seat, behind the knee,
+    // above the knee pad and at the tucked cuff.
     ao: (v, t) => {
-      const y = PANTS.top - v * span, leg = (PANTS.legTop - y) / legSpan, front = smoothstep(-0.2, 0.6, Math.sin(t));
-      return (1 - 0.26 * (1 - smoothstep(0.05, 0.3, leg)) * smoothstep(0.2, 1, -Math.cos(t)) * smoothstep(0.03, -0.02, y))
-        * (1 - 0.24 * smoothstep(0.12, PANTS.top, y)) * (1 - 0.3 * smoothstep(0.95, 1, leg))
-        * (1 - 0.2 * Math.exp(-(((leg - 0.74) / 0.03) ** 2)) * front) * (1 - 0.14 * Math.exp(-(((leg - 0.92) / 0.025) ** 2)) * front);
+      const y = PANTS.top - v * span, leg = (PANTS.legTop - y) / legSpan, front = smoothstep(-0.2, 0.6, Math.sin(t)), back = smoothstep(-0.2, 0.6, -Math.sin(t));
+      const inside = smoothstep(0.2, 1, -Math.cos(t));
+      return (1 - 0.34 * (1 - smoothstep(0.05, 0.3, leg)) * inside * smoothstep(0.03, -0.02, y))
+        * (1 - 0.2 * (1 - smoothstep(0.1, 0.45, leg)) * inside * smoothstep(-0.02, -0.06, y))
+        * (1 - 0.3 * smoothstep(0.12, PANTS.top, y)) * (1 - 0.36 * smoothstep(0.95, 1, leg))
+        * (1 - 0.3 * Math.exp(-(((leg - 0.22) / 0.05) ** 2)) * back) * (1 - 0.28 * Math.exp(-(((leg - 0.84) / 0.04) ** 2)) * back)
+        * (1 - 0.25 * Math.exp(-(((leg - 0.74) / 0.03) ** 2)) * front) * (1 - 0.18 * Math.exp(-(((leg - 0.92) / 0.025) ** 2)) * front);
     },
     sculpt: mounds([
       { y: 0.03, t: BACK + 0.62, sy: 0.075, st: 0.5, a: 0.02 },                // glute
@@ -184,7 +191,7 @@ export function pants({ low = false, hero = false } = {}) {
       { y: -0.562, t: 0, sy: 0.008, st: 0, a: 0.003 },                        // cuff band
     ]),
   });
-  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, col = g.attributes.color;
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, col = g.attributes.color, occ = g.attributes.occlusion;
   // Cut at the midline: what would lie across it is brought onto it, and the
   // faces that end up wholly in that plane (the wall between the two halves)
   // are dropped. The surface meets its mirror image there, so its normals
@@ -193,7 +200,7 @@ export function pants({ low = false, hero = false } = {}) {
   for (let i = 0; i < p.count; i++) {
     // The cleft of the seat and the crotch lie in shade.
     const deep = (1 - smoothstep(0, 0.03, p.getX(i) + H)) * smoothstep(0.12, 0.05, p.getY(i)) * (p.getZ(i) < 0.02 ? 1 : 0.5);
-    if (deep > 0) col.setXYZ(i, col.getX(i) * (1 - 0.42 * deep), col.getY(i) * (1 - 0.42 * deep), col.getZ(i) * (1 - 0.42 * deep));
+    if (deep > 0) occ.setX(i, occ.getX(i) * (1 - 0.52 * deep));
     if (p.getX(i) > -H) continue;
     flat[i] = 1;
     p.setX(i, -H);
@@ -203,10 +210,11 @@ export function pants({ low = false, hero = false } = {}) {
   // The ring at the split is doubled: the faces above it take the hips panel,
   // the faces below it the leg panel.
   const first = rows.findIndex(r => r[0] === PANTS.split) * subdiv * cols, extra = cols, total = p.count + extra;
-  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), uvs = new Float32Array(total * 2), color = new Float32Array(total * 3), seat = new Float32Array(total * 2).fill(-1);
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), uvs = new Float32Array(total * 2), color = new Float32Array(total * 3), shade = new Float32Array(total), seat = new Float32Array(total * 2).fill(-1);
   const put = (to, from, hips) => {
     const x = p.getX(from), y = p.getY(from), z = p.getZ(from);
     position.set([x, y, z], to * 3); normal.set([n.getX(from), n.getY(from), n.getZ(from)], to * 3); color.set([col.getX(from), col.getY(from), col.getZ(from)], to * 3);
+    shade[to] = occ.getX(from);
     uvs.set([uv.getX(from), (PANTS.legTop - y) / legSpan], to * 2);
     if (hips) {
       // (The ring closes on itself at the outside seam: u is 0 where it starts and 1 where it ends.)
@@ -229,6 +237,7 @@ export function pants({ low = false, hero = false } = {}) {
   out.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   out.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  out.setAttribute('occlusion', new THREE.BufferAttribute(shade, 1));
   out.setAttribute('seat', new THREE.BufferAttribute(seat, 2));
   out.setIndex(index);
   return out;
@@ -238,16 +247,17 @@ export function pants({ low = false, hero = false } = {}) {
 // Utilities
 
 export function mergeGeometries(list) {
-  const positions = [], normals = [], uvs = [], colors = [], indices = [];
+  const positions = [], normals = [], uvs = [], colors = [], occlusion = [], indices = [];
   let offset = 0;
   for (const g of list) {
     const geo = g.index ? g : g.toNonIndexed();
-    const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv, col = geo.attributes.color;
+    const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv, col = geo.attributes.color, occ = geo.attributes.occlusion;
     for (let i = 0; i < p.count; i++) {
       positions.push(p.getX(i), p.getY(i), p.getZ(i));
       normals.push(n.getX(i), n.getY(i), n.getZ(i));
       uvs.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
       colors.push(col ? col.getX(i) : 1, col ? col.getY(i) : 1, col ? col.getZ(i) : 1);
+      occlusion.push(occ ? occ.getX(i) : 1);
     }
     if (geo.index) for (let i = 0; i < geo.index.count; i++) indices.push(geo.index.getX(i) + offset);
     else for (let i = 0; i < p.count; i++) indices.push(i + offset);
@@ -258,6 +268,7 @@ export function mergeGeometries(list) {
   merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  merged.setAttribute('occlusion', new THREE.Float32BufferAttribute(occlusion, 1));
   merged.setIndex(indices);
   return merged;
 }
@@ -414,6 +425,12 @@ export function helmetShell({ low = false, inner = 0.93 } = {}) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  // The padding inside the shell sees little of the sky: it neither glows
+  // with reflections nor catches the fill (the trim is half in, half out).
+  const occlusion = new Float32Array(positions.length / 3).fill(1);
+  occlusion.fill(0.35, innerBase, rim);
+  for (let i = rim + 1; i < occlusion.length; i += 2) occlusion[i] = 0.5;
+  geometry.setAttribute('occlusion', new THREE.BufferAttribute(occlusion, 1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   weldSeam(geometry, rows + 1, outer.length);
@@ -512,7 +529,7 @@ export function athleteFace({ low = false, hero = false } = {}) {
       { y: -0.04, t: FRONT - 0.85, sy: 0.02, st: 0.22, a: -0.004 }, { y: -0.04, t: FRONT + 0.85, sy: 0.02, st: 0.22, a: -0.004 },
     ]),
     // The helmet shades the brow, the temples and everything behind them.
-    ao: (v, t) => (0.74 + 0.26 * smoothstep(-0.2, 0.75, Math.sin(t))) * (1 - 0.28 * smoothstep(0.62, 0.86, v)),
+    ao: (v, t) => (0.64 + 0.36 * smoothstep(-0.2, 0.75, Math.sin(t))) * (1 - 0.36 * smoothstep(0.62, 0.86, v)),
   });
   if (low) return head;
   // The nose: a bridge widening to the tip, with a wing either side.

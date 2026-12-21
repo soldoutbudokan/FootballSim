@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { hashString, smoothstep } from './math.js';
 import { foldTexture } from './folds.js';
+import { stainTexture } from './wear.js';
 
 // Team identity (plan section 3.7): a fictional navy and silver club.
 // Offense in navy jerseys, defense in white, the quarterback in a red
@@ -9,6 +10,9 @@ import { foldTexture } from './folds.js';
 export const TEAM = {
   navy: '#0e2440',
   white: '#eeeeea',
+  // The white jersey's cloth is a step below paint white, so its sunlit side
+  // keeps its folds instead of clipping flat (numbers and trim stay white).
+  whiteJersey: '#e0e0da',
   red: '#b9281f',
   silver: '#b4b9c0',
   pants: '#8e949d',
@@ -24,7 +28,7 @@ export const SKIN_TONES = ['#e2b08d', '#c98f66', '#a86d47', '#855536', '#633d2b'
 export function jerseyFor(spec) {
   if (spec.role === 'qb') return { jersey: TEAM.red, number: TEAM.numberLight, outline: '#0b1522', trim: TEAM.numberLight, light: false };
   if (spec.team === 'offense') return { jersey: TEAM.navy, number: TEAM.numberLight, outline: TEAM.silver, trim: TEAM.silver, light: false };
-  return { jersey: TEAM.white, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, light: true };
+  return { jersey: TEAM.whiteJersey, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, light: true };
 }
 
 // Per-player look that does not depend on the jersey: skin, gloves, cleats,
@@ -128,8 +132,10 @@ function canvas(w, h) {
 // package, with room to spare.
 
 export const ATLAS = { cols: 4, rows: 8, cellW: 512, cellH: 256, pad: 4 };
-// Cells are painted at `ATLAS.scale` times that size: 2 (a 4096 px atlas)
-// keeps the numerals, nameplates and seams crisp in close-ups.
+// Cells are painted at a scale times that size: 2 (a 4096 px atlas) keeps
+// the numerals, nameplates and seams crisp in close-ups on High and Ultra;
+// the lower tiers, which have no close-ups, paint 1 (2048 px, a quarter of
+// the memory and of the texture reads' bandwidth).
 let PX = 1;
 
 // Invented surnames for the nameplates, picked by the player's id.
@@ -180,7 +186,7 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   const pxU = t.W / TORSO.around, pxV = t.H / TORSO.span, squeeze = pxU / pxV;
   // Ventilated side panels under the arms and their seams.
   for (const u of [0, 0.5, 1]) {
-    t.rect(u - 0.045, 0, u + 0.045, 0.6, shade + (look.light ? '0.07)' : '0.16)'));
+    t.rect(u - 0.045, 0, u + 0.045, 0.6, shade + (look.light ? '0.1)' : '0.16)'));
     for (const e of [-0.045, 0.045]) t.rect(u + e - 0.002, 0, u + e + 0.002, 0.6, shade + '0.2)');
   }
   // The yoke seam over the shoulder pads, front and back, and a faint
@@ -189,9 +195,11 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   t.rect(0, 0.742, 1, 0.93, tintTo + '0.035)');
   // Folds shaded into the cloth: pulled from under the arms towards the
   // middle of the body, and bunched where the jersey goes into the belt.
+  // Each has a shaded and a lit edge; on white cloth the shade is softer but
+  // still there, or a white jersey reads as a flat shape.
   const fold = (u0, v0, u1, v1, width, strength) => {
     ctx.lineCap = 'round';
-    for (const [dy, color, k] of [[0, shade, 1], [-width * 0.55 * PX, tintTo, look.light ? 0 : 0.5]]) {
+    for (const [dy, color, k] of [[0, shade, 1], [-width * 0.55 * PX, tintTo, look.light ? 0.35 : 0.5]]) {
       for (const w of [1, 0.55]) {
         ctx.strokeStyle = color + (strength * k * 0.5) + ')'; ctx.lineWidth = width * w * PX;
         ctx.beginPath(); ctx.moveTo(t.x(u0), t.y(v0) + dy);
@@ -203,12 +211,12 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   for (const [centre, dir] of [[0.75, 1], [0.75, -1], [0.25, 1], [0.25, -1]]) {
     for (let i = 0; i < 3; i++) {
       const v = 0.5 - i * 0.13 - 0.06 * rnd(i + centre * 8 + dir);
-      fold(centre + dir * 0.2, v, centre + dir * (0.05 + 0.05 * rnd(i + 20)), v - 0.12 - 0.08 * rnd(i + 40), 7, look.light ? 0.08 : 0.15);
+      fold(centre + dir * 0.2, v, centre + dir * (0.05 + 0.05 * rnd(i + 20)), v - 0.12 - 0.08 * rnd(i + 40), 7, look.light ? 0.13 : 0.15);
     }
   }
   for (let i = 0; i < 9; i++) {
     const u = (i + rnd(i + 60)) / 9, len = 0.05 + 0.06 * rnd(i + 70), v = 0.03 + 0.12 * rnd(i + 80);
-    fold(u, v, u + len, v + 0.03 * (rnd(i + 90) - 0.5), 5, look.light ? 0.08 : 0.15);
+    fold(u, v, u + len, v + 0.03 * (rnd(i + 90) - 0.5), 5, look.light ? 0.13 : 0.15);
   }
   // Ribbed collar with a V at the front and the club's diamond under it.
   t.rect(0, 0.955, 1, 1.02, look.trim);
@@ -313,40 +321,66 @@ function paintShared(ctx, x0, y0) {
   sock.rect(-0.2, 0.56, 1.2, 0.6, TEAM.silver); sock.rect(-0.2, 0.64, 1.2, 0.68, TEAM.silver);
 }
 
-export function buildJerseyAtlas(players, { scale: px = 2 } = {}) {
+// The atlas can be painted again at another scale (atlas.repaint(px), into a
+// new texture); every place in it is a fraction of its size, so the bodies'
+// texture coordinates hold at any scale. With `defer` a paint waits for
+// atlas.flush() (the athletes call it before each frame), so a scale chosen
+// and then changed before the first frame (the scene starts at Balanced,
+// then takes the player's tier) is painted only once.
+export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {}) {
   const { cols, rows } = ATLAS;
   if (players.length >= cols * rows) throw new Error('Jersey atlas holds ' + (cols * rows - 1) + ' players');
-  const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px, pad = ATLAS.pad * px;
-  const c = canvas(cols * cellW, rows * cellH), ctx = c.getContext('2d');
-  const origin = (x0, y0) => [(x0 + pad) / c.width, 1 - (y0 + cellH - pad) / c.height];
-  const offsets = new Map();
-  const last = cols * rows - 1, sx = (last % cols) * cellW, sy = Math.floor(last / cols) * cellH;
+  const last = cols * rows - 1, offsets = new Map();
+  const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
+  players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
+  let ctx = null, pending = false;
   const paint = () => {
+    const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px;
     PX = px;
     players.forEach((spec, i) => {
       const x0 = (i % cols) * cellW, y0 = Math.floor(i / cols) * cellH;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, cellW, cellH); ctx.clip();
       paintJersey(ctx, x0, y0, spec, i);
       ctx.restore();
-      offsets.set(spec.id, origin(x0, y0));
     });
-    paintShared(ctx, sx, sy);
+    paintShared(ctx, (last % cols) * cellW, Math.floor(last / cols) * cellH);
     PX = 1;
   };
-  paint();
-  const texture = new THREE.CanvasTexture(c);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const scale = [(ATLAS.cellW - 2 * ATLAS.pad) / (cols * ATLAS.cellW), (ATLAS.cellH - 2 * ATLAS.pad) / (rows * ATLAS.cellH)];
+  const shared = origin(last % cols, Math.floor(last / cols)), [wx, wy, ww, wh] = REGIONS.white;
+  const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
+  const atlas = {
+    offsets, scale, white, shared, texture: null, px: 0,
+    // Paints the atlas at px times the cell size into a new texture (at the
+    // next flush() when deferred); the old one is the caller's to dispose.
+    repaint(scaleTo) {
+      px = scaleTo;
+      const c = canvas(cols * ATLAS.cellW * px, rows * ATLAS.cellH * px);
+      ctx = c.getContext('2d');
+      const texture = new THREE.CanvasTexture(c);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 8;
+      atlas.texture = texture; atlas.px = px;
+      pending = true;
+      if (!defer) atlas.flush();
+      return texture;
+    },
+    // Paints a deferred repaint; nothing to do otherwise.
+    flush() {
+      if (!pending) return;
+      pending = false;
+      paint();
+      atlas.texture.needsUpdate = true;
+    },
+  };
+  atlas.repaint(px);
   // The nameplates are set in the interface's condensed face; if it was not
   // loaded yet they were painted in a fallback, so paint again once it is.
   const face = '700 20px "Barlow Condensed"';
   if (typeof document !== 'undefined' && document.fonts?.load && !document.fonts.check(face)) {
-    document.fonts.load(face).then(found => { if (found.length) { paint(); texture.needsUpdate = true; } }).catch(() => {});
+    document.fonts.load(face).then(found => { if (found.length && !pending) { paint(); atlas.texture.needsUpdate = true; } }).catch(() => {});
   }
-  const scale = [(cellW - 2 * pad) / c.width, (cellH - 2 * pad) / c.height], shared = origin(sx, sy);
-  const [wx, wy, ww, wh] = REGIONS.white;
-  const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
-  return { texture, offsets, scale, white, shared };
+  return atlas;
 }
 
 // ---------------------------------------------------------------------------
@@ -557,18 +591,19 @@ export const SURFACE = {
 };
 
 // The squad's materials: one for every body (vertex colours carry the skin,
-// glove and cleat colours and baked occlusion; the atlas carries the jerseys,
+// glove and cleat colours; the atlas carries the jerseys,
 // their numbers and the striped pants and socks; the detail array carries the
-// weave of each fabric), one clear-coated material for the helmets, and the
-// ball.
-export function createMaterials(players, { atlasScale = 2 } = {}) {
-  const atlas = buildJerseyAtlas(players, { scale: atlasScale });
+// weave of each fabric, the stain noise the wear of a session), one
+// clear-coated material for the helmets, and the ball.
+export function createMaterials(players, { atlasScale = 2, defer = false } = {}) {
+  const atlas = buildJerseyAtlas(players, { scale: atlasScale, defer });
   return {
     atlas,
     detail: detailTexture(),
     folds: foldTexture(),
+    stain: stainTexture(),
     body: new THREE.MeshPhysicalMaterial({ name: 'athlete-body', map: atlas.texture, vertexColors: true, roughness: 1, metalness: 1, sheen: 1, sheenRoughness: 0.5, sheenColor: '#ffffff' }),
-    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.06 }),
+    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.08 }),
     leather: new THREE.MeshStandardMaterial({ name: 'ball-leather', map: leatherTexture(), normalMap: leatherNormal(), normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.58 }),
     laces: new THREE.MeshStandardMaterial({ name: 'ball-laces', color: '#efece2', roughness: 0.75 }),
   };
