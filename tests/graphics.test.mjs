@@ -552,7 +552,7 @@ cameraTest('a score and a tackle are marked once: not again on leaving their rep
   let fountains = 0, turf = 0;
   const scene = {
     contact: { mode: '', tackle: null, ballY: 0, jolt: 0, time: 0, scored: false },
-    environment: { venue: 'stadium' }, calm: false, celebrating: false, pyroFired: false,
+    environment: { venue: 'stadium', marks: { observe() {}, flush() {} } }, calm: false, celebrating: false, pyroFired: false,
     pyro: { fire() { fountains++; }, update() {} }, confetti: { update() {} },
     debris: { burst() { turf++; }, update() {} },
     director: { mode: 'game' }, camera: { rotateX() {}, rotateZ() {} },
