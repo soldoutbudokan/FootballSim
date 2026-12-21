@@ -150,7 +150,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const tmp = { v: new THREE.Vector3(), n: new THREE.Vector3(), m: new THREE.Matrix4(), nm: new THREE.Matrix3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), p: new THREE.Vector3() };
 
 // Merges indexed or non-indexed geometries (position, normal, uv; optional
-// per-part vertex colour) after applying each part's matrix.
+// per-part vertex colour, and per-part paint when the parts carry one) after
+// applying each part's matrix.
 export function mergeGeometries(parts, withColor = false) {
   let vertexCount = 0, indexCount = 0;
   for (const part of parts) {
@@ -162,6 +163,7 @@ export function mergeGeometries(parts, withColor = false) {
   const normal = new Float32Array(vertexCount * 3);
   const uv = new Float32Array(vertexCount * 2);
   const color = withColor ? new Float32Array(vertexCount * 3) : null;
+  const paint = parts[0]?.paint ? new Float32Array(vertexCount * 4) : null;
   const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   let vo = 0, io = 0;
   for (const part of parts) {
@@ -180,6 +182,7 @@ export function mergeGeometries(parts, withColor = false) {
         const c = part.color || WHITE;
         color[o3] = c.r; color[o3 + 1] = c.g; color[o3 + 2] = c.b;
       }
+      if (paint) paint.set(part.paint, (vo + i) * 4);
     }
     if (g.index) {
       for (let i = 0; i < g.index.count; i++) index[io + i] = g.index.getX(i) + vo;
@@ -195,21 +198,28 @@ export function mergeGeometries(parts, withColor = false) {
   merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   if (color) merged.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  if (paint) merged.setAttribute('paint', new THREE.BufferAttribute(paint, 4));
   merged.setIndex(new THREE.BufferAttribute(index, 1));
   merged.computeBoundingSphere();
   merged.computeBoundingBox();
   return merged;
 }
-const WHITE = new THREE.Color(1, 1, 1);
+const WHITE = new THREE.Color(1, 1, 1), BLACK = new THREE.Color(0, 0, 0);
 
 // Collects static parts per material and merges them into one mesh per
 // material. Use one batch per spatial cluster (a goal post, the bleacher, a
 // fence side) so frustum and shadow-camera culling still work.
+//
+// With a `palette` (a function of the side that returns a vertex-coloured
+// material reading a `paint` attribute: roughness, metalness, glow, lamp; see
+// facility.js), every plain standard material in the batch is folded into it:
+// a prop of a dozen paints becomes one draw call, and one in each shadow map.
 export class StaticBatch {
-  constructor(name = 'props') {
+  constructor(name = 'props', palette = null) {
     this.name = name;
     this.groups = new Map();
     this.frame = null;
+    this.palette = palette;
   }
 
   // Subsequent parts are given in a local frame placed at (x, y, z) and
@@ -263,10 +273,32 @@ export class StaticBatch {
     return this.add(material, geometry, tmp.m, color);
   }
 
+  // Moves the parts of plain materials (no maps, opaque, no shader edits, no
+  // glow but their own colour's) to the palette: the colour goes per vertex
+  // (times the part's own when the material takes vertex colours), and the
+  // rest of the paint with it.
+  fold() {
+    for (const [material, parts] of [...this.groups]) {
+      const m = material;
+      if (!m.isMeshStandardMaterial || m.isMeshPhysicalMaterial || m.map || m.emissiveMap || m.alphaMap || m.normalMap || m.bumpMap
+        || m.roughnessMap || m.metalnessMap || m.aoMap || m.envMap || m.transparent || m.alphaTest > 0 || Object.hasOwn(m, 'onBeforeCompile')
+        || !(m.emissive.equals(BLACK) || m.emissive.equals(m.color))) continue;
+      const target = this.palette(m.side);
+      if (!this.groups.has(target)) this.groups.set(target, []);
+      const paint = [m.roughness, m.metalness, m.emissive.equals(BLACK) ? 0 : m.emissiveIntensity, m.userData.lamp || 0];
+      for (const part of parts) {
+        const color = m.vertexColors && part.color ? m.color.clone().multiply(part.color) : m.color;
+        this.groups.get(target).push({ ...part, color, paint });
+      }
+      this.groups.delete(material);
+    }
+  }
+
   build(parent, { castShadow = true, receiveShadow = true, vertexColors = false } = {}) {
+    if (this.palette) this.fold();
     const meshes = [];
     for (const [material, parts] of this.groups) {
-      const mesh = new THREE.Mesh(mergeGeometries(parts, vertexColors), material);
+      const mesh = new THREE.Mesh(mergeGeometries(parts, vertexColors || material.vertexColors), material);
       mesh.name = this.name;
       mesh.castShadow = castShadow;
       mesh.receiveShadow = receiveShadow;

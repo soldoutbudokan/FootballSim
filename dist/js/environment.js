@@ -13,7 +13,7 @@ import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
 
 // Facility meshes (by name) in the baked sun shadow.
-const BAKED_CASTERS = new Set(['trees', 'team-building', 'fence', 'light-pole-shadow', 'film-tower', 'fieldhouse', 'cars', 'lot-lights', 'goal-post',
+const BAKED_CASTERS = new Set(['trees', 'team-building', 'fence', 'light-pole', 'film-tower', 'fieldhouse', 'cars', 'lot-lights', 'goal-post',
   'staff', 'bleacher', 'scissor-lift', 'trainer-tent', 'play-clock', 'sled', 'water', 'ball-cart', 'cones', 'bench', 'dummies']);
 
 // The two venues round the main field, plus sky, lighting, fog, exposure and
@@ -248,7 +248,7 @@ export class Environment {
       const hidden = distance < 28 && distance > 0 && (dx * fx + dz * fz) / (distance * flat) > 0.5;
       if (pole.hidden === hidden) continue;
       pole.hidden = hidden;
-      for (const mesh of pole.meshes) mesh.visible = !hidden;
+      pole.hide(hidden);
     }
   }
 

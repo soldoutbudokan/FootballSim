@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, StaticBatch, canvasTexture, makeFbm, makeRandom, mergeGeometries, patchShader, sceneZ, standard } from './common.js';
-import { LAYOUT, glowMaterial } from './facility.js';
+import { LAYOUT, glowMaterial, palette } from './facility.js';
 import { applyBowlShade, bowlShaded } from './bowl.js';
 import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
 
@@ -615,17 +615,18 @@ export function buildTreeLine(parent) {
   material.customProgramCacheKey = () => 'tree-line-v2';
   const group = new THREE.Group();
   group.name = 'tree-line';
-  for (const [radius, height, y, repeat] of LINE_RINGS) {
+  // The rings are one draw, nearest first, so the far ones' texels behind the
+  // near crowns fail the depth test before they are shaded.
+  const parts = LINE_RINGS.map(([radius, height, y, repeat]) => {
     const geometry = new THREE.CylinderGeometry(radius, radius, height, 96, 1, true);
     const uv = geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * repeat);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(GROUND_CENTER.x, y + height / 2, sceneZ(GROUND_CENTER.z));
-    mesh.rotation.y = radius * 0.01;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
-  }
+    const matrix = new THREE.Matrix4().makeRotationY(radius * 0.01).setPosition(GROUND_CENTER.x, y + height / 2, sceneZ(GROUND_CENTER.z));
+    return { geometry, matrix };
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+  mesh.matrixAutoUpdate = false;
+  group.add(mesh);
   parent.add(group);
   return group;
 }
@@ -663,7 +664,7 @@ export function buildParking(parent, shadows) {
   parent.add(surface);
 
   const random = makeRandom(707);
-  const batch = new StaticBatch('cars');
+  const batch = new StaticBatch('cars', palette);
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.6 });
   const glass = standard('#1b2126', 0.15, 0.8), rubber = standard('#121314', 0.9, 0);
   const colors = ['#e9eaea', '#c0c4c8', '#8b9096', '#2a2d31', '#1d2b44', '#bfb5a0', '#5a6065', '#f2f2ef'].map(c => new THREE.Color(c));
@@ -687,7 +688,7 @@ export function buildParking(parent, shadows) {
   }
   batch.build(parent, { castShadow: true, vertexColors: true });
   // Lot lights.
-  const posts = new StaticBatch('lot-lights');
+  const posts = new StaticBatch('lot-lights', palette);
   for (const x of [52, 73, 94]) {
     const z = sceneZ(lot.z0 + depth / 2);
     posts.tube(standard('#6c7277', 0.5, 0.6), [x, 0, z], [x, 9, z], 0.11, { top: 0.08, segments: 8 });
@@ -758,7 +759,7 @@ function tankTexture() {
 }
 
 export function buildHorizonBuildings(parent) {
-  const batch = new StaticBatch('horizon');
+  const batch = new StaticBatch('horizon', palette);
   const office = new THREE.MeshStandardMaterial({ map: officeTexture(), roughness: 0.8, metalness: 0.1 });
   const plain = standard('#9a9c98', 0.9, 0), roof = standard('#6d706f', 0.9, 0);
   // [x, z (simulation), width, height, depth, yaw]

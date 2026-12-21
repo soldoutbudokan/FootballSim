@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
-import { StaticBatch, canvasTexture, makeRandom, mergeGeometries, sceneZ, standard, weathered } from './common.js';
+import { StaticBatch, canvasTexture, makeRandom, patchShader, sceneZ, standard, weathered } from './common.js';
 import { CLUB, drawMark, fitText, letteredTexture, lettering } from './club.js';
-import { bowlShaded } from './bowl.js';
+import { applyBowlShade, bowlShaded } from './bowl.js';
 
 // Large practice-facility structures: the team building south of the fields,
 // the windscreen fence, the four light poles and the film tower.
@@ -31,6 +31,41 @@ export const materials = {
   rubber: () => standard('#141617', 0.9, 0),
   white: () => standard('#eceeea', 0.7, 0),
 };
+
+// Everything plain at the facility (painted and bare metal, plastic, cloth,
+// skin, rubber) is drawn through one material per side: a StaticBatch given
+// `palette` folds each part's colour into its vertices and its roughness,
+// metalness and glow into a `paint` attribute, so a prop of a dozen paints is
+// one draw call, and one in each shadow map. It takes the baked sun shadow
+// (env/venueshadow.js), so the trees' and the building's shade falls across
+// the props and stands as it does across the grass. A part whose material is
+// marked `lamp` glows as the lamp lens does, whatever sets its intensity.
+const LENS_GLOW = new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.2, metalness: 0.1, emissive: '#f4f7ff', emissiveIntensity: 0 });
+const lampGlow = new THREE.Color();
+const LAMP = { get value() { return lampGlow.copy(LENS_GLOW.emissive).multiplyScalar(LENS_GLOW.emissiveIntensity); } };
+const palettes = new Map();
+export function palette(side = THREE.FrontSide) {
+  if (!palettes.has(side)) {
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, side });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.paletteLamp = LAMP;
+      shader.vertexShader = patchShader(shader.vertexShader, [
+        ['#include <common>', '#include <common>\nattribute vec4 paint;\nvarying vec4 vPaint;'],
+        ['#include <begin_vertex>', '#include <begin_vertex>\nvPaint = paint;'],
+      ]);
+      shader.fragmentShader = patchShader(shader.fragmentShader, [
+        ['#include <common>', '#include <common>\nuniform vec3 paletteLamp;\nvarying vec4 vPaint;'],
+        ['#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vPaint.x;'],
+        ['#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vPaint.y;'],
+        ['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * vPaint.z + paletteLamp * vPaint.w;'],
+      ]);
+      applyBowlShade(shader);
+    };
+    material.customProgramCacheKey = () => 'facility-palette';
+    palettes.set(side, material);
+  }
+  return palettes.get(side);
+}
 
 // ---------------------------------------------------------------------------
 // Team building
@@ -98,7 +133,7 @@ function signTexture() {
 
 export function buildTeamBuilding(parent, shadows) {
   const B = LAYOUT.building;
-  const batch = new StaticBatch('team-building');
+  const batch = new StaticBatch('team-building', palette);
   const dark = materials.darkMetal(), concrete = materials.concrete(), silver = materials.silver();
   const panel = new THREE.MeshStandardMaterial({ color: '#5d656d', roughness: 0.5, metalness: 0.45, map: panelTexture() });
   panel.map.wrapS = panel.map.wrapT = THREE.RepeatWrapping;
@@ -352,7 +387,7 @@ function chainLinkTexture() {
 
 export function buildFence(parent) {
   const F = LAYOUT.fence, B = LAYOUT.building;
-  const batch = new StaticBatch('fence');
+  const batch = new StaticBatch('fence', palette);
   const post = materials.galvanized();
   // The windscreens take the baked sun shadow (env/venueshadow.js): tree and pole shadows fall across them.
   const fabric = bowlShaded(new THREE.MeshStandardMaterial({ color: '#ffffff', map: windscreenTexture(), roughness: 0.95, side: THREE.DoubleSide }));
@@ -398,20 +433,23 @@ export function buildFence(parent) {
 // ---------------------------------------------------------------------------
 // Light poles (~25 yd, three-fixture heads aimed at the main field)
 
-// Each pole is its own set of meshes, so that one standing between a camera and
-// the play can be hidden (see Environment.update). Its shadow is cast by a
-// separate, never-drawn copy and therefore stays on the grass: by day through
-// the baked sun shadow (env/venueshadow.js), at night from the pole banks.
+// Each pole is one mesh (lenses and all: they glow through the palette's
+// lamp term), so that one standing between a camera and the play can be
+// hidden (see Environment.clearView). A hidden pole is drawn with no colour
+// and no depth, and so still casts: its shadow stays on the grass, by day
+// through the baked sun shadow (env/venueshadow.js), at night from the banks.
 const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const LENS = new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.2, metalness: 0.1 });
+LENS.userData.lamp = 1;
 
 export function buildLightPoles(parent, shadows) {
   const poles = [];
-  const steel = materials.galvanized(), housing = standard('#2b3035', 0.55, 0.5), concrete = materials.concrete();
-  const lens = new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.2, metalness: 0.1, emissive: '#f4f7ff', emissiveIntensity: 0 });
+  // The footing's concrete is plain (the weathered kind is a draw call of its own).
+  const steel = materials.galvanized(), housing = standard('#2b3035', 0.55, 0.5), concrete = standard('#a9a69c', 0.93, 0), lens = LENS;
   const heads = [];
   const H = LAYOUT.poleHeight;
   for (const pole of LAYOUT.poles) {
-    const batch = new StaticBatch('light-pole');
+    const batch = new StaticBatch('light-pole', palette);
     const x = pole.x, z = sceneZ(pole.z);
     // Aim inside the near hash, a little toward the near goal line, so the
     // four wide beams overlap into an even field with brighter pools.
@@ -434,15 +472,11 @@ export function buildLightPoles(parent, shadows) {
     const headPosition = new THREE.Vector3(x, H, z).add(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(0.9));
     heads.push({ position: headPosition, aim, yaw });
     shadows.add(x, z, 1.8, 1.8, { strength: 0.5 });
-    const meshes = batch.build(parent, { castShadow: false });
-    const caster = new THREE.Mesh(mergeGeometries(meshes.map(mesh => ({ geometry: mesh.geometry, matrix: mesh.matrix }))), SHADOW_ONLY);
-    caster.name = 'light-pole-shadow';
-    caster.castShadow = true;
-    caster.matrixAutoUpdate = false;
-    parent.add(caster);
-    poles.push({ x, z, meshes });
+    const meshes = batch.build(parent, { castShadow: true }), own = meshes.map(mesh => mesh.material);
+    poles.push({ x, z, meshes, hide(hidden) { meshes.forEach((mesh, i) => { mesh.material = hidden ? SHADOW_ONLY : own[i]; }); } });
   }
-  return { heads, lens, poles };
+  // The lens material itself is the stadium's lamp banks' (and sets the poles' glow).
+  return { heads, lens: LENS_GLOW, poles };
 }
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 // A unit plane facing local +x (lens fronts).
@@ -517,7 +551,7 @@ export function buildLampGlow(parent, heads) {
 
 export function buildFilmTower(parent, shadows) {
   const T = LAYOUT.tower;
-  const batch = new StaticBatch('film-tower');
+  const batch = new StaticBatch('film-tower', palette);
   const steel = materials.galvanized(), deck = standard('#4b4f52', 0.8, 0.2), black = standard('#15181b', 0.5, 0.3);
   const x0 = T.x, z0 = sceneZ(T.z), s = 1.1, H = T.height, level = 2;
   batch.setFrame(x0, 0, z0, Math.PI / 4);
