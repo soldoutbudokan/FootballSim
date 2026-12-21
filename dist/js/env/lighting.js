@@ -104,6 +104,61 @@ export function presetFor(mode, venue = 'facility') {
   return presets[mode] || presets.day;
 }
 
+// three.js's soft shadow filter (PCFSoftShadowMap) reads 16 depth compares
+// per pixel for every light that casts, on the turf, the tufts and the
+// bodies alike. Most of those pixels are wholly lit or wholly in shadow, and
+// six of the 16, spread over the filter's 4x4 footprint (its corners and its
+// inner diagonal), already say so. The other ten are read only where the six
+// disagree, in a penumbra, and there the result is the full filter's.
+const PCF_SOFT = '#elif defined( SHADOWMAP_TYPE_PCF_SOFT )', PCF_SOFT_END = '#elif defined( SHADOWMAP_TYPE_VSM )';
+const PCF_SOFT_EARLY_OUT = /* glsl */`${PCF_SOFT}
+			vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+			float dx = texelSize.x;
+			float dy = texelSize.y;
+			vec2 uv = shadowCoord.xy;
+			vec2 f = fract( uv * shadowMapSize + 0.5 );
+			uv -= f * texelSize;
+			float c00 = texture2DCompare( shadowMap, uv + vec2( -dx, -dy ), shadowCoord.z );
+			float c30 = texture2DCompare( shadowMap, uv + vec2( 2.0 * dx, -dy ), shadowCoord.z );
+			float c03 = texture2DCompare( shadowMap, uv + vec2( -dx, 2.0 * dy ), shadowCoord.z );
+			float c33 = texture2DCompare( shadowMap, uv + vec2( 2.0 * dx, 2.0 * dy ), shadowCoord.z );
+			float c11 = texture2DCompare( shadowMap, uv, shadowCoord.z );
+			float c22 = texture2DCompare( shadowMap, uv + texelSize, shadowCoord.z );
+			float six = c00 + c30 + c03 + c33 + c11 + c22;
+			if ( six < 0.5 || six > 5.5 ) shadow = six / 6.0;
+			else shadow = (
+				c11 + c22 +
+				texture2DCompare( shadowMap, uv + vec2( dx, 0.0 ), shadowCoord.z ) +
+				texture2DCompare( shadowMap, uv + vec2( 0.0, dy ), shadowCoord.z ) +
+				mix( texture2DCompare( shadowMap, uv + vec2( -dx, 0.0 ), shadowCoord.z ),
+					 texture2DCompare( shadowMap, uv + vec2( 2.0 * dx, 0.0 ), shadowCoord.z ), f.x ) +
+				mix( texture2DCompare( shadowMap, uv + vec2( -dx, dy ), shadowCoord.z ),
+					 texture2DCompare( shadowMap, uv + vec2( 2.0 * dx, dy ), shadowCoord.z ), f.x ) +
+				mix( texture2DCompare( shadowMap, uv + vec2( 0.0, -dy ), shadowCoord.z ),
+					 texture2DCompare( shadowMap, uv + vec2( 0.0, 2.0 * dy ), shadowCoord.z ), f.y ) +
+				mix( texture2DCompare( shadowMap, uv + vec2( dx, -dy ), shadowCoord.z ),
+					 texture2DCompare( shadowMap, uv + vec2( dx, 2.0 * dy ), shadowCoord.z ), f.y ) +
+				mix( mix( c00, c30, f.x ), mix( c03, c33, f.x ), f.y )
+			) * ( 1.0 / 9.0 );
+		`;
+
+// Patches the shader chunk once, before anything is compiled (and again
+// harmlessly if the module is loaded twice). Throws if three.js changed it.
+export function patchShadowFilter(chunks = THREE.ShaderChunk) {
+  const source = chunks.shadowmap_pars_fragment;
+  const start = source.indexOf(PCF_SOFT), end = source.indexOf(PCF_SOFT_END);
+  if (start < 0 || end < start || source.indexOf(PCF_SOFT, start + 1) >= 0) throw new Error('Shadow chunk not found: ' + PCF_SOFT);
+  chunks.shadowmap_pars_fragment = source.slice(0, start) + PCF_SOFT_EARLY_OUT + source.slice(end);
+}
+patchShadowFilter();
+
+// A light that stops casting gives its shadow map back (on Ultra the sun's is
+// 4096 x 4096); three.js makes a new one if it casts again.
+function dropShadowMap(light) {
+  light.shadow.map?.dispose();
+  light.shadow.map = null;
+}
+
 const SHADOW_SIZE = 48;   // yards covered by the sun's shadow map during play
 const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
 const UP = new THREE.Vector3(0, 1, 0);
@@ -149,7 +204,6 @@ export class Lighting {
     shadow.camera.far = 260;
     shadow.bias = -0.0004;
     shadow.normalBias = 0.025;
-    shadow.radius = 2;
     scene.add(this.sun, this.sun.target);
     this.sunDirection = new THREE.Vector3(0, 1, 0);
     this.focus = new THREE.Vector3(0, 0, -35);
@@ -181,7 +235,6 @@ export class Lighting {
       spot.shadow.camera.far = 160;
       spot.shadow.bias = -0.0003;
       spot.shadow.normalBias = 0.03;
-      spot.shadow.radius = 2;
       spot.shadow.mapSize.copy(this.sun.shadow.mapSize);
       this.scene.add(spot, spot.target);
       this.spots.push(spot);
@@ -207,6 +260,7 @@ export class Lighting {
     const night = this.preset.poles > 0;
     this.sun.castShadow = this.shadowsEnabled && !night;
     for (const spot of this.spots) spot.castShadow = this.shadowsEnabled && night && this.casters.includes(spot);
+    for (const light of [this.sun, ...this.spots]) if (!light.castShadow) dropShadowMap(light);
   }
 
   // The pole lights nearest a scene-space point (re-chosen only between reps).
@@ -307,14 +361,13 @@ export class Lighting {
     }
     this.renderer.shadowMap.enabled = enabled;
     if (enabled) {
+      // A lamp bank is yards wide, so its shadow is soft: past 2048 texels a
+      // spot map only costs memory.
       for (const light of [this.sun, ...this.spots]) {
-        const shadow = light.shadow;
-        if (shadow.mapSize.x === profile.shadow) continue;
-        shadow.mapSize.set(profile.shadow, profile.shadow);
-        if (shadow.map) {
-          shadow.map.dispose();
-          shadow.map = null;
-        }
+        const size = light === this.sun ? profile.shadow : Math.min(2048, profile.shadow);
+        if (light.shadow.mapSize.x === size) continue;
+        light.shadow.mapSize.set(size, size);
+        dropShadowMap(light);
       }
     }
     this.updateShadowCasters();
