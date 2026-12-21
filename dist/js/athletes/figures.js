@@ -81,7 +81,7 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   const squad = new Squad(new THREE.Scene(), 1, materials, { lod: false });
   // The reduced body with the full face: a bare head is looked at.
   const low = createGeometries({ low: true }), full = far ? {} : createGeometries();
-  const rig = new Rig(squad, { id: 'staff-' + pose, role: 'staff', team: 'offense', number: 0, look: STAFF_LOOK }, 0, far ? low : { ...low, face: full.face, faceDetails: full.faceDetails }, { offset: [0, 0], scale: [1, 1], white: [0.5, 0.5] });
+  const rig = new Rig(squad, { id: 'staff-' + pose, role: 'staff', team: 'offense', number: 0, look: STAFF_LOOK }, 0, far ? low : { ...low, face: full.face, eyes: full.eyes, lids: full.lids, faceDetails: full.faceDetails }, { offset: [0, 0], scale: [1, 1], white: [0.5, 0.5] });
   squad.finish();
 
   const p = new Pose(), d = rig.dims;

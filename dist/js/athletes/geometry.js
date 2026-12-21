@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { TAU, smoothstep } from './math.js';
+import { EYE } from './face.js';
 
 // Procedural geometry for the athletes and the ball. Every body part is built
 // once and baked into the squad meshes by each rig (rig.js), so these builders
@@ -447,7 +448,7 @@ export function helmetShell({ low = false, inner = 0.93 } = {}) {
 // tubes with fewer segments and no clips.
 export function helmetHardware({ low = false, cage = false } = {}) {
   const parts = [], steel = '#a3a8ae', clip = '#14171b';
-  const bar = (points, r = 0.0068, segments = 10) => parts.push(tint(low ? tube(points, r * 1.25, 3, Math.max(2, segments >> 1)) : tube(points, r, 5, segments), steel));
+  const bar = (points, r = 0.0056, segments = 12) => parts.push(tint(low ? tube(points, r * 1.5, 3, Math.max(2, segments >> 1)) : tube(points, r, 6, segments), steel));
   const across = (side, mid, front, r, segments) => bar([[-side[0], side[1], side[2]], [-mid[0], mid[1], mid[2]], [0, front[1], front[2]], [mid[0], mid[1], mid[2]], side], r, segments);
   const sides = [[0.093, 0.0, 0.11], [0.097, -0.05, 0.107], [0.096, -0.094, 0.101], [0.088, -0.13, 0.09]];
   // The frame: a brow bar tucked under the bumper, bars under the eyes, at
@@ -456,28 +457,35 @@ export function helmetHardware({ low = false, cage = false } = {}) {
   across(sides[1], [0.08, -0.056, 0.162], [0, -0.06, 0.202]);
   across(sides[2], [0.077, -0.101, 0.158], [0, -0.106, 0.198]);
   across(sides[3], [0.062, -0.141, 0.14], [0, -0.148, 0.17]);
-  if (cage) across([0.096, -0.025, 0.109], [0.078, -0.027, 0.16], [0, -0.028, 0.192], 0.0058);
+  if (cage) across([0.096, -0.025, 0.109], [0.078, -0.027, 0.16], [0, -0.028, 0.192], 0.005);
   for (const s of [-1, 1]) {
-    bar(sides.map(([x, y, z]) => [s * x, y, z]), 0.0062, 6);
-    bar([[s * 0.03, -0.059, 0.197], [s * 0.031, -0.105, 0.193], [s * 0.029, -0.146, 0.165]], 0.0058, 4);
-    if (cage) bar([[s * 0.05, 0.005, 0.163], [s * 0.053, -0.027, 0.177], [s * 0.054, -0.058, 0.186]], 0.0058, 3);
+    bar(sides.map(([x, y, z]) => [s * x, y, z]), 0.0054, 8);
+    bar([[s * 0.03, -0.059, 0.197], [s * 0.031, -0.105, 0.193], [s * 0.029, -0.146, 0.165]], 0.0049, 6);
+    if (cage) bar([[s * 0.05, 0.005, 0.163], [s * 0.053, -0.027, 0.177], [s * 0.054, -0.058, 0.186]], 0.0049, 4);
     if (low) continue;
     // Clips that hold the mask to the cheek flaps.
     parts.push(tint(box(s * 0.099, -0.024, 0.098, 0.005, 0.013, 0.017, [0, s * 0.7, 0]), clip));
     parts.push(tint(box(s * 0.098, -0.096, 0.093, 0.005, 0.013, 0.017, [0, s * 0.7, 0]), clip));
   }
-  if (cage) bar([[0, 0.006, 0.174], [0, -0.028, 0.192], [0, -0.06, 0.202]], 0.0058, 3);
+  if (cage) bar([[0, 0.006, 0.174], [0, -0.028, 0.192], [0, -0.06, 0.202]], 0.0049, 4);
   return mergeGeometries(parts);
 }
 
-// Chin cup with a high and a low strap to each side of the shell.
+// Chin cup with a high and a low strap to each side, buttoned to the outside
+// of the shell.
 export function chinStrap() {
-  const parts = [];
+  const parts = [], band = '#dcdcd6', snap = '#23272c';
+  // A flat webbing: a tube pressed thin across the side of the head.
+  const web = points => { const g = tube(points, 0.0072, 6, 10), p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - 0.0048 * n.getX(i)); return tint(g, band); };
   for (const s of [-1, 1]) {
-    parts.push(tube([[s * 0.108, -0.035, 0.045], [s * 0.094, -0.108, 0.078], [s * 0.04, -0.158, 0.11]], 0.005, 4, 6));
-    parts.push(tube([[s * 0.104, -0.1, 0.005], [s * 0.084, -0.143, 0.06], [s * 0.036, -0.17, 0.102]], 0.005, 4, 6));
+    parts.push(web([[s * 0.1235, -0.05, 0.05], [s * 0.1125, -0.108, 0.088], [s * 0.078, -0.15, 0.112], [s * 0.034, -0.166, 0.126]]));
+    parts.push(web([[s * 0.1125, -0.112, 0.004], [s * 0.1, -0.143, 0.05], [s * 0.07, -0.166, 0.092], [s * 0.032, -0.176, 0.116]]));
+    parts.push(tint(ellipsoid(s * 0.125, -0.049, 0.05, 0.004, 0.0085, 0.0085, 8, 5), snap));
+    parts.push(tint(ellipsoid(s * 0.1135, -0.111, 0.004, 0.004, 0.0085, 0.0085, 8, 5), snap));
   }
-  parts.push(ellipsoid(0, -0.166, 0.112, 0.043, 0.025, 0.026, 10, 6));
+  // The cup, open toward the chin, with a darker pad's edge above it.
+  parts.push(tint(ellipsoid(0, -0.171, 0.112, 0.04, 0.0185, 0.025, 14, 8), '#e6e6e0'));
+  parts.push(tint(ellipsoid(0, -0.1605, 0.111, 0.037, 0.0085, 0.022, 12, 5), '#4a4f55'));
   return mergeGeometries(parts);
 }
 
@@ -500,60 +508,162 @@ export function helmetVisor({ low = false } = {}) {
   return g;
 }
 
-// A head with a jaw, cheekbones, a brow ridge, a nose and lips. The face
-// stays behind the facemask; it shows through the open cage on unvisored
-// players and in every close view.
-export function athleteFace({ low = false, hero = false } = {}) {
-  const FRONT = Math.PI / 2;
-  const head = loft([
-    { y: -0.105, w: 0.035, d: 0.04, z: 0.018, n: 2.5 },
-    { y: -0.088, w: 0.054, d: 0.055, z: 0.014, n: 2.8 },
-    { y: -0.062, w: 0.064, d: 0.064, z: 0.009, n: 2.6 },
-    { y: -0.04, w: 0.069, d: 0.07, z: 0.005, n: 2.5 },
-    { y: 0.005, w: 0.078, d: 0.079, n: 2.1 },
-    { y: 0.054, w: 0.074, d: 0.083, z: -0.005 },
-    { y: 0.093, w: 0.061, d: 0.069, z: -0.011 },
-    { y: 0.113, w: 0.028, d: 0.037, z: -0.011 },
-  ], {
-    radial: low ? 8 : hero ? 26 : 18, subdiv: low ? 1 : hero ? 3 : 2,
-    // On the front of the head only: eye sockets under a brow ridge,
-    // cheekbones, the muzzle and both lips, the chin, the hollow of each cheek.
-    sculpt: low ? null : mounds([
-      { y: 0.022, t: FRONT - 0.42, sy: 0.011, st: 0.19, a: -0.008 }, { y: 0.022, t: FRONT + 0.42, sy: 0.011, st: 0.19, a: -0.008 },
-      { y: 0.04, t: FRONT - 0.4, sy: 0.008, st: 0.3, a: 0.006 }, { y: 0.04, t: FRONT + 0.4, sy: 0.008, st: 0.3, a: 0.006 },
-      { y: -0.01, t: FRONT - 0.64, sy: 0.016, st: 0.24, a: 0.005 }, { y: -0.01, t: FRONT + 0.64, sy: 0.016, st: 0.24, a: 0.005 },
-      { y: -0.045, t: FRONT, sy: 0.016, st: 0.34, a: 0.006 },
-      { y: -0.046, t: FRONT, sy: 0.0055, st: 0.26, a: 0.0035 }, { y: -0.059, t: FRONT, sy: 0.006, st: 0.22, a: 0.004 },
-      { y: -0.0525, t: FRONT, sy: 0.0022, st: 0.3, a: -0.003 },
-      { y: -0.083, t: FRONT, sy: 0.013, st: 0.28, a: 0.007 },
-      { y: -0.04, t: FRONT - 0.85, sy: 0.02, st: 0.22, a: -0.004 }, { y: -0.04, t: FRONT + 0.85, sy: 0.02, st: 0.22, a: -0.004 },
-    ]),
-    // The helmet shades the brow, the temples and everything behind them.
-    ao: (v, t) => (0.64 + 0.36 * smoothstep(-0.2, 0.75, Math.sin(t))) * (1 - 0.36 * smoothstep(0.62, 0.86, v)),
-  });
-  if (low) return head;
-  // The nose: a bridge widening to the tip, with a wing either side.
-  const nose = loft([
-    { y: 0.03, w: 0.0065, d: 0.006, z: 0.074 }, { y: 0.012, w: 0.0085, d: 0.01, z: 0.079 },
-    { y: -0.008, w: 0.012, d: 0.0155, z: 0.083 }, { y: -0.019, w: 0.0135, d: 0.0165, z: 0.0835 }, { y: -0.027, w: 0.0105, d: 0.009, z: 0.079 },
-  ], { radial: 8, subdiv: 2 });
-  const wings = [-1, 1].map(s => ellipsoid(s * 0.0125, -0.02, 0.079, 0.0075, 0.007, 0.009, 6, 4));
-  return mergeGeometries([head, shadeBy(nose, (x, y) => (y < -0.022 ? 0.72 : 1)), ...wings]);
+// The head: the jaw, the cheekbones, the brow over the sockets, the nose and
+// the lips modelled in one skin, dense over the face and coarse behind it.
+// What is finer (brows, lids' creases, stubble, the lips' edges) is painted
+// and embossed (face.js). The face stays behind the facemask; it shows
+// through the open cage on unvisored players and in every close view.
+const HEAD_RINGS = [
+  { y: -0.105, w: 0.032, d: 0.036, z: 0.022, n: 2.4 },
+  { y: -0.09, w: 0.052, d: 0.056, z: 0.015, n: 2.7 },
+  { y: -0.064, w: 0.0635, d: 0.066, z: 0.009, n: 2.5 },
+  { y: -0.04, w: 0.069, d: 0.071, z: 0.005, n: 2.4 },
+  { y: 0.005, w: 0.0765, d: 0.079, n: 2.1 },
+  { y: 0.054, w: 0.0745, d: 0.084, z: -0.005 },
+  { y: 0.093, w: 0.061, d: 0.07, z: -0.011 },
+  { y: 0.113, w: 0.028, d: 0.037, z: -0.011 },
+];
+const HEAD_ROWS = [-0.105, -0.1, -0.095, -0.089, -0.083, -0.077, -0.072, -0.067, -0.063, -0.0595, -0.0565, -0.0535, -0.051, -0.0487, -0.0465, -0.044, -0.0415, -0.0385, -0.035, -0.031, -0.0275, -0.0245, -0.0215, -0.0185, -0.015, -0.011, -0.0065, -0.002, 0.003, 0.0075, 0.0115, 0.0155, 0.0195, 0.0235, 0.0275, 0.0315, 0.0355, 0.0395, 0.0435, 0.048, 0.055, 0.064, 0.074, 0.084, 0.093, 0.1, 0.107, 0.113];
+// Angles from the nose round to the back, one side, degrees.
+const HEAD_COLUMNS = [0, 3, 6, 9, 12, 16, 20, 24.5, 29, 34, 39, 45, 52, 60, 70, 84, 104, 128, 154, 180];
+
+// How far a point of the face stands off the bare head, forward (yards).
+function faceForm(x, y) {
+  const at = (cx, cy, sx, sy, a) => a * Math.exp(-(((x - cx) / sx) ** 2) - ((y - cy) / sy) ** 2);
+  let h = at(0.027, 0.0405, 0.02, 0.0075, 0.0052) + at(0, 0.036, 0.014, 0.009, 0.0035)          // brow ridge
+    + at(EYE.x, 0.0215, 0.0155, 0.0088, -0.0105) + at(0.0165, 0.02, 0.0055, 0.009, -0.004)       // sockets
+    + at(0.045, 0.001, 0.016, 0.011, 0.0042) + at(0.034, -0.012, 0.014, 0.014, 0.0032)           // cheekbones, cheeks
+    + at(0.05, -0.045, 0.012, 0.022, -0.0045)                                                    // the hollow of the cheek
+    + at(0, -0.047, 0.026, 0.02, 0.0065)                                                         // muzzle
+    + at(0, -0.0435, 0.02, 0.0042, 0.0026) + at(0, -0.0545, 0.0175, 0.005, 0.0036)               // lips
+    + at(0, -0.0487, 0.023, 0.0019, -0.0026) + at(0, -0.066, 0.016, 0.006, -0.0028)
+    + at(0, -0.087, 0.0175, 0.012, 0.0082) + at(0.05, -0.072, 0.012, 0.012, 0.003);              // chin, corner of the jaw
+  // The nose: a bridge from between the brows that widens to the tip, the
+  // tip's ball, a wing either side, cut back under them.
+  const down = Math.min(1, Math.max(0, (0.034 - y) / 0.05)), under = smoothstep(-0.0275, -0.0205, y), start = 1 - smoothstep(0.022, 0.04, y);
+  const wide = 0.0062 + 0.0042 * down * down;
+  h += (0.0035 + 0.0185 * down ** 1.25) * start * under * Math.exp(-((Math.abs(x) / wide) ** 2.6));
+  h += at(0, -0.0145, 0.0085, 0.0065, 0.0035) + at(0.0135, -0.018, 0.0058, 0.0062, 0.0088) * under;
+  return h;
 }
 
+export function athleteFace({ low = false, hero = false } = {}) {
+  // Back of the head at half the rows; a coarser set for the usual distance.
+  const rows = hero ? HEAD_ROWS : low ? [-0.105, -0.088, -0.062, -0.04, -0.012, 0.022, 0.054, 0.093, 0.113] : HEAD_ROWS.filter((y, i) => i % 2 === 0 || i === HEAD_ROWS.length - 1);
+  const half = hero ? HEAD_COLUMNS : low ? [0, 30, 65, 110, 180] : HEAD_COLUMNS.filter((a, i) => i % 2 === 0 || i === HEAD_COLUMNS.length - 1);
+  // t = 0 is +X and a quarter turn is the nose; the seam is at the back.
+  const angles = [...half.slice(1).reverse().map(a => -a), ...half].map(a => Math.PI / 2 + a * DEG);
+  const rings = interpolateRings(HEAD_RINGS, 6), positions = [], uvs = [], colors = [], occlusion = [], indices = [], cols = angles.length;
+  const bottom = rows[0], span = rows[rows.length - 1] - bottom;
+  for (const y of rows) {
+    let i = 0;
+    while (i < rings.length - 2 && rings[i + 1].y < y) i++;
+    const p = rings[i], q = rings[i + 1], k = Math.min(1, Math.max(0, (y - p.y) / (q.y - p.y))), mix = key => p[key] + (q[key] - p[key]) * k;
+    for (const t of angles) {
+      const [x, z] = superellipse(t, mix('w'), mix('d'), mix('n')), ahead = smoothstep(0.1, 0.45, Math.sin(t));
+      positions.push(x, y, mix('z') + z + (low ? 0 : ahead * faceForm(Math.abs(x), y)));
+      // The front half of the head unrolled (face.js); behind the ears its edge.
+      uvs.push(Math.min(1, Math.max(0, 1 - t / Math.PI)), (y - bottom) / span);
+      colors.push(1, 1, 1);
+      // The helmet shades the brow, the temples and everything behind them;
+      // the sockets and the underside of the nose are in their own shade.
+      const v = (y - bottom) / span, ax = Math.abs(x);
+      const own = 1 - 0.42 * Math.exp(-(((ax - EYE.x) / 0.016) ** 2) - ((y - 0.024) / 0.009) ** 2) - 0.35 * Math.exp(-((ax / 0.016) ** 2) - ((y + 0.028) / 0.005) ** 2);
+      occlusion.push((0.64 + 0.36 * smoothstep(-0.2, 0.75, Math.sin(t))) * (1 - 0.36 * smoothstep(0.62, 0.86, v)) * (low || Math.sin(t) < 0 ? 1 : own));
+    }
+  }
+  for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < cols - 1; j++) {
+    const a = i * cols + j, b = a + cols;
+    indices.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  // The crown and the underside of the chin are closed with a fan each.
+  for (const [row, up] of [[0, false], [rows.length - 1, true]]) {
+    const c = positions.length / 3, y = rows[row];
+    positions.push(0, y, up ? HEAD_RINGS.at(-1).z : HEAD_RINGS[0].z); uvs.push(0, up ? 1 : 0); colors.push(1, 1, 1); occlusion.push(0.6);
+    for (let j = 0; j < cols - 1; j++) { const a = row * cols + j; if (up) indices.push(c, a + 1, a); else indices.push(c, a, a + 1); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.setAttribute('occlusion', new THREE.Float32BufferAttribute(occlusion, 1));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  weldSeam(g, rows.length, cols);
+  return g;
+}
+
+// A patch of a sphere round each eye: `at(row, azimuth)` gives the elevation,
+// `shade(row)` the colour. Angles in radians from straight ahead.
+function eyePatch(radius, rows, azimuths, at, shade) {
+  const parts = [];
+  for (const s of [-1, 1]) {
+    const positions = [], colors = [], indices = [], c = new THREE.Color(), cols = azimuths.length;
+    for (let i = 0; i <= rows; i++) for (const az of azimuths) {
+      const el = at(i / rows, az);
+      positions.push(s * EYE.x + radius * Math.cos(el) * Math.sin(az), EYE.y + radius * Math.sin(el), EYE.z + radius * Math.cos(el) * Math.cos(az));
+      c.set(shade(i / rows)); colors.push(c.r, c.g, c.b);
+    }
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols - 1; j++) {
+      const a = i * cols + j, b = a + cols;
+      indices.push(a, a + 1, b, b, a + 1, b + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.setIndex(indices); g.computeVertexNormals();
+    parts.push(g);
+  }
+  return mergeGeometries(parts);
+}
+
+// The eyes: a ball each, the white greyed and shaded under the upper lid, the
+// iris with its dark rim, the pupil. Both look the same way, a little in.
+export function eyeballs() {
+  const parts = [], c = new THREE.Color();
+  // Rings round the axis of sight: angle, colour.
+  const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#7c726b'], [50, '#857a73'], [88, '#54463f']];
+  for (const s of [-1, 1]) {
+    const positions = [], colors = [], indices = [], around = 14, toe = -s * 0.05;
+    for (const [deg, hex] of rings) for (let j = 0; j <= around; j++) {
+      const a = j / around * TAU, r = Math.sin(deg * DEG), x0 = r * Math.cos(a), y = r * Math.sin(a), z0 = Math.cos(deg * DEG);
+      const x = x0 * Math.cos(toe) + z0 * Math.sin(toe), z = z0 * Math.cos(toe) - x0 * Math.sin(toe);
+      positions.push(s * EYE.x + EYE.radius * x, EYE.y + EYE.radius * y, EYE.z + EYE.radius * z);
+      c.set(hex).multiplyScalar(1 - 0.6 * smoothstep(0, 0.42, y));
+      colors.push(c.r, c.g, c.b);
+    }
+    for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < around; j++) {
+      const a = i * (around + 1) + j, b = a + around + 1;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.setIndex(indices); g.computeVertexNormals();
+    parts.push(g);
+  }
+  return mergeGeometries(parts);
+}
+
+// The lids: shells over the balls that leave an almond between them. The
+// upper one ends in the dark line of the lashes. They take the skin's colour.
+export function eyelids() {
+  const azimuths = [-1.5, -1.15, -0.8, -0.45, -0.15, 0.15, 0.45, 0.8, 1.15, 1.5], almond = az => Math.max(0, Math.cos(az * 1.12));
+  const upper = eyePatch(EYE.radius * 1.1, 5, azimuths, (r, az) => { const edge = 0.2 * almond(az) - 0.05; return r < 0.19 ? edge + 0.02 * r : edge + (1.45 - edge) * (r - 0.12) / 0.88; }, r => (r < 0.21 ? '#2c1d18' : '#d8c6be'));
+  const lower = eyePatch(EYE.radius * 1.09, 4, azimuths, (r, az) => { const edge = -0.3 * almond(az) - 0.05; return -1.45 + (edge + 1.45) * r; }, r => (r > 0.95 ? '#b08c80' : '#e2d2ca'));
+  return mergeGeometries([upper, lower]);
+}
+
+// The brows and the line of the mouth as solids, for the staff on the
+// sideline, whose faces have no painted skin.
 export function faceDetails() {
   const parts = [];
   for (const s of [-1, 1]) {
-    parts.push(tint(ellipsoid(s * 0.031, 0.0375, 0.0745, 0.02, 0.0042, 0.005, 6, 3), '#2a1f1a'));   // brow
-    parts.push(tint(ellipsoid(s * 0.031, 0.0215, 0.0728, 0.0125, 0.0066, 0.004, 8, 4), '#ddd7cd')); // eye
-    parts.push(tint(ellipsoid(s * 0.0305, 0.0212, 0.0748, 0.0056, 0.0056, 0.003, 8, 4), '#3a2416')); // iris
-    parts.push(tint(ellipsoid(s * 0.0305, 0.0212, 0.0762, 0.0026, 0.0026, 0.002, 6, 3), '#0c0908')); // pupil
-    parts.push(tint(ellipsoid(s * 0.031, 0.0283, 0.0734, 0.0135, 0.0016, 0.0042, 6, 3), '#2a1c16')); // the line of the upper lid
-    // Eye-black strips are subdued and sit on the cheekbone, below the eye.
-    parts.push(tint(ellipsoid(s * 0.035, 0.003, 0.0775, 0.019, 0.005, 0.003, 6, 3), '#23211e'));
+    parts.push(tint(ellipsoid(s * 0.032, 0.0395, 0.0765, 0.019, 0.0032, 0.0045, 6, 3), '#2a1f1a'));
+    parts.push(tint(ellipsoid(s * 0.0072, -0.0242, 0.089, 0.0028, 0.0014, 0.003, 5, 3), '#2a1512'));
   }
-  // The line between the lips.
-  parts.push(tint(ellipsoid(0, -0.0525, 0.0762, 0.02, 0.0018, 0.003, 6, 3), '#3b2620'));
+  parts.push(tint(ellipsoid(0, -0.0487, 0.0775, 0.021, 0.0014, 0.0035, 6, 3), '#3b2620'));
+  parts.push(tint(ellipsoid(0, -0.0545, 0.0785, 0.016, 0.0032, 0.0035, 6, 3), '#7a4a40'));
   return mergeGeometries(parts);
 }
 

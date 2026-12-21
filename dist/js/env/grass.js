@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { KEEP_NORMAL_FRAGMENT, canvasTexture, makeRandom } from './common.js';
+import { makeRandom } from './common.js';
 import { applyBowlShade } from './bowl.js';
 import { replaceOnce } from './field.js';
 
@@ -11,7 +11,7 @@ import { replaceOnce } from './field.js';
 // blades that stand in a line or a numeral are painted like the turf under
 // them, tips more than roots, with an inch of overspray at the edges.
 
-const TILE = 24;          // yards
+const TILE = 20;          // yards
 const MAX_TUFTS = 60000;
 // The game camera stands 7-8 yd up: its nearest grass is 8-10 yd away and a
 // blade there is a few pixels tall, a texture rather than a blade (side by
@@ -19,21 +19,39 @@ const MAX_TUFTS = 60000;
 // there). From there a third of them is drawn, for a third of the cost.
 const HIGH_CAMERA = 6, HIGH_SHARE = 0.3;
 
+// A cluster of blades, drawn back to front. Not a picture but what the shader
+// needs: how light a point is (r: dark at the roots, each blade its own
+// shade, a pale vein down its middle), which way the blade is turned to the
+// light (g, 0.5: to the card's front), how yellow it is (b), and its coverage
+// (a). The colour under transparent texels is that of the roots, so filtering
+// draws no dark outline round a blade.
 function tuftTexture() {
-  const random = makeRandom(902);
-  return canvasTexture(128, 64, (c, w, h) => {
-    c.clearRect(0, 0, w, h);
-    for (let i = 0; i < 26; i++) {
-      const x = 8 + random() * (w - 16), lean = (random() - 0.5) * 18, height = h * (0.45 + random() * 0.55);
-      const g = 0.55 + random() * 0.45;
-      c.strokeStyle = `rgb(${Math.round(150 * g)},${Math.round(205 * g)},${Math.round(110 * g)})`;
-      c.lineWidth = 1.6 + random() * 1.4;
-      c.beginPath();
-      c.moveTo(x, h);
-      c.quadraticCurveTo(x + lean * 0.3, h - height * 0.6, x + lean, h - height);
-      c.stroke();
+  const random = makeRandom(902), W = 256, H = 128, data = new Uint8Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) data.set([96, 128, 90, 0], i * 4);
+  const BLADES = 54;
+  for (let n = 0; n < BLADES; n++) {
+    const x = 14 + random() * (W - 28), tall = H * (0.42 + random() * 0.56) * (0.8 + 0.2 * n / BLADES), lean = (random() - 0.5) * 58;
+    const width = 5 + random() * 4.5, shade = 0.5 + 0.5 * random() * (0.5 + 0.5 * n / BLADES) + 0.12 * n / BLADES, turn = random(), hue = random();
+    for (let y = 0; y < tall; y++) {
+      const t = y / tall, middle = x + lean * t * t, half = 0.5 * width * (1 - t ** 1.7) + 0.25;
+      for (let i = Math.max(0, Math.floor(middle - half - 1)); i <= Math.min(W - 1, Math.ceil(middle + half + 1)); i++) {
+        const d = (i + 0.5 - middle) / half, cover = Math.min(1, Math.max(0, (half - Math.abs(i + 0.5 - middle)) + 0.5));
+        if (cover <= 0) continue;
+        const o = (y * W + i) * 4, k = cover;
+        const light = Math.min(1, shade * (0.42 + 0.68 * t ** 0.7) * (1 + 0.16 * Math.exp(-d * d * 12)));
+        const turned = Math.min(1, Math.max(0, 0.5 + 0.55 * (turn - 0.5) + 0.22 * d));
+        data[o] += (255 * light - data[o]) * k; data[o + 1] += (255 * turned - data[o + 1]) * k; data[o + 2] += (255 * hue - data[o + 2]) * k;
+        data[o + 3] = Math.max(data[o + 3], 255 * cover);
+      }
     }
-  });
+  }
+  const texture = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 const PAINT_COVER = /* glsl */`
@@ -90,6 +108,7 @@ varying float vTuftShade;
 varying float vTuftHeight;
 varying float vTuftBand;
 varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
+varying vec2 vTuftAcross;    // the card's direction along the ground (scene x, z)
 `;
 
 const FRAGMENT_PARS = /* glsl */`
@@ -101,7 +120,7 @@ varying float vTuftShade;
 varying float vTuftHeight;
 varying float vTuftBand;
 varying vec3 vTuftField;
-
+varying vec2 vTuftAcross;
 `;
 
 const BEGIN_VERTEX = /* glsl */`
@@ -109,15 +128,15 @@ vec2 rel = tuftOffset.xy - tuftFocus.xz;
 vec2 site = tuftFocus.xz + rel - tuftTile * floor(rel / tuftTile + 0.5);
 // Fade with distance from the camera: tufts only read as blades up close,
 // and one under two pixels tall is a smudge, not a blade.
-float fade = 1.0 - smoothstep(9.0, 15.0, length(site - cameraPosition.xz));
+float fade = 1.0 - smoothstep(8.0, 14.0, length(site - cameraPosition.xz));
 fade *= 1.0 - smoothstep(0.8, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile));
 fade *= smoothstep(1.5, 3.0, tuftOffset.z * tuftFocal / max(distance(vec3(site.x, 0.0, site.y), cameraPosition), 0.1));
 vec2 sim = vec2(site.x, -site.y);
 vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, sim.y) : sim;
 // Paint weighs the blades down, and the lines are cut short before they are
-// sprayed: a tuft rooted in a line stands lower, so the line keeps a soft,
-// ragged edge rather than a crest of white blades.
-fade *= 1.0 - 0.65 * tuftPaintCover(local, false);
+// sprayed: a tuft rooted in a line barely stands out of it, so the line keeps
+// a soft edge, overhung by the green beside it, rather than a crest of white.
+fade *= 1.0 - 0.82 * tuftPaintCover(local, false);
 // The stadium's paint: no green blades through the end zones or the mark.
 fade *= 1.0 - tuftVenue * step(abs(local.x), 26.8) * (step(local.y, 10.0) * step(0.0, local.y) + step(110.0, local.y) * step(local.y, 120.0));
 fade *= 1.0 - tuftVenue * step(length(local - vec2(0.0, 60.0)), 7.2);
@@ -132,6 +151,7 @@ vec2 across = vec2(c, s) * position.x;
 float sway = sin(tuftTime * 2.1 + site.x * 0.41 + site.y * 0.29 + tuftShade * 9.0) * tuftWind * position.y * position.y;
 vec3 transformed = vec3(site.x + across.x + sway * 0.06, position.y * h, site.y + across.y + sway * 0.03);
 vTuftShade = tuftShade;
+vTuftAcross = vec2(c, s);
 vTuftHeight = position.y;
 vTuftField = vec3(local + vec2(across.x + sway * 0.06, -across.y - sway * 0.03), tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2));
 `;
@@ -148,8 +168,8 @@ export class GrassTufts {
     const index = new Uint32Array(MAX_TUFTS * 12);
     for (let t = 0; t < MAX_TUFTS; t++) {
       const x = random() * TILE, z = random() * TILE;
-      // Blades 1.8-3.6 in tall: a mown practice field, not a meadow.
-      const height = 0.05 + random() * 0.05, width = 0.17 + random() * 0.1, yaw = random() * Math.PI;
+      // Blades 1.4-2.7 in tall, some lying over: a mown field, not a meadow.
+      const height = 0.038 + random() * 0.036, width = 0.2 + random() * 0.12, yaw = random() * Math.PI * 2;
       const shade = random();
       for (let card = 0; card < 2; card++) {
         for (let k = 0; k < 4; k++) {
@@ -199,7 +219,13 @@ export class GrassTufts {
       Object.assign(shader.uniforms, this.uniforms);
       let vertex = replaceOnce(shader.vertexShader, '#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);');
       shader.vertexShader = PAINT_COVER + VERTEX_PARS + replaceOnce(vertex, '#include <begin_vertex>', BEGIN_VERTEX);
-      const fragment = replaceOnce(shader.fragmentShader, '#include <normal_fragment_begin>', KEEP_NORMAL_FRAGMENT);
+      // The lawn is lit as one surface facing up, each blade turned a little out
+      // of it: across its card by what the texture says, and off the card's face.
+      const fragment = replaceOnce(shader.fragmentShader, '#include <normal_fragment_begin>', /* glsl */`
+        float faceDirection = 1.0;
+        vec3 tuftUp = vec3(0.0, 1.0, 0.0) + vec3(vTuftAcross.x, 0.0, vTuftAcross.y) * ((tuft.g - 0.5) * 2.4) + vec3(-vTuftAcross.y, 0.0, vTuftAcross.x) * ((tuft.b - 0.5) * 0.9);
+        vec3 normal = normalize((viewMatrix * vec4(tuftUp, 0.0)).xyz);
+        vec3 nonPerturbedNormal = normal;`);
       // The blades' sheen is the turf's: tinted by the canopy, neutral on paint.
       const sheen = replaceOnce(fragment, '#include <aomap_fragment>', /* glsl */`
         vec3 tuftSheenTint = mix(tuftSpecTint, vec3(1.0), tuftCoat);
@@ -210,19 +236,20 @@ export class GrassTufts {
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
-        float paleTip = smoothstep(0.4, 1.0, vTuftHeight);
-        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.86 + 0.32 * vTuftShade) * mix(0.9, 1.22, vTuftHeight);
-        tuftAlbedo = mix(tuftAlbedo, tuftAlbedo * vec3(1.15, 1.08, 0.8), paleTip * vTuftShade * 0.6);
+        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.84 + 0.3 * vTuftShade) * (0.22 + 1.6 * tuft.r);
+        // Blade by blade from blue-green to straw; the thatch at the roots is brown.
+        tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.26, 1.07, 0.78), tuft.b * tuft.b + 0.25 * vTuftShade);
+        tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), smoothstep(0.0, 0.4, vTuftHeight));
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
         tuftCoat *= mix(0.55, 1.0, vTuftHeight);
-        tuftAlbedo = mix(tuftAlbedo * (0.84 + 0.22 * tuft.g), tuftPaint * (0.86 + 0.14 * vTuftShade), tuftCoat);
+        tuftAlbedo = mix(tuftAlbedo, tuftPaint * (0.6 + 0.4 * tuft.r), tuftCoat);
         diffuseColor = vec4(tuftAlbedo, tuft.a);
         `,
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v4';
+    material.customProgramCacheKey = () => 'grass-tufts-v5';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

@@ -1,11 +1,12 @@
 import * as THREE from '../../vendor/three.module.js';
-import { loft, mounds, angleBetween, shadeBy, helmetShell, helmetHardware, chinStrap, helmetVisor, glove, digits, HAND_DIGITS, pants, PANTS, cleat, cleatStuds, athleteFace, faceDetails, HELMET_UV } from './geometry.js';
+import { loft, mounds, angleBetween, shadeBy, helmetShell, helmetHardware, chinStrap, helmetVisor, glove, digits, HAND_DIGITS, pants, PANTS, cleat, cleatStuds, athleteFace, eyeballs, eyelids, faceDetails, HELMET_UV } from './geometry.js';
 import { solveTwoBone } from './ik.js';
 import { eulerQuat, SPINE_SPLIT } from './pose.js';
 import { hashString, SIDES, smoothstep, clamp, lerp, bump } from './math.js';
 import { jerseyFor, accessoriesFor, TEAM, SURFACE, REGIONS, GRAIN, GRAIN_TILE } from './uniform.js';
 import { BoneTexture, SkinnedGeometryBuilder, jointWeights, chainWeights, skinnedMesh, skinMaterial } from './skin.js';
-import { foldUV } from './folds.js';
+import { foldUV, bellyUV } from './folds.js';
+import { FACES } from './face.js';
 
 // ---------------------------------------------------------------------------
 // Skeleton. Sixty-five bones per athlete; every visible part is skinned to
@@ -353,10 +354,10 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // through the cloth front and back, split down the sternum and the spine.
     chest: loft([
       { y: -0.06, w: 0.188, d: 0.131, n: 2.1 }, { y: 0.03, w: 0.21, d: 0.15, n: 2.1 },
-      { y: 0.11, w: 0.232, d: 0.158, n: 2.2 }, { y: 0.17, w: 0.248, d: 0.164, n: 2.3 },
-      { y: 0.23, w: 0.264, d: 0.154, n: 2.2 }, { y: 0.275, w: 0.264, d: 0.143, n: 2.15 },
-      { y: 0.305, w: 0.247, d: 0.131, n: 2.1 }, { y: 0.328, w: 0.214, d: 0.118, n: 2.1 },
-      { y: 0.348, w: 0.166, d: 0.104, n: 2.1 }, { y: 0.362, w: 0.124, d: 0.092 }, { y: 0.374, w: 0.1, d: 0.084 },
+      { y: 0.11, w: 0.232, d: 0.16, n: 2.3 }, { y: 0.17, w: 0.252, d: 0.168, n: 2.5 },
+      { y: 0.23, w: 0.272, d: 0.162, n: 2.6 }, { y: 0.275, w: 0.279, d: 0.151, n: 2.6 },
+      { y: 0.305, w: 0.267, d: 0.139, n: 2.5 }, { y: 0.328, w: 0.236, d: 0.125, n: 2.35 },
+      { y: 0.348, w: 0.182, d: 0.108, n: 2.15 }, { y: 0.362, w: 0.128, d: 0.093 }, { y: 0.374, w: 0.1, d: 0.084 },
     ], {
       ...L(30, 2, 24), capBottom: false, flipU: true, ao: AO.chest,
       sculpt: (y, t) => {
@@ -394,18 +395,19 @@ export function createGeometries({ low = false, hero = false } = {}) {
     ], {
       ...L(18, 2, 14), capTop: false, capBottom: false, ao: AO.upperArm,
       sculpt: mounds([
-        { y: -0.2, t: BACK, sy: 0.06, st: 0.6, a: 0.007 },       // -Z is the front of the arm: the biceps
-        { y: -0.15, t: FRONT - 0.2, sy: 0.07, st: 0.5, a: 0.006 }, // triceps
+        { y: -0.205, t: BACK, sy: 0.055, st: 0.55, a: 0.0125 },    // -Z is the front of the arm: the biceps
+        { y: -0.17, t: FRONT - 0.45, sy: 0.075, st: 0.42, a: 0.0095 }, { y: -0.18, t: FRONT + 0.5, sy: 0.06, st: 0.36, a: 0.007 }, // the two heads of the triceps
+        { y: -0.2, t: OUT, sy: 0.08, st: 0.24, a: -0.0045 }, { y: -0.2, t: IN, sy: 0.08, st: 0.24, a: -0.0045 }, // the grooves between
         { y: -0.37, t: FRONT, sy: 0.025, st: 0.4, a: 0.004 },     // elbow
       ]),
     }),
     // The shoulder-pad cap under the jersey, and the tight sleeve that ends
     // on the biceps. The cap sits out over the deltoid, away from the neck.
     sleeve: loft([
-      { y: 0.066, w: 0.03, d: 0.05, x: -0.004, z: -0.004 }, { y: 0.052, w: 0.07, d: 0.088, x: -0.006, z: -0.006, n: 2.1 },
-      { y: 0.016, w: 0.097, d: 0.113, x: -0.007, z: -0.008, n: 2.2 }, { y: -0.035, w: 0.103, d: 0.116, x: -0.005, z: -0.008, n: 2.25 },
-      { y: -0.08, w: 0.097, d: 0.106, x: -0.003, z: -0.005, n: 2.2 }, { y: -0.103, w: 0.089, d: 0.095 },
-      { y: -0.15, w: 0.085, d: 0.092, z: -0.002 }, { y: -0.196, w: 0.081, d: 0.087, z: -0.003 }, { y: -0.203, w: 0.072, d: 0.077, z: -0.003 },
+      { y: 0.062, w: 0.052, d: 0.062, x: 0.004, z: -0.004, n: 2.2 }, { y: 0.049, w: 0.084, d: 0.098, x: 0.001, z: -0.006, n: 2.4 },
+      { y: 0.02, w: 0.1, d: 0.115, x: -0.003, z: -0.008, n: 2.5 }, { y: -0.03, w: 0.102, d: 0.117, x: -0.004, z: -0.008, n: 2.5 },
+      { y: -0.078, w: 0.096, d: 0.107, x: -0.003, z: -0.005, n: 2.35 }, { y: -0.103, w: 0.088, d: 0.095 },
+      { y: -0.15, w: 0.089, d: 0.098, z: -0.002 }, { y: -0.196, w: 0.088, d: 0.097, z: -0.003 }, { y: -0.203, w: 0.078, d: 0.086, z: -0.003 },
     ], { ...L(22, 2, 18), capBottom: false, ao: AO.sleeve }),
     // Forearm: full below the elbow, tapering to a narrow wrist.
     forearm: loft([
@@ -415,7 +417,11 @@ export function createGeometries({ low = false, hero = false } = {}) {
       { y: -0.33, w: 0.03, d: 0.027, z: 0.002 }, { y: -0.36, w: 0.03, d: 0.026 },
     ], {
       ...L(18, 2, 14), capTop: false, capBottom: false, ao: AO.forearm,
-      sculpt: mounds([{ y: -0.08, t: OUT + 2.6, sy: 0.06, st: 0.6, a: 0.005 }, { y: -0.1, t: BACK, sy: 0.07, st: 0.5, a: 0.003 }]),
+      sculpt: mounds([
+        { y: -0.075, t: OUT + 2.6, sy: 0.065, st: 0.5, a: 0.0085 }, { y: -0.095, t: BACK, sy: 0.07, st: 0.42, a: 0.0055 },   // the outer mass, the flexors
+        { y: -0.1, t: FRONT - 0.3, sy: 0.08, st: 0.35, a: 0.0045 }, { y: -0.12, t: OUT + 2.1, sy: 0.09, st: 0.2, a: -0.0035 },
+        { y: -0.12, t: BACK - 0.75, sy: 0.09, st: 0.2, a: -0.0035 },
+      ]),
     }),
     // A sweatband around the biceps, below the sleeve.
     band: loft([{ y: -0.232, w: 0.074, d: 0.087, z: -0.004 }, { y: -0.247, w: 0.0735, d: 0.086, z: -0.004 }, { y: -0.262, w: 0.07, d: 0.081, z: -0.003 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
@@ -441,6 +447,7 @@ export function createGeometries({ low = false, hero = false } = {}) {
     studs: cleatStuds(),
     ...(hero ? {} : { helmet: helmetShell({ low }), hardware: helmetHardware({ low }), hardwareCage: helmetHardware({ low, cage: true }), strap: chinStrap(), visor: helmetVisor({ low }) }),
     face: athleteFace({ low, hero }),
+    eyes: eyeballs(), lids: eyelids(),
     faceDetails: faceDetails(),
     // A hand towel, curved around the front of the thigh.
     towel: (() => {
@@ -508,7 +515,7 @@ export class Rig {
     // dressed in plain colours and wear no helmet.)
     const look = this.look = spec.look || accessoriesFor(spec, index);
     const { jersey } = jerseyFor(spec);
-    this.headSize = 1.1 * (1 + (d.torso - 1) * 0.2);
+    this.headSize = 1.04 * (1 + (d.torso - 1) * 0.2);
     this.gloveScale = [1.13 * d.limb ** 0.5, 1.13 * d.k, 1.13 * d.limb ** 0.5];
 
     const bone = this.bone = {};
@@ -761,7 +768,7 @@ export class Rig {
     // The lower jersey takes the bottom row of the torso panel (its side
     // panels and the folds at the belt) all the way down.
     const hem = region('torso', { flipU: true });
-    body('abdomen', geometry.abdomen, { scale: belly, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.05 * torso, 0.31, 0.55), uv: u => hem(u, 0.03), blend: [['pelvis', 0.06], ['chest', 0.1]], warp: bellyFit, ...dress('shirt') });
+    body('abdomen', geometry.abdomen, { scale: belly, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.05 * torso, 0.31, 0.55), uv: (u, v) => { const at = hem(u, 0.03); return [at[0], at[1], ...bellyUV(1 - u, v)]; }, blend: [['pelvis', 0.06], ['chest', 0.1]], warp: bellyFit, ...dress('shirt') });
     // The top of the yoke, out toward each shoulder, lifts with the collarbone.
     const chestY = _t.setFromMatrixPosition(this.chest.matrixWorld).y, span = d.shoulder[0];
     const yoke = (p, waist) => give(waist(p), p.x > 0 ? 'clav0' : 'clav1', 0.85 * smoothstep(0.4 * span, 0.9 * span, Math.abs(p.x)) * smoothstep(0.15 * k, 0.25 * k, p.y - chestY));
@@ -777,12 +784,20 @@ export class Rig {
     // Head: face under the helmet; shell, facemask, strap and visor.
     const shell = [0, HELMET_CENTRE, 0], headSize = this.headSize, helmetScale = [headSize, headSize, headSize];
     const whiteTexel = () => HELMET_UV.white;
-    body('head', geometry.face, { pos: [0, HELMET_CENTRE - 0.052, 0.022], scale: helmetScale, color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.5, 0.22, 0.3), uv: plain });
-    body('head', geometry.faceDetails, { pos: [0, HELMET_CENTRE - 0.052, 0.022], scale: helmetScale, surface: SURFACE.skin, uv: plain, detail: true });
+    // His face: one of the painted ones, and the relief they all share.
+    const faceAt = [0, HELMET_CENTRE - 0.052, 0.022], faceMap = REGIONS.face, painted = ((look.face || 0) % FACES) / FACES;
+    const skinUV = atlas.faces ? (u, v) => {
+      const inset = 0.004 + 0.992 * u;
+      return [atlas.faces[0] + (painted + inset / FACES) * atlas.scale[0], atlas.faces[1] + (0.004 + 0.992 * v) * atlas.scale[1], ...foldUV(1, faceMap[0] + u * faceMap[2], faceMap[1] + v * faceMap[3])];
+    } : plain;
+    body('head', geometry.face, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.5, 0.22, 0.3), uv: skinUV });
+    body('head', geometry.eyes, { pos: faceAt, scale: helmetScale, surface: SURFACE.eye, uv: plain, detail: true });
+    body('head', geometry.lids, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, uv: plain, detail: true });
+    if (!atlas.faces) body('head', geometry.faceDetails, { pos: faceAt, scale: helmetScale, surface: SURFACE.skin, uv: plain, detail: true });
     if (!staff) {
       helmet('head', geometry.helmet, { pos: shell, scale: helmetScale, surface: SURFACE.shell });
       helmet('head', look.cage ? geometry.hardwareCage : geometry.hardware, { pos: shell, scale: helmetScale, surface: SURFACE.facemask, uv: whiteTexel });
-      helmet('head', geometry.strap, { pos: shell, scale: helmetScale, color: '#e9e9e4', surface: SURFACE.strap, uv: whiteTexel, detail: true });
+      helmet('head', geometry.strap, { pos: shell, scale: helmetScale, surface: SURFACE.strap, uv: whiteTexel, detail: true });
       if (look.visor) helmet('head', geometry.visor, { pos: shell, scale: helmetScale, color: '#0b0f15', surface: SURFACE.visor, uv: whiteTexel });
     }
 

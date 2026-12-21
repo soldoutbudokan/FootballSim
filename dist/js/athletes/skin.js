@@ -453,9 +453,13 @@ const NORMAL = `
   vec2 athS = dFdx(vAthFold), athT = dFdy(vAthFold);
   vec3 athQ1p = cross(athQ1, normal), athQ0p = cross(normal, athQ0);
   vec3 athTan = athQ1p * athS.x + athQ0p * athT.x, athBit = athQ1p * athS.y + athQ0p * athT.y;
-  float athDet = max(dot(athTan, athTan), dot(athBit, athBit));
-  vec2 athXY = (athFolds.xy * 2.0 - 1.0) * (athDet == 0.0 ? 0.0 : inversesqrt(athDet));
-  normal = normalize(normal + athTan * athXY.x + athBit * athXY.y);
+  // The map holds slopes in yards per yard, and its two axes are drawn at
+  // different scales (a jersey's chest is wider than it is tall): each
+  // direction is brought to unit length by itself.
+  float athTT = dot(athTan, athTan), athBB = dot(athBit, athBit);
+  vec2 athXY = athFolds.xy * 2.0 - 1.0;
+  athXY /= sqrt(max(1.0 - dot(athXY, athXY), 0.1));
+  if (athTT > 0.0 && athBB > 0.0) normal = normalize(normal + athTan * (athXY.x * inversesqrt(athTT)) + athBit * (athXY.y * inversesqrt(athBB)));
 }
 #endif
 `;
@@ -617,7 +621,7 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
     shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-6-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-7-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
   return material;
 }
 

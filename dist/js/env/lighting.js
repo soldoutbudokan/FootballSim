@@ -92,8 +92,10 @@ const STADIUM_LIGHT = {
     // Clear air: the bowl closes the horizon, so there is nothing far away
     // to dissolve, and thicker haze would only veil the field in blue.
     fogDensity: 0.00045,
+    exposure: 0.98,
+    sun: { ...PRESETS.day.sun, color: '#fff1dc', intensity: 4.6 },
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
-    grade: { ...PRESETS.day.grade, local: 0.3, key: 0.1 },
+    grade: { ...PRESETS.day.grade, white: 2.6, local: 0.3, key: 0.13, contrast: 1.12, saturation: 1.0, vibrance: 0.14 },
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
   sunset: {

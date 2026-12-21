@@ -2,6 +2,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { hashString, smoothstep } from './math.js';
 import { foldTexture } from './folds.js';
 import { stainTexture } from './wear.js';
+import { FACES, FACE_LOOKS, paintFace } from './face.js';
 
 // Team identity (plan section 3.7): a fictional navy and silver club.
 // Offense in navy jerseys, defense in white, the quarterback in a red
@@ -15,7 +16,7 @@ export const TEAM = {
   whiteJersey: '#e0e0da',
   red: '#b9281f',
   silver: '#b4b9c0',
-  pants: '#8e949d',
+  pants: '#9a9b9c',
   numberLight: '#f2f2ee',
   numberDark: '#0e2440',
   belt: '#0a121d',
@@ -45,7 +46,8 @@ export function accessoriesFor(spec, index) {
     cleat: h2 < 0.55 ? '#e9e9e6' : '#17181b',
     // Linemen and linebackers wear the closed cage, everyone else the open mask.
     cage: line || spec.role === 'lb',
-    visor: skilled && h > 0.62,
+    visor: (skilled && h > 0.4) || (spec.role === 'lb' && h > 0.6),
+    face: Math.floor(h3 * 97),
     tape: h2 > 0.35,
     // Compression arm sleeves on some players (mostly linemen).
     armSleeve: (h * 7.31) % 1 < (line ? 0.45 : 0.18) ? (h2 < 0.5 ? '#121720' : TEAM.navy) : null,
@@ -125,7 +127,8 @@ function canvas(w, h) {
 // u = 0.25, front at u = 0.75, so both numbers read left to right; v from the
 // waist seam up to the collar) above his two sleeves (u around the arm with
 // the outside of the shoulder in the middle, v from the top of the shoulder
-// cap down to the cuff). The last cell is shared by everybody: plain white for
+// cap down to the cuff). The last cell but one holds the painted faces
+// (face.js), side by side. The last is shared by everybody: plain white for
 // the parts that take their colour from vertex colours, the pant leg and hips
 // with their side stripes, and the sock. Eight rows (a 2048 px square) hold
 // the offense and every defender who can come on in another personnel
@@ -154,6 +157,8 @@ export const REGIONS = {
   leg: [0.15, 0, 0.34, 1],
   hips: [0.53, 0, 0.34, 1],
   sock: [0.91, 0, 0.08, 1],
+  // The face's relief in the fold map only: its paint has a cell of its own.
+  face: [0.01, 0.02, 0.125, 0.74],
 };
 
 // Measured from the lofts in rig.js: perimeter and height of the torso piece
@@ -321,6 +326,16 @@ function paintShared(ctx, x0, y0) {
   sock.rect(-0.2, 0.56, 1.2, 0.6, TEAM.silver); sock.rect(-0.2, 0.64, 1.2, 0.68, TEAM.silver);
 }
 
+// The cell of faces.
+function paintFaces(ctx, x0, y0) {
+  const cellW = ATLAS.cellW * PX, cellH = ATLAS.cellH * PX, pad = ATLAS.pad * PX, w = (cellW - 2 * pad) / FACES;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x0, y0, cellW, cellH);
+  let s = 11;
+  const random = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  FACE_LOOKS.forEach((look, i) => paintFace(ctx, x0 + pad + i * w, y0 + pad, w, cellH - 2 * pad, look, random));
+}
+
 // The atlas can be painted again at another scale (atlas.repaint(px), into a
 // new texture); every place in it is a fraction of its size, so the bodies'
 // texture coordinates hold at any scale. With `defer` a paint waits for
@@ -329,7 +344,7 @@ function paintShared(ctx, x0, y0) {
 // then takes the player's tier) is painted only once.
 export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {}) {
   const { cols, rows } = ATLAS;
-  if (players.length >= cols * rows) throw new Error('Jersey atlas holds ' + (cols * rows - 1) + ' players');
+  if (players.length >= cols * rows - 1) throw new Error('Jersey atlas holds ' + (cols * rows - 2) + ' players');
   const last = cols * rows - 1, offsets = new Map();
   const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
   players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
@@ -344,13 +359,15 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {})
       ctx.restore();
     });
     paintShared(ctx, (last % cols) * cellW, Math.floor(last / cols) * cellH);
+    paintFaces(ctx, ((last - 1) % cols) * cellW, Math.floor((last - 1) / cols) * cellH);
     PX = 1;
   };
   const scale = [(ATLAS.cellW - 2 * ATLAS.pad) / (cols * ATLAS.cellW), (ATLAS.cellH - 2 * ATLAS.pad) / (rows * ATLAS.cellH)];
+  const faces = origin((last - 1) % cols, Math.floor((last - 1) / cols));
   const shared = origin(last % cols, Math.floor(last / cols)), [wx, wy, ww, wh] = REGIONS.white;
   const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
   const atlas = {
-    offsets, scale, white, shared, texture: null, px: 0,
+    offsets, scale, white, shared, faces, texture: null, px: 0,
     // Paints the atlas at px times the cell size into a new texture (at the
     // next flush() when deferred); the old one is the caller's to dispose.
     repaint(scaleTo) {
@@ -585,7 +602,7 @@ function leatherNormal() {
 // the squad's cloth, skin, rubber and metal share one material.
 export const SURFACE = {
   cloth: [0.74, 0, 0.22], pants: [0.56, 0, 0.3], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.6, 0, 0.12],
-  sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
+  eye: [0.12, 0, 0], sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
   collar: [0.85, 0, 0.2], plate: [0.45, 0, 0],
   shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.5, 0, 0], visor: [0.05, 0.85, 0],
 };

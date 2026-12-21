@@ -169,8 +169,8 @@ class Loft {
 //
 // People are not painted on the slope: they sit upright in their rows, as
 // cards facing the field. The shader follows the view ray back from where it
-// met the stand to the rows it crossed on the way, and draws the first two
-// people it can meet there and the row behind them, averaged; so the side
+// met the stand to the rows it crossed on the way, and draws the people of
+// the first three it can meet there; so the side
 // stands seen along their length are tiers of heads and shoulders, not the
 // streaks a drawing sheared by the slope would be. Where a seat is narrower
 // than a pixel along the row, a row is drawn as its average across the seats,
@@ -204,7 +204,17 @@ float crowdHash(vec2 p) {
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
-// Where seat \`cell\` has its middle, counted in the unstaggered seats of the stand.
+// A digit of a jersey number as seven bars, p from -1 to 1 across and up.
+float crowdDigit(vec2 p, float h) {
+  const int BARS[10] = int[10](119, 36, 93, 109, 46, 107, 123, 37, 127, 111);
+  int bars = BARS[int(h * 9.99)];
+  vec2 a = abs(p);
+  if (max(a.x, a.y) > 1.0) return 0.0;
+  int bit = a.y < 0.18 ? 3 : a.y > 0.72 ? (p.y > 0.0 ? 0 : 6) : p.y > 0.0 ? (p.x < 0.0 ? 1 : 2) : (p.x < 0.0 ? 4 : 5);
+  if (a.y >= 0.18 && a.y <= 0.72 && a.x < 0.4) return 0.0;
+  return float((bars >> bit) & 1);
+}
+// Where seat \`cell\` has its middle, counted, counted in the unstaggered seats of the stand.
 float crowdCentre(vec2 cell) {
   return cell.x + 0.5 - 0.5 * mod(cell.y, 2.0);
 }
@@ -224,26 +234,26 @@ vec3 crowdShirt(float h, float kind) {
     if (h < 0.62) return vec3(0.46, 0.45, 0.43);
     if (h < 0.72) return vec3(0.15, 0.022, 0.02);
   }
-  float navy = kind > 0.5 && kind < 1.5 ? 0.7 : 0.38;
-  if (h < navy) return vec3(0.024, 0.044, 0.105) * (0.8 + 0.5 * fract(h * 31.0));
+  float navy = kind > 0.5 && kind < 1.5 ? 0.6 : 0.3;
+  if (h < navy) return vec3(0.026, 0.04, 0.082) * (0.7 + 0.7 * fract(h * 31.0));
   h = (h - navy) / (1.0 - navy);
-  if (h < 0.22) return vec3(0.08, 0.085, 0.092);
-  if (h < 0.38) return vec3(0.22, 0.23, 0.24);
-  if (h < 0.48) return vec3(0.33, 0.35, 0.39);
-  if (h < 0.64) return vec3(0.07, 0.11, 0.2);
-  if (h < 0.8) return vec3(0.46, 0.46, 0.45);
-  if (h < 0.92) return vec3(0.03, 0.03, 0.034);
-  vec3 any = 0.03 + 0.24 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
-  return mix(vec3(dot(any, vec3(0.3333))), any, 0.5);
+  if (h < 0.18) return vec3(0.085, 0.085, 0.088);
+  if (h < 0.32) return vec3(0.25, 0.25, 0.245);
+  if (h < 0.42) return vec3(0.1, 0.135, 0.2);
+  if (h < 0.6) return vec3(0.56, 0.55, 0.52);
+  if (h < 0.72) return vec3(0.03, 0.03, 0.032);
+  if (h < 0.86) return vec3(0.2, 0.15, 0.1);
+  vec3 any = 0.025 + 0.3 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
+  return mix(vec3(dot(any, vec3(0.3333))), any, 0.55);
 }
 // What a block's shirts average to: navy-blue for the home crowd, deeper for
 // the season tickets, red for the visitors.
 vec3 crowdTone(float kind) {
-  return kind > 1.5 ? vec3(0.3, 0.16, 0.15) : kind > 0.5 ? vec3(0.07, 0.087, 0.135) : vec3(0.11, 0.125, 0.16);
+  return kind > 1.5 ? vec3(0.3, 0.16, 0.15) : kind > 0.5 ? vec3(0.085, 0.094, 0.122) : vec3(0.135, 0.138, 0.148);
 }
 // What a block averages to: its shirts with the dark between the people.
 vec3 crowdHouse(float kind) {
-  return kind > 1.5 ? vec3(0.19, 0.1, 0.095) : kind > 0.5 ? vec3(0.062, 0.066, 0.088) : vec3(0.088, 0.09, 0.105);
+  return kind > 1.5 ? vec3(0.19, 0.1, 0.095) : kind > 0.5 ? vec3(0.072, 0.07, 0.08) : vec3(0.1, 0.096, 0.098);
 }
 vec3 crowdSkinTone(float h) {
   return mix(vec3(0.58, 0.36, 0.24), vec3(0.13, 0.065, 0.04), smoothstep(0.3, 0.95, h));
@@ -251,7 +261,7 @@ vec3 crowdSkinTone(float h) {
 // What is on top of the head: a cap for three in ten (navy, or the colour of the shirt), or hair.
 vec3 crowdCrown(float cap, float h, vec3 shirt) {
   if (cap < 0.3) return (h < 0.5 ? vec3(0.024, 0.044, 0.105) : shirt) * 0.9;
-  return h < 0.6 ? vec3(0.022, 0.016, 0.012) : h < 0.8 ? vec3(0.12, 0.07, 0.035) : h < 0.92 ? vec3(0.36, 0.26, 0.12) : vec3(0.4);
+  return h < 0.5 ? vec3(0.022, 0.016, 0.012) : h < 0.76 ? vec3(0.1, 0.055, 0.028) : h < 0.92 ? vec3(0.34, 0.23, 0.1) : vec3(0.36);
 }
 // The vomitory under every other aisle, three rows deep; u in unstaggered seats.
 float crowdPortalAt(float u, float k) {
@@ -281,24 +291,64 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 aa) {
   float up = max(clamp(crowdCheer * (0.5 + h3) * (kind > 1.5 ? 0.25 : 1.0), 0.0, 1.0), wave);
   float lift = 0.4 * up + (0.012 + 0.07 * up) * sin(crowdTime * (4.0 + 5.0 * h2) + h1 * 60.0);
   vec2 q = vec2(p.x - (h3 - 0.5) * 0.1, p.y - lift) / (0.92 + 0.16 * h4);
-  float ax = abs(q.x), wide = 0.42 - 0.07 * (1.0 - clamp(q.y / 0.8, 0.0, 1.0));
-  float torso = (1.0 - smoothstep(-aa.x, aa.x, ax - wide)) * (1.0 - smoothstep(-aa.y, aa.y, q.y - (0.82 - 0.4 * ax))) * smoothstep(-aa.y, aa.y, q.y + 0.05);
-  float ha = 0.5 * (aa.x / 0.17 + aa.y / 0.215);
-  float head = 1.0 - smoothstep(1.0 - ha, 1.0 + ha, length((q - vec2(0.0, 0.99)) / vec2(0.17, 0.215)));
+  // Two in five have long hair and narrower shoulders.
+  float slight = step(fract(h4 * 7.0), 0.4);
+  float ax = abs(q.x), lean = max(ax - 0.27 + 0.03 * slight, 0.0);
+  float wide = 0.42 - 0.035 * slight - 0.06 * (1.0 - clamp(q.y / 0.7, 0.0, 1.0));
+  float torso = (1.0 - smoothstep(-aa.x, aa.x, ax - wide)) * (1.0 - smoothstep(-aa.y, aa.y, q.y - (0.84 - 0.24 * ax - 9.0 * lean * lean))) * smoothstep(-aa.y, aa.y, q.y + 0.05);
+  float ha = 0.5 * (aa.x / 0.155 + aa.y / 0.19);
+  vec2 hq = (q - vec2(0.0, 1.0)) / vec2(0.155, 0.195);
+  float head = 1.0 - smoothstep(1.0 - ha, 1.0 + ha, length(hq));
   // On their feet, a little over half of them throw their arms up, in a V; in the wave, all of them.
   float reach = 0.72 + 0.7 * smoothstep(0.6, 0.95, up);
   float raised = step(0.6, up) * max(step(fract(h1 * 7.0), 0.56), step(0.5, wave));
-  float arms = raised * (1.0 - smoothstep(-aa.x, aa.x, abs(ax - 0.31 - 0.2 * (q.y - 0.72)) - 0.045))
+  float arms = raised * (1.0 - smoothstep(-aa.x, aa.x, abs(ax - 0.31 - 0.2 * (q.y - 0.72)) - 0.05))
     * step(0.72, q.y) * (1.0 - smoothstep(-aa.y, aa.y, q.y - reach));
   vec3 shirt = crowdShirt(h2, kind) * (0.8 + 0.3 * h3);
-  vec3 skin = crowdSkinTone(h4);
-  vec3 legs = h4 < 0.45 ? vec3(0.05, 0.065, 0.11) : h4 < 0.8 ? vec3(0.028, 0.028, 0.032) : vec3(0.27, 0.22, 0.15);
-  // A trunk is round, the lap is in the shade of the row in front, and below
-  // the belt (which shows only when they stand) are the legs.
-  vec3 color = mix(legs, shirt * (0.72 + 0.4 * clamp(q.y / 0.8, 0.0, 1.0)), smoothstep(0.0, 0.03 + aa.y, q.y)) * (0.7 + 0.3 * (1.0 - ax * ax / (wide * wide + 1e-3)));
+  vec3 skin = crowdSkinTone(fract(h4 * 3.7)), crown = crowdCrown(h3, fract(h1 * 13.0), shirt);
+  vec3 legs = h4 < 0.45 ? vec3(0.05, 0.065, 0.1) : h4 < 0.8 ? vec3(0.028, 0.028, 0.032) : vec3(0.27, 0.22, 0.15);
+  vec3 cloth = shirt;
+  float fine = 1.0 - smoothstep(0.07, 0.16, aa.x);
+#ifndef CROWD_LITE
+  // Near enough to see: bare forearms or long sleeves, the hands in the lap,
+  // the fold where the arm lies against the side, an open collar, and on one
+  // shirt in three a player's number.
+  if (fine > 0.0) {
+    float bare = step(fract(h2 * 11.0), 0.55) * (1.0 - raised);
+    float t = clamp((0.4 - q.y) / 0.26, 0.0, 1.0);
+    float forearm = (1.0 - smoothstep(0.045, 0.06 + aa.x, abs(ax - mix(0.35, 0.1, t * t)))) * (1.0 - smoothstep(0.38, 0.41, q.y)) * smoothstep(0.08, 0.12, q.y);
+    float hands = 1.0 - smoothstep(0.9, 1.2, length((vec2(ax, q.y) - vec2(0.08, 0.14)) / vec2(0.075, 0.06)));
+    float number = step(fract(h2 * 23.0), 0.33) * crowdDigit((vec2(ax, q.y) - vec2(0.09, 0.5)) * vec2(q.x < 0.0 ? -1.0 : 1.0, 1.0) / vec2(0.065, 0.12), fract(h1 * (q.x < 0.0 ? 57.0 : 91.0)));
+    vec3 near = mix(shirt, dot(shirt, vec3(0.333)) < 0.2 ? vec3(0.5) : vec3(0.03, 0.045, 0.09), number);
+    near *= 1.0 - 0.45 * (1.0 - smoothstep(0.012, 0.045, abs(ax - 0.27 + 0.05 * q.y))) * smoothstep(0.66, 0.5, q.y) * (1.0 - raised);
+    near = mix(near, skin, (1.0 - smoothstep(0.05, 0.07, ax + 0.6 * max(0.78 - q.y, 0.0))) * step(0.72, q.y));
+    near = mix(near, mix(shirt * 1.15, skin * 0.9, bare), forearm);
+    near = mix(near, skin * 0.85, hands * (1.0 - raised));
+    cloth = mix(shirt, near, fine);
+  }
+#endif
+  // The light comes from above: shoulders catch it, the lap is in the shade
+  // of the row in front, and below the belt (which shows only when they
+  // stand) are the legs. A trunk is round.
+  vec3 color = mix(legs, cloth * (0.58 + 0.56 * smoothstep(0.05, 0.8, q.y)), smoothstep(0.0, 0.03 + aa.y, q.y)) * (0.62 + 0.38 * sqrt(max(1.0 - ax * ax / (wide * wide + 1e-3), 0.0)));
   color = mix(color, mix(shirt, skin, smoothstep(reach - 0.42, reach - 0.36, q.y)), arms * (1.0 - torso));
-  color = mix(color, mix(skin, crowdCrown(h3, fract(h1 * 13.0), shirt), smoothstep(1.03, 1.03 + aa.y + 0.03, q.y)), head);
-  float cover = max(torso, max(head, arms));
+  // The head: hair or a cap over the brow, the face shaded under it and
+  // toward the chin, with the eyes and mouth a trace of dark.
+  float hairline = 0.28 - 0.35 * hq.x * hq.x;
+  vec3 face = skin * (1.12 - 0.3 * smoothstep(0.1, -0.9, hq.y));
+#ifndef CROWD_LITE
+  if (fine > 0.0) {
+    float eyes = (1.0 - smoothstep(0.1, 0.24, abs(abs(hq.x) - 0.36))) * (1.0 - smoothstep(0.05, 0.16, abs(hq.y - 0.02)));
+    float mouth = (1.0 - smoothstep(0.12, 0.3, abs(hq.x))) * (1.0 - smoothstep(0.02, 0.1, abs(hq.y + 0.52)));
+    face *= 1.0 - fine * (0.6 * eyes + 0.35 * mouth);
+    face *= 1.0 - 0.45 * fine * step(h3, 0.3) * (1.0 - smoothstep(0.02, 0.3, hairline - hq.y));
+  }
+#endif
+  vec3 top = mix(face, crown * (0.75 + 0.45 * smoothstep(0.2, 1.0, hq.y)), smoothstep(hairline - 0.06, hairline + 0.06 + aa.y / 0.19, hq.y));
+  float hair = slight * step(0.3, h3) * (1.0 - smoothstep(1.0 - ha, 1.0 + ha, length((q - vec2(0.0, 0.95)) / vec2(0.18, 0.25))));
+  color = mix(color, crown * 0.75, hair * (1.0 - torso * smoothstep(0.84, 0.76, q.y) * step(0.1, ax) * 0.75));
+  color = mix(color, mix(top, crown * 0.85, slight * step(0.3, h3) * smoothstep(0.72, 0.86, abs(hq.x))), head);
+  float cover = max(torso, max(max(head, hair), arms));
   // A big play: a share of those with their arms up twirl a towel over one hand.
 #ifndef CROWD_LITE
   if (raised > 0.5 && fract(h2 * 5.3) < 0.45 * crowdLife.z && kind < 1.5) {
@@ -418,9 +468,9 @@ if (crowdA.a < 0.995) {
 }
 #else
 vec4 crowdB = crowdA.a > 0.995 ? vec4(0.0) : crowdCard(crowdK + 1.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdAtB);
-// Any row behind those two, averaged.
+// And a third, in the gaps between those two.
 float crowdDv3 = vCrowd.y - CROWD_BACK - crowdK - 2.0;
-vec4 crowdC = crowdDv3 >= 0.0 && (1.0 - crowdA.a) * (1.0 - crowdB.a) > 0.005 ? crowdRow(vCrowd.x - crowdDv3 * (CROWD_ROW / CROWD_SEAT) * crowdRatio, crowdK + 2.0, crowdDv3 * CROWD_ROW * crowdClimb / CROWD_UNIT, vCrowdInfo.y, vec2(0.1), true) : vec4(0.0);
+vec4 crowdAtC, crowdC = crowdDv3 >= 0.0 && (1.0 - crowdA.a) * (1.0 - crowdB.a) > 0.005 ? crowdCard(crowdK + 2.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdAtC) : vec4(0.0);
 #endif
 // Else the stand itself where the ray meets it: dark behind and between
 // people, an empty seat's folded back, the aisles' concrete steps.
@@ -460,7 +510,7 @@ diffuseColor.rgb = crowdColor * vCrowdInfo.x;
 // slopes toward, and each is turned a little differently.
 const CROWD_NORMAL = /* glsl */`
 {
-  vec2 crowdTurn = vCrowdInfo.zw + vec2(-vCrowdInfo.w, vCrowdInfo.z) * (crowdH1 - 0.5) * 0.9;
+  vec2 crowdTurn = vCrowdInfo.zw + vec2(-vCrowdInfo.w, vCrowdInfo.z) * ((crowdH1 - 0.5) * 0.7 + (0.5 - crowdF.x) * 2.4 * (1.0 - smoothstep(0.25, 0.6, crowdFoot)));
   vec3 crowdFront = normalize((viewMatrix * vec4(crowdTurn.x, 0.3, crowdTurn.y, 0.0)).xyz);
   normal = normalize(mix(normal, crowdFront, 0.6 * crowdMask * (1.0 - smoothstep(0.6, 1.5, crowdRows))));
 }

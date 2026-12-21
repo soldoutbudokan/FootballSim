@@ -463,7 +463,7 @@ export function createTurfMaterial(textures) {
 // already natural and changes less. The tufts take the same colour and bands.
 export const TURF_LOOK = {
   stadium: {
-    day: { color: '#405e27', specTint: [0.77, 1, 0.53], stripe: 0.24 },
+    day: { color: '#4f6630', specTint: [0.9, 1, 0.62], stripe: 0.34 },
     sunset: { color: '#3a5b22', specTint: [0.85, 1, 0.65], stripe: 0.24 },
     night: { color: '#405e27', specTint: [0.85, 1, 0.65], stripe: 0.24 },
   },
