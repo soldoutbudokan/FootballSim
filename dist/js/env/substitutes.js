@@ -3,15 +3,15 @@ import { ContactShadows, makeRandom, sceneZ } from './common.js';
 import { applyBowlShade } from './bowl.js';
 import { createGeometries } from '../athletes/rig.js';
 import { bakeSubstitute, SUBSTITUTE_POSES } from '../athletes/figures.js';
-import { buildJerseyAtlas, helmetTexture, SKIN_TONES } from '../athletes/uniform.js';
+import { buildJerseyAtlas, helmetTexture, CLUBS, SKIN_TONES } from '../athletes/uniform.js';
 
 // The rest of both squads: players in uniform who stand, kneel and sit along
 // the stadium's sidelines. They are the athletes' own reduced bodies, each
 // pose baked once (athletes/figures.js) and drawn as instances: a draw call
 // per pose for the bodies and one for the helmets, however many men there
 // are. Their jerseys come from an atlas of their own, painted by the squad's
-// painter at half its scale: fifteen men in navy on the home side and fifteen
-// in white across the field, each number worn by two at most.
+// painter at half its scale: fourteen men in navy on the home side and fourteen
+// of the visitors across the field, each number worn by two at most.
 //
 // A man who stands less than a fourteenth of the picture tall, as nearly all
 // do from the game camera, is drawn from a coarse copy of his pose: its
@@ -23,8 +23,8 @@ import { buildJerseyAtlas, helmetTexture, SKIN_TONES } from '../athletes/uniform
 // from the pose with both arms up and hops. Which men the camera sees is
 // settled on the CPU, and the instance buffers change only when that does.
 
-const NAVY = [4, 7, 13, 22, 29, 34, 41, 52, 57, 63, 70, 77, 81, 84, 99];
-const WHITE = [3, 8, 15, 20, 24, 33, 38, 45, 51, 56, 64, 74, 79, 90, 95];
+const NAVY = [4, 7, 13, 22, 29, 34, 41, 52, 57, 63, 70, 77, 81, 84];
+const WHITE = [3, 8, 15, 20, 33, 38, 45, 51, 58, 64, 74, 79, 90, 95];
 const BUILDS = [[0.97, 0.95], [1, 1], [1.02, 1.05], [1.04, 1.16], [1.03, 1.22]];   // height, girth
 const STANDING = ['watching', 'hips', 'collar', 'bareheaded', 'watching', 'folded', 'collar', 'hips'];
 const BENCH_X = 33.42;
@@ -71,8 +71,9 @@ const VERTEX_PARS = /* glsl */`
 attribute vec2 surface;
 attribute float open;
 attribute vec4 subCell;    // his cell in the atlas, his phase, how high he hops
-attribute vec4 subSkin;    // skin; gloves (1: light) + shoes (2: light)
-uniform vec4 subAtlas;     // the scale of a cell, the shared cell
+attribute vec4 subSkin;    // skin; gloves (1: light) + shoes (2: light) + side (4: a visitor)
+uniform vec4 subAtlas;     // the scale of a cell, the home side's cell
+uniform vec2 subAway;      // the visitors' cell
 uniform vec4 subPlaces;    // the painted faces' cell, the white texel
 uniform float subTime;
 varying vec2 vSubSurface;
@@ -81,8 +82,9 @@ varying vec2 vSubSurface;
 // A coarse copy of one man: the vertices of each part that fall in the same
 // cell of space, and in the same third of their piece of the jersey atlas (so
 // that no triangle runs across a seam of it), become one at their middle.
-// The helmet joins the body as navy paint, its bars as they are.
-const SHELL = new THREE.Color('#0e2440');
+// The helmet joins the body as paint of the side's own colour (open: 4), its
+// bars as they are.
+const SHELL = new THREE.Color(1, 1, 1);
 export function coarsen(body, helmet, cell = 0.11) {
   const seen = new Map(), out = { position: [], normal: [], uv: [], color: [], surface: [], open: [] }, counts = [], index = [];
   for (const g of helmet ? [body, helmet] : [body]) {
@@ -90,13 +92,14 @@ export function coarsen(body, helmet, cell = 0.11) {
     for (let i = 0; i < to.length; i++) {
       const hard = g === helmet, shell = hard && a.surface.getX(i) < 0.25;
       const x = a.position.getX(i), y = a.position.getY(i), z = a.position.getZ(i), u = hard ? 0.5 : a.uv.getX(i), v = hard ? -1 : a.uv.getY(i);
-      const key = [Math.round(x / cell), Math.round(y / cell), Math.round(z / cell), Math.floor(u * 3), v < 0 ? 0 : v < 0.365 ? 1 : 2, a.open.getX(i), hard ? (shell ? 1 : 2) : 0].join();
+      const open = shell ? 4 : a.open.getX(i);
+      const key = [Math.round(x / cell), Math.round(y / cell), Math.round(z / cell), Math.floor(u * 3), v < 0 ? 0 : v < 0.365 ? 1 : 2, open, hard ? (shell ? 1 : 2) : 0].join();
       let at = seen.get(key);
       if (at === undefined) {
         seen.set(key, at = counts.length);
         counts.push(0);
         for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['surface', 2], ['open', 1]]) for (let k = 0; k < size; k++) out[name].push(0);
-        out.open[at] = a.open.getX(i);
+        out.open[at] = open;
       }
       to[i] = at;
       counts[at]++;
@@ -120,6 +123,8 @@ export function coarsen(body, helmet, cell = 0.11) {
   return g;
 }
 
+const glsl = hex => { const c = new THREE.Color(hex); return `vec3(${[c.r, c.g, c.b].map(v => v.toFixed(4)).join(', ')})`; };
+
 function dress(material, uniforms, helmet) {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -132,11 +137,16 @@ function dress(material, uniforms, helmet) {
       // The uv is a place in one of four cells (figures.js CELLS).
       swap('vertexShader', '#include <uv_vertex>', `#include <uv_vertex>
   vMapUv = uv.y < -0.5 ? subPlaces.zw : uv.x > 3.5 ? subPlaces.xy + (uv - vec2(4.0, 0.0)) * subAtlas.xy
-    : uv.x > 1.5 ? subAtlas.zw + (uv - vec2(2.0, 0.0)) * subAtlas.xy : subCell.xy + uv * subAtlas.xy;`);
+    
+    : uv.x > 1.5 ? (subSkin.w > 3.5 ? subAway : subAtlas.zw) + (uv - vec2(2.0, 0.0)) * subAtlas.xy : subCell.xy + uv * subAtlas.xy;`);
       swap('vertexShader', '#include <color_vertex>', `#include <color_vertex>
-  if (open > 2.5) vColor *= subSkin.w > 1.5 ? vec3(0.78, 0.78, 0.76) : vec3(0.012, 0.013, 0.015);
-  else if (open > 1.5) vColor *= mod(subSkin.w, 2.0) > 0.5 ? vec3(0.76, 0.76, 0.74) : vec3(0.008, 0.02, 0.05);
+  if (open > 3.5) vColor *= subSkin.w > 3.5 ? ${glsl(CLUBS.visitors.shell)} : ${glsl(CLUBS.home.shell)};
+  else if (open > 2.5) vColor *= mod(subSkin.w, 4.0) > 1.5 ? vec3(0.78, 0.78, 0.76) : vec3(0.012, 0.013, 0.015);
+  else if (open > 1.5) vColor *= mod(subSkin.w, 2.0) > 0.5 ? vec3(0.76, 0.76, 0.74) : subSkin.w > 3.5 ? ${glsl(CLUBS.visitors.primary)} : ${glsl(CLUBS.home.primary)};
   else if (open > 0.5) vColor *= subSkin.rgb;`);
+    } else {
+      // The two sides' shells lie side by side.
+      swap('vertexShader', '#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv.x = (vMapUv.x + step(3.5, subSkin.w)) * 0.5;');
     }
     swap('vertexShader', '#include <begin_vertex>', `#include <begin_vertex>
   vSubSurface = surface;
@@ -154,7 +164,7 @@ function dress(material, uniforms, helmet) {
     swap('fragmentShader', '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.12;');
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'substitute-' + helmet;
+  material.customProgramCacheKey = () => 'substitute-v2-' + helmet;
   return material;
 }
 
@@ -169,15 +179,16 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
 
   const specs = [...NAVY.map(n => ['offense', n]), ...WHITE.map(n => ['defense', n])]
     .map(([team, number]) => ({ id: 'sub' + team[0] + number, number, team, role: 'lb' }));
-  const atlas = buildJerseyAtlas(specs, { scale: 0.5 });
+  const atlas = buildJerseyAtlas(specs, { scale: 0.5, game: true });
   atlas.texture.anisotropy = 4;
   const uniforms = {
     subAtlas: { value: new THREE.Vector4(...atlas.scale, ...atlas.shared) },
+    subAway: { value: new THREE.Vector2(...atlas.sharedAway) },
     subPlaces: { value: new THREE.Vector4(...atlas.faces, ...atlas.white) },
     subTime: { value: 0 },
   };
   const cloth = dress(new THREE.MeshStandardMaterial({ map: atlas.texture, vertexColors: true }), uniforms, false);
-  const shell = dress(new THREE.MeshStandardMaterial({ map: helmetTexture(), vertexColors: true, envMapIntensity: 1.3 }), uniforms, true);
+  const shell = dress(new THREE.MeshStandardMaterial({ map: helmetTexture(true), vertexColors: true, envMapIntensity: 1.3 }), uniforms, true);
 
   men.forEach((m, i) => {
     const [h, w] = m.build;
@@ -241,7 +252,7 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
           for (const mesh of meshes) mesh.setMatrixAt(n, m.matrix);
           cells.setXYZW(n, m.cell[0], m.cell[1], m.phase, name === 'cheering' && !CALM ? 1 : 0);
           _colour.set(m.skin);
-          skins.setXYZW(n, _colour.r, _colour.g, _colour.b, (m.glove ? 1 : 0) + (m.cleat ? 2 : 0));
+          skins.setXYZW(n, _colour.r, _colour.g, _colour.b, (m.glove ? 1 : 0) + (m.cleat ? 2 : 0) + (m.side < 0 ? 4 : 0));
           n++;
         }
         for (const mesh of meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; }

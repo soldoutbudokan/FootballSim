@@ -2,12 +2,13 @@ import * as THREE from '../../vendor/three.module.js';
 import { hashString, smoothstep } from './math.js';
 import { foldTexture } from './folds.js';
 import { stainTexture } from './wear.js';
+import { drawVisitorMark } from '../env/club.js';
 import { FACES, FACE_LOOKS, paintFace } from './face.js';
 
-// Team identity (plan section 3.7): a fictional navy and silver club.
-// Offense in navy jerseys, defense in white, the quarterback in a red
-// non-contact jersey; silver pants with a navy stripe, navy socks over white,
-// navy helmets with a silver centre stripe for everyone.
+// Team identity: a fictional navy and silver club, and in the stadium its
+// visitors, in white over crimson with a crown on the helmet. On the practice
+// field both sides are the club: offense in navy jerseys, defense in white,
+// the quarterback in a red non-contact jersey.
 export const TEAM = {
   navy: '#0e2440',
   white: '#eeeeea',
@@ -22,14 +23,24 @@ export const TEAM = {
   belt: '#0a121d',
   sock: '#10233c',
 };
+const CRIMSON = '#861222';
+
+// What each side wears below the jersey and on its head, and the colour its
+// gloves, sleeves and collars take. `game`: a match in the stadium.
+export const CLUBS = {
+  home: { primary: TEAM.navy, pants: TEAM.pants, stripe: [TEAM.navy, TEAM.white], sock: [TEAM.sock, TEAM.silver], shell: TEAM.navy, band: ['#081425', TEAM.silver, '#e9ebee'], mark: 'chevrons' },
+  visitors: { primary: CRIMSON, pants: '#7c1020', stripe: ['#e9e7e2', CRIMSON], sock: [CRIMSON, '#e9e7e2'], shell: '#7c0f1f', band: ['#2a060c', '#f0eee9', '#b8b4ae'], mark: 'crown' },
+};
+export const clubFor = (spec, game = false) => (game && spec.team === 'defense' ? CLUBS.visitors : CLUBS.home);
 
 export const SKIN_TONES = ['#e2b08d', '#c98f66', '#a86d47', '#855536', '#633d2b', '#48291d', '#b57f5b', '#70462f'];
 
-// Jersey, number, outline and trim colours for one player.
-export function jerseyFor(spec) {
-  if (spec.role === 'qb') return { jersey: TEAM.red, number: TEAM.numberLight, outline: '#0b1522', trim: TEAM.numberLight, light: false };
-  if (spec.team === 'offense') return { jersey: TEAM.navy, number: TEAM.numberLight, outline: TEAM.silver, trim: TEAM.silver, light: false };
-  return { jersey: TEAM.whiteJersey, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, light: true };
+// Jersey, number, outline, trim and sleeve-stripe colours for one player.
+export function jerseyFor(spec, game = false) {
+  if (spec.role === 'qb' && !game) return { jersey: TEAM.red, number: TEAM.numberLight, outline: '#0b1522', trim: TEAM.numberLight, stripe: TEAM.numberLight, light: false };
+  if (spec.team === 'offense') return { jersey: TEAM.navy, number: TEAM.numberLight, outline: TEAM.silver, trim: TEAM.silver, stripe: TEAM.silver, light: false };
+  if (game) return { jersey: TEAM.whiteJersey, number: CRIMSON, outline: '#26262a', trim: CRIMSON, stripe: CRIMSON, light: true };
+  return { jersey: TEAM.whiteJersey, number: TEAM.numberDark, outline: TEAM.silver, trim: TEAM.navy, stripe: TEAM.navy, light: true };
 }
 
 // Per-player look that does not depend on the jersey: skin, gloves, cleats,
@@ -42,7 +53,7 @@ export function accessoriesFor(spec, index) {
   const skilled = ['wr', 'cb', 's', 'rb', 'te'].includes(spec.role);
   return {
     skin: SKIN_TONES[(index * 5 + Math.floor(h * 8)) % SKIN_TONES.length],
-    glove: line ? (h2 < 0.5 ? '#dcdddd' : '#16263c') : (h < 0.55 ? '#e6e6e3' : TEAM.navy),
+    glove: line ? (h2 < 0.5 ? '#dcdddd' : '#15181d') : (h < 0.55 ? '#e6e6e3' : TEAM.navy),
     cleat: h2 < 0.55 ? '#e9e9e6' : '#17181b',
     // Linemen and linebackers wear the closed cage, everyone else the open mask.
     cage: line || spec.role === 'lb',
@@ -128,9 +139,10 @@ function canvas(w, h) {
 // waist seam up to the collar) above his two sleeves (u around the arm with
 // the outside of the shoulder in the middle, v from the top of the shoulder
 // cap down to the cuff). The last cell but one holds the painted faces
-// (face.js), side by side. The last is shared by everybody: plain white for
-// the parts that take their colour from vertex colours, the pant leg and hips
-// with their side stripes, and the sock. Eight rows (a 2048 px square) hold
+// (face.js), side by side. The last is shared by everybody on a side: plain
+// white for the parts that take their colour from vertex colours, the club's
+// first colour for those that wear it, the pant leg and hips with their side
+// stripes, and the sock; the defense's is two before it. Eight rows (a 2048 px square) hold
 // the offense and every defender who can come on in another personnel
 // package, with room to spare.
 
@@ -154,6 +166,7 @@ export const REGIONS = {
   sleeveR: [0.51, 0, 0.48, 0.35],
   // In the shared cell:
   white: [0.01, 0.8, 0.1, 0.19],
+  primary: [0.01, 0.55, 0.1, 0.19],
   leg: [0.15, 0, 0.34, 1],
   hips: [0.53, 0, 0.34, 1],
   sock: [0.91, 0, 0.08, 1],
@@ -182,8 +195,8 @@ function painter(ctx, x0, y0, name) {
   };
 }
 
-function paintJersey(ctx, x0, y0, spec, index = 0) {
-  const cellW = ATLAS.cellW * PX, cellH = ATLAS.cellH * PX, look = jerseyFor(spec);
+function paintJersey(ctx, x0, y0, spec, index = 0, game = false) {
+  const cellW = ATLAS.cellW * PX, cellH = ATLAS.cellH * PX, look = jerseyFor(spec, game);
   const shade = look.light ? 'rgba(24,38,56,' : 'rgba(0,0,0,', tintTo = look.light ? 'rgba(255,255,255,' : 'rgba(255,255,255,';
   ctx.fillStyle = look.jersey;
   ctx.fillRect(x0, y0, cellW, cellH);
@@ -235,7 +248,7 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   ctx.moveTo(t.x(0.75 - 0.022), t.y(0.965)); ctx.lineTo(t.x(0.75), t.y(0.91)); ctx.lineTo(t.x(0.75 + 0.022), t.y(0.965));
   ctx.closePath(); ctx.fill();
   const dx = 0.009 * t.W, dy = 0.026 * t.H, cx = t.x(0.75), cy = t.y(0.815);
-  ctx.fillStyle = look.light ? TEAM.navy : TEAM.silver;
+  ctx.fillStyle = look.light ? look.trim : TEAM.silver;
   ctx.beginPath(); ctx.moveTo(cx, cy - dy); ctx.lineTo(cx + dx, cy); ctx.lineTo(cx, cy + dy); ctx.lineTo(cx - dx, cy); ctx.closePath(); ctx.fill();
   // Numbers: front and back.
   // Big enough to read from the game camera; one thin twill border, so the
@@ -244,7 +257,7 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
   // jersey's own colour, so the edge of the numeral stays sharp.
   const keyed = look.outline === TEAM.silver;
   const outlines = keyed ? [[look.outline, 0.95], [look.jersey, 0.4]] : [[look.outline, 0.7]];
-  for (const [u, v, height] of [[0.75, 0.42, 0.19], [0.25, 0.43, 0.225]]) {
+  for (const [u, v, height] of [[0.75, 0.43, 0.225], [0.25, 0.42, 0.265]]) {
     drawNumber(ctx, spec.number, t.x(u), t.y(v), pxV * height, look.number, squeeze, outlines);
   }
   // Nameplate across the back of the pads: a sewn-on strip with the surname
@@ -271,27 +284,27 @@ function paintJersey(ctx, x0, y0, spec, index = 0) {
     const s = painter(ctx, x0, y0, name), sqz = (s.W / SLEEVE.around) / (s.H / SLEEVE.span);
     drawNumber(ctx, spec.number, s.x(0.5), s.y(0.64), s.H / SLEEVE.span * 0.095, look.number, sqz, keyed ? [[look.outline, 1.0], [look.jersey, 0.42]] : [[look.outline, 0.9]]);
     s.rect(-0.02, 0.30, 1.02, 0.315, shade + '0.25)');
-    const stripe = look.light ? TEAM.navy : look.jersey === TEAM.red ? TEAM.numberLight : TEAM.silver;
-    s.rect(-0.02, 0.07, 1.02, 0.13, stripe); s.rect(-0.02, 0.17, 1.02, 0.23, stripe);
-    s.rect(-0.02, -0.03, 1.02, 0.035, look.light ? TEAM.navy : shade + '0.35)');
+    s.rect(-0.02, 0.07, 1.02, 0.13, look.stripe); s.rect(-0.02, 0.17, 1.02, 0.23, look.stripe);
+    s.rect(-0.02, -0.03, 1.02, 0.035, look.light ? look.stripe : shade + '0.35)');
   }
 }
 
-// The shared cell: white, the pant leg, the hips and the sock.
-function paintShared(ctx, x0, y0) {
+// A side's cell: white, its first colour, the pant leg, the hips and the sock.
+function paintShared(ctx, x0, y0, club) {
   const cellW = ATLAS.cellW * PX, cellH = ATLAS.cellH * PX;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(x0, y0, cellW, cellH);
+  painter(ctx, x0, y0, 'primary').rect(0, 0, 1, 1, club.primary, 3 * PX);
   const stripes = (p, at, k = 1) => {
     for (const u of at) {
-      p.rect(u - 0.055 * k, -0.02, u + 0.055 * k, 1.02, TEAM.navy, 0);
-      p.rect(u - 0.019 * k, -0.02, u + 0.019 * k, 1.02, TEAM.white, 0);
+      p.rect(u - 0.055 * k, -0.02, u + 0.055 * k, 1.02, club.stripe[0], 0);
+      p.rect(u - 0.019 * k, -0.02, u + 0.019 * k, 1.02, club.stripe[1], 0);
     }
   };
   // Leg: u = 0 and 1 are the outside of the leg; v = 0 the cuff below the
   // knee, v = 1 the hip.
   const leg = painter(ctx, x0, y0, 'leg');
-  leg.rect(0, 0, 1, 1, TEAM.pants, 5 * PX);
+  leg.rect(0, 0, 1, 1, club.pants, 5 * PX);
   stripes(leg, [0, 1]);
   leg.rect(-0.03, 0, 1.03, 0.03, 'rgba(0,0,0,0.3)');                    // hem
   // Panel seams: the inseam, and the pockets of the thigh and knee pads on
@@ -311,7 +324,7 @@ function paintShared(ctx, x0, y0) {
   leg.rect(-0.03, 0.03, 1.03, 0.036, lite + '0.1)');
   // Hips: the stripes run on up both sides to the waist; a laced fly.
   const hips = painter(ctx, x0, y0, 'hips');
-  hips.rect(0, 0, 1, 1, TEAM.pants, 5 * PX);
+  hips.rect(0, 0, 1, 1, club.pants, 5 * PX);
   stripes(hips, [0, 0.5, 1], 0.6);
   hips.rect(0.245, 0.55, 0.255, 0.9, 'rgba(30,38,50,0.4)');
   for (let i = 0; i < 4; i++) hips.rect(0.235, 0.6 + i * 0.07, 0.265, 0.615 + i * 0.07, 'rgba(240,240,240,0.8)');
@@ -322,8 +335,8 @@ function paintShared(ctx, x0, y0) {
   // hoops over a white lower leg.
   const sock = painter(ctx, x0, y0, 'sock');
   sock.rect(0, 0, 1, 1, TEAM.white, 5 * PX);
-  sock.rect(-0.2, 0.46, 1.2, 1.05, TEAM.sock);
-  sock.rect(-0.2, 0.56, 1.2, 0.6, TEAM.silver); sock.rect(-0.2, 0.64, 1.2, 0.68, TEAM.silver);
+  sock.rect(-0.2, 0.46, 1.2, 1.05, club.sock[0]);
+  sock.rect(-0.2, 0.56, 1.2, 0.6, club.sock[1]); sock.rect(-0.2, 0.64, 1.2, 0.68, club.sock[1]);
 }
 
 // The cell of faces.
@@ -341,10 +354,11 @@ function paintFaces(ctx, x0, y0) {
 // texture coordinates hold at any scale. With `defer` a paint waits for
 // atlas.flush() (the athletes call it before each frame), so a scale chosen
 // and then changed before the first frame (the scene starts at Balanced,
-// then takes the player's tier) is painted only once.
-export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {}) {
+// then takes the player's tier) is painted only once. `game`: dressed for a
+// match (jerseyFor); atlas.dress(game) changes everybody's clothes.
+export function buildJerseyAtlas(players, { scale: px = 2, defer = false, game = false } = {}) {
   const { cols, rows } = ATLAS;
-  if (players.length >= cols * rows - 1) throw new Error('Jersey atlas holds ' + (cols * rows - 2) + ' players');
+  if (players.length >= cols * rows - 2) throw new Error('Jersey atlas holds ' + (cols * rows - 3) + ' players');
   const last = cols * rows - 1, offsets = new Map();
   const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
   players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
@@ -355,19 +369,20 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {})
     players.forEach((spec, i) => {
       const x0 = (i % cols) * cellW, y0 = Math.floor(i / cols) * cellH;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, cellW, cellH); ctx.clip();
-      paintJersey(ctx, x0, y0, spec, i);
+      paintJersey(ctx, x0, y0, spec, i, game);
       ctx.restore();
     });
-    paintShared(ctx, (last % cols) * cellW, Math.floor(last / cols) * cellH);
+    for (const [cell, club] of [[last, CLUBS.home], [last - 2, game ? CLUBS.visitors : CLUBS.home]]) paintShared(ctx, (cell % cols) * cellW, Math.floor(cell / cols) * cellH, club);
     paintFaces(ctx, ((last - 1) % cols) * cellW, Math.floor((last - 1) / cols) * cellH);
     PX = 1;
   };
   const scale = [(ATLAS.cellW - 2 * ATLAS.pad) / (cols * ATLAS.cellW), (ATLAS.cellH - 2 * ATLAS.pad) / (rows * ATLAS.cellH)];
   const faces = origin((last - 1) % cols, Math.floor((last - 1) / cols));
-  const shared = origin(last % cols, Math.floor(last / cols)), [wx, wy, ww, wh] = REGIONS.white;
+  const shared = origin(last % cols, Math.floor(last / cols)), sharedAway = origin((last - 2) % cols, Math.floor((last - 2) / cols)), [wx, wy, ww, wh] = REGIONS.white;
   const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
   const atlas = {
-    offsets, scale, white, shared, faces, texture: null, px: 0,
+    offsets, scale, white, shared, sharedAway, faces, texture: null, px: 0,
+    get game() { return game; },
     // Paints the atlas at px times the cell size into a new texture (at the
     // next flush() when deferred); the old one is the caller's to dispose.
     repaint(scaleTo) {
@@ -381,6 +396,12 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {})
       pending = true;
       if (!defer) atlas.flush();
       return texture;
+    },
+    // Dresses everybody for a match or for practice, in the same texture.
+    dress(match) {
+      if (match === game) return;
+      game = match; pending = true;
+      if (!defer) atlas.flush();
     },
     // Paints a deferred repaint; nothing to do otherwise.
     flush() {
@@ -403,29 +424,42 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false } = {})
 // ---------------------------------------------------------------------------
 // Helmet texture, on the azimuthal disc the shell is unwrapped to
 // (geometry.js helmetUV): the crown in the middle, the front of the shell at
-// the top, the athlete's left on the right. Navy shell, a silver centre
-// stripe from brow to nape, the club's silver diamond on both sides, vent
-// slots, ear holes and bumper labels. The corners are outside the disc:
-// bottom left is white (facemask, strap and visor take vertex colours),
-// bottom right is the dark padding and edge trim.
-let helmetPaint = null;
-// Painted once: the squad and the substitutes on the sideline share it.
-export function helmetTexture() {
-  return helmetPaint ||= paintHelmet();
+// the top, the athlete's left on the right. The club's shell is navy with a
+// silver centre stripe from brow to nape and its two chevrons on both sides;
+// the visitors' crimson with a white stripe and their crown. Vent slots, ear
+// holes and bumper labels. The corners are outside the disc: bottom left is
+// white (facemask, strap and visor take vertex colours), bottom right is the
+// dark padding and edge trim.
+//
+// The disc of a defender is one to the right of the other's (rig.js), so a
+// match has a texture of two shells side by side, and practice repeats one.
+const helmetPaint = {};
+// Each painted once: the squad and the substitutes on the sideline share it.
+export function helmetTexture(game = false) {
+  return helmetPaint[game ? 'game' : 'practice'] ||= paintHelmets(game ? [CLUBS.home, CLUBS.visitors] : [CLUBS.home]);
 }
-function paintHelmet() {
-  const S = 512, c = canvas(S * 2, S * 2), ctx = c.getContext('2d');
+function paintHelmets(clubs) {
+  const S = 1024, c = canvas(S * clubs.length, S), ctx = c.getContext('2d');
+  clubs.forEach((club, i) => { ctx.save(); ctx.beginPath(); ctx.rect(i * S, 0, S, S); ctx.clip(); ctx.translate(i * S, 0); paintHelmet(ctx, club); ctx.restore(); });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (clubs.length === 1) { t.wrapS = THREE.RepeatWrapping; t.repeat.x = 2; }
+  return t;
+}
+function paintHelmet(ctx, club) {
+  const S = 512;
   ctx.scale(2, 2);
   const R = phi => 0.5 * phi / 152 * S, at = (thetaDeg, phiDeg) => {
     const th = thetaDeg * Math.PI / 180;
     return [S / 2 + R(phiDeg) * Math.sin(th), S / 2 - R(phiDeg) * Math.cos(th)];
   };
-  ctx.fillStyle = TEAM.navy; ctx.fillRect(0, 0, S, S);
-  // Centre stripe: silver with a white core and dark keylines.
+  ctx.fillStyle = club.shell; ctx.fillRect(0, 0, S, S);
+  // Centre stripe, with a core and dark keylines.
   const w = 0.05 * S;
-  ctx.fillStyle = '#081425'; ctx.fillRect(S / 2 - w / 2 - 2, 0, w + 4, S);
-  ctx.fillStyle = TEAM.silver; ctx.fillRect(S / 2 - w / 2, 0, w, S);
-  ctx.fillStyle = '#e9ebee'; ctx.fillRect(S / 2 - w * 0.17, 0, w * 0.34, S);
+  ctx.fillStyle = club.band[0]; ctx.fillRect(S / 2 - w / 2 - 2, 0, w + 4, S);
+  ctx.fillStyle = club.band[1]; ctx.fillRect(S / 2 - w / 2, 0, w, S);
+  ctx.fillStyle = club.band[2]; ctx.fillRect(S / 2 - w * 0.17, 0, w * 0.34, S);
   // Vent slots either side of the spine, front and back.
   ctx.fillStyle = '#04080e';
   for (const [th, ph, rot] of [[38, 44, 0.5], [-38, 44, -0.5], [148, 52, -0.45], [-148, 52, 0.45], [70, 30, 1.2], [-70, 30, -1.2]]) {
@@ -441,6 +475,7 @@ function paintHelmet() {
     ctx.fillStyle = '#020305'; ctx.beginPath(); ctx.arc(ex, ey, 9, 0, Math.PI * 2); ctx.fill();
     // The club mark: two silver chevrons pointing forward (up the texture).
     const [lx, ly] = at(s * 90, 84);
+    if (club.mark === 'crown') { crown(ctx, lx, ly + 2, 96, s); continue; }
     const chevron = (y, k, fill) => {
       ctx.fillStyle = fill; ctx.beginPath();
       for (const [px, py] of [[0, -46], [34, 4], [34, 26], [0, -22], [-34, 26], [-34, 4]]) ctx.lineTo(lx + px * k, ly + y + py * k);
@@ -452,14 +487,18 @@ function paintHelmet() {
   ctx.fillStyle = '#e4e6e9';
   const [bx, by] = at(0, 80); ctx.fillRect(bx - 24, by - 5, 48, 11);
   const [nx, ny] = at(180, 121); ctx.fillRect(nx - 30, ny - 6, 60, 12);
-  ctx.fillStyle = TEAM.navy; ctx.fillRect(bx - 16, by - 1, 32, 3); ctx.fillRect(nx - 20, ny - 1, 40, 3);
+  ctx.fillStyle = club.primary; ctx.fillRect(bx - 16, by - 1, 32, 3); ctx.fillRect(nx - 20, ny - 1, 40, 3);
   // Corners.
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, S - 56, 56, 56);
   ctx.fillStyle = '#0b0d11'; ctx.fillRect(S - 56, S - 56, 56, 56);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
+}
+
+// The visitors' crown on the side of a shell. (Up the head is toward the
+// middle of the disc, so it stands on its side here, mirrored left and right.)
+function crown(ctx, x, y, size, side) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-side * Math.PI / 2);
+  drawVisitorMark(ctx, 0, 0, size * 0.62, '#f3f1ec', '#26060b');
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -625,7 +664,7 @@ export function createMaterials(players, { atlasScale = 2, defer = false } = {})
     folds: foldTexture(),
     stain: stainTexture(),
     body: new THREE.MeshPhysicalMaterial({ name: 'athlete-body', map: atlas.texture, vertexColors: true, roughness: 1, metalness: 1, sheen: 1, sheenRoughness: 0.5, sheenColor: '#ffffff' }),
-    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.08 }),
+    helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(atlas.game), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.08 }),
     leather: new THREE.MeshStandardMaterial({ name: 'ball-leather', map: leatherTexture(), normalMap: leatherNormal(), normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.58 }),
     laces: new THREE.MeshStandardMaterial({ name: 'ball-laces', color: '#efece2', roughness: 0.75 }),
   };

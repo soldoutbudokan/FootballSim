@@ -4,7 +4,7 @@ import { smoothstep } from './athletes/math.js';
 import { Squad, Rig, createGeometries, HIDDEN, HERO } from './athletes/rig.js';
 import { setCharacterLight } from './athletes/skin.js';
 import { Animator } from './athletes/motion.js';
-import { createMaterials } from './athletes/uniform.js';
+import { createMaterials, helmetTexture } from './athletes/uniform.js';
 import { Football } from './athletes/ball.js';
 import { Markers } from './athletes/markers.js';
 import { tackleContext, inferTackle, contactThreats, recentMiss } from './athletes/tackle.js';
@@ -74,7 +74,8 @@ export class Athletes {
     this.animators = new Map();
     const atlas = this.materials.atlas;
     players.forEach((spec, i) => {
-      const cell = { offset: atlas.offsets.get(spec.id), scale: atlas.scale, white: atlas.white, shared: atlas.shared };
+      const away = spec.team === 'defense';
+      const cell = { offset: atlas.offsets.get(spec.id), scale: atlas.scale, white: atlas.white, faces: atlas.faces, shared: away ? atlas.sharedAway : atlas.shared, shell: away ? 1 : 0 };
       const rig = new Rig(this.squad, spec, i, geometry, cell, low);
       this.rigs.set(spec.id, rig);
       this.rigList[i] = rig;
@@ -136,6 +137,14 @@ export class Athletes {
     const old = atlas.texture, texture = atlas.repaint(px);
     for (const material of this.squad.variants('body')) { material.map = texture; material.needsUpdate = true; }
     old.dispose();
+  }
+
+  // Dressed for a match (the stadium: the club in navy, the visitors in white
+  // and crimson) or for practice (all of them the club's).
+  setGame(game) {
+    this.materials.atlas.dress(game);
+    const shells = helmetTexture(game);
+    for (const helmet of this.squad.variants('helmet')) if (helmet.map !== shells) { helmet.map = shells; helmet.needsUpdate = true; }
   }
 
   // The lighting preset's fill, bounce and rim for the players (env/lighting.js).

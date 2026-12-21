@@ -86,6 +86,7 @@ export class FieldScene {
   // 'facility' or 'stadium'.
   setVenue(venue) {
     this.environment.setVenue(venue);
+    this.athletes.setGame(this.environment.venue === 'stadium');
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
     this.post?.setAir(this.environment.lighting.air);

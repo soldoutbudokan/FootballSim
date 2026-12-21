@@ -96,6 +96,7 @@ export class AthletesLayer {
     if (this.profile) layer.setQuality(this.profile);
     if (this.lightingPreset) layer.setLighting?.(this.lightingPreset);
     if (this.environmentPreset) layer.setEnvironment?.(this.environmentMap, this.environmentPreset);
+    layer.setGame?.(!!this.game);
   }
 
   // Pass-throughs used by debugging and the dev harness.
@@ -108,6 +109,12 @@ export class AthletesLayer {
   setQuality(profile) {
     this.profile = profile;
     this.active.setQuality(profile);
+  }
+
+  // Dressed for a match in the stadium, or for practice.
+  setGame(game) {
+    this.game = game;
+    this.active.setGame?.(game);
   }
 
   // The lighting preset, for layers that light their athletes themselves.
