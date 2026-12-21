@@ -3,6 +3,9 @@
 // game's own wordmark for a name. It is nobody's real mark.
 export const CLUB = { name: 'FOOTBALLSIM', navy: '#0e2440', paint: '#13305a', silver: '#b4b9c0', white: '#f4f5f6' };
 
+// The visitors: crimson and white, a crown for a mark, and no name of their own.
+export const VISITORS = { label: 'VISITORS', crimson: '#8c1524', deep: '#5c0c17', silver: '#c9c4c0', white: '#f4f3f1' };
+
 // The interface's display face (vendored, see style.css), so the lettering in
 // the stadium is the lettering of the title screen.
 export const FONT = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif';
@@ -52,4 +55,17 @@ export function drawMark(c, x, y, size, fill = CLUB.silver, edge = '#eef0f2') {
     c.fill();
   };
   chevron(-8, 1.12, edge); chevron(-8, 1, fill); chevron(30, 0.92, edge);
+}
+
+// The visitors' mark: a crown of three points over a band, centred on (x, y), `size` high.
+export function drawVisitorMark(c, x, y, size, fill = VISITORS.white, edge = null) {
+  const k = size / 100;
+  const crown = grow => {
+    c.beginPath();
+    for (const [px, py] of [[-46, 22], [-58, -34], [-26, -8], [0, -52], [26, -8], [58, -34], [46, 22]]) c.lineTo(x + px * k * grow, y + py * k * grow);
+    c.closePath();
+  };
+  if (edge) { c.fillStyle = edge; crown(1.18); c.fill(); c.fillRect(x - 52 * k, y + 24 * k, 104 * k, 30 * k); }
+  c.fillStyle = fill; crown(1); c.fill();
+  c.fillRect(x - 46 * k, y + 30 * k, 92 * k, 17 * k);
 }

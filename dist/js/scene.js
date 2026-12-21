@@ -209,12 +209,44 @@ export class FieldScene {
     this.contacts(state, dt, menu, replay);
     this.renderer.info.reset();
     this.environment.floodShadow.draw(this.athletes);
+    this.updateFeed(state, dt, menu);
     if (this.post?.enabled) {
       this.post.render(this.scene, this.camera, dt, { dof: this.director.depthOfField?.({ menu, replay }) ?? null, cinematic: menu || replay });
     } else {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
     }
+  }
+
+  // The stadium's boards show the play as it runs: the part of the picture
+  // round the ball, copied each frame by the post pipeline for the boards of
+  // the next. Followed as a cameraman does, a little behind, and wider once
+  // the ball is in the air. No live picture on the title screen or without
+  // the pipeline: the boards then show the club's card.
+  updateFeed(state, dt, menu) {
+    const stadium = this.environment.venue === 'stadium' ? this.environment.stadium : null, post = this.post;
+    const live = !!(stadium && post?.enabled && !menu);
+    if (post) post.feedCrop = live ? this.feedCrop ||= new THREE.Vector4(0.5, 0.5, 0.5, 0.5) : null;
+    stadium?.setFeed(live && this.feedLive ? post.feed.texture : null);
+    this.feedLive = live;
+    if (!live) { this.feedAt = null; return; }
+    const { x, y, z } = state.ball, camera = this.camera, crop = this.feedCrop, p = this.projectVector;
+    const span = state.phase === 'presnap' ? 15 : state.phase === 'air' ? 17 : 11;
+    const cut = !this.feedAt || this.feedAt.distanceToSquared(p.set(x, y, -z)) > 400, ease = cut ? 1 : 1 - Math.exp(-dt * 5);
+    if (cut) this.feedAt ||= new THREE.Vector3(x, 1, -z);
+    this.feedAt.lerp(p.set(x, 0.6 + y * 0.45, -z), ease);
+    this.feedSpan = cut ? span : this.feedSpan + (span - this.feedSpan) * (1 - Math.exp(-dt * 2));
+    camera.updateMatrixWorld();
+    const depth = -p.copy(this.feedAt).applyMatrix4(camera.matrixWorldInverse).z;
+    if (depth < 1) return;
+    p.applyMatrix4(camera.projectionMatrix);
+    // Sixteen by nine of the scene, no more than the picture holds.
+    const tall = 2 * depth * Math.tan(camera.fov * Math.PI / 360);
+    let halfV = this.feedSpan * 9 / 16 / tall / 2, halfU = this.feedSpan / (tall * camera.aspect) / 2;
+    const fit = Math.min(1, 0.5 / halfU, 0.5 / halfV);
+    halfU *= fit; halfV *= fit;
+    const inside = (at, half) => Math.min(1 - half, Math.max(half, at * 0.5 + 0.5));
+    crop.set(inside(p.x, halfU), inside(p.y, halfV), halfU, halfV);
   }
 
   // A tackle throws up turf and jolts the camera for a moment (the game and

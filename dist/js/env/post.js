@@ -30,6 +30,8 @@ import { BOWL, BOWL_PARS } from './bowl.js';
 //      luminance; the Performance tier's materials use a refit of it), the
 //      per-lighting grade (saturation, vibrance, split toning), vignette,
 //      sRGB encoding and a little grain that also dithers away banding.
+// In the stadium one more, tiny: the picture round the ball is copied out of
+// the scene target for the video boards of the next frame (`feed`).
 // Anti-aliasing is the scene target's multisampling. Everything is written
 // here as compact passes; no third-party code.
 
@@ -39,6 +41,9 @@ void main() {
   vUv = position.xy * 0.5 + 0.5;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
+
+// The boards' live picture, pixels.
+const FEED = { width: 384, height: 216 };
 
 const DEPTH_PARS = /* glsl */`
 uniform sampler2D tDepth;
@@ -741,6 +746,22 @@ function material(fragmentShader, uniforms, defines = {}) {
 }
 
 // `mipmaps`: the renderer makes them each time the target has been drawn to.
+// The live picture on the stadium's boards: a crop of the scene, exposed and
+// eased into zero to one, stored as its square root.
+const FEED_FRAGMENT = /* glsl */`
+uniform sampler2D tColor;
+uniform vec4 crop;       // centre and half extents, uv
+uniform float exposure;
+varying vec2 vUv;
+void main() {
+  vec2 at = crop.xy + (vUv * 2.0 - 1.0) * crop.zw, d = crop.zw / vec2(${FEED.width}.0, ${FEED.height}.0);
+  vec3 c = 0.25 * (textureLod(tColor, at + d * vec2(-0.5, -0.5), 0.0).rgb + textureLod(tColor, at + d * vec2(0.5, -0.5), 0.0).rgb
+    + textureLod(tColor, at + d * vec2(-0.5, 0.5), 0.0).rgb + textureLod(tColor, at + d * vec2(0.5, 0.5), 0.0).rgb);
+  c = max(c, 0.0) * exposure * 1.15;
+  c = c * (1.0 + c * 0.35) / (1.0 + c * 0.75);
+  gl_FragColor = vec4(sqrt(min(c, 1.0)), 1.0);
+}`;
+
 function colorTarget([type, format], filter = THREE.LinearFilter, mipmaps = false) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type, format, colorSpace: THREE.LinearSRGBColorSpace,
@@ -801,6 +822,10 @@ export class PostPipeline {
     this.motionTarget = null;
     this.airTarget = this.airBlurTarget = null;
     this.air = null;
+    // What the boards show: a crop of the picture (uv centre and half
+    // extents) set by the scene each frame, or null for none.
+    this.feedCrop = null;
+    this.feedTarget = null;
     this.variant = -1;
     // The camera of the frame before, for the motion blur.
     this.viewProjection = new THREE.Matrix4();
@@ -846,6 +871,7 @@ export class PostPipeline {
       airSun: { value: new THREE.Color(0, 0, 0) }, airRight: { value: new THREE.Vector3(1, 0, 0) }, airUp: { value: new THREE.Vector3(0, 1, 0) },
       airLampAt: { value: [] }, airLampTo: { value: [] }, airLamp: { value: new THREE.Color(0, 0, 0) },
     }, { AIR_STEPS: 12, AIR_LAMPS: 0 });
+    this.feedMaterial = material(FEED_FRAGMENT, { tColor: { value: null }, crop: { value: new THREE.Vector4(0.5, 0.5, 0.5, 0.5) }, exposure: { value: 1 } });
     this.airBlurMaterial = material(AIR_BLUR_FRAGMENT, { tAir: { value: null }, texel: { value: new THREE.Vector2() } });
     this.compositeMaterial = material(COMPOSITE_FRAGMENT, {
       tAir: { value: null }, tDepth: { value: null }, nearFar: { value: new THREE.Vector2(0.25, 2600) }, airTexel: { value: new THREE.Vector2() },
@@ -1191,6 +1217,23 @@ export class PostPipeline {
     composite.time.value = this.time % 64;
     composite.aspect.value = w / h;
     this.pass(this.compositeMaterial, null);
+    if (this.feedCrop) {
+      const u = this.feedMaterial.uniforms;
+      u.tColor.value = this.sceneTarget.texture;
+      u.crop.value.copy(this.feedCrop);
+      u.exposure.value = exposure;
+      this.pass(this.feedMaterial, this.feed);
+      renderer.setRenderTarget(null);
+    }
+  }
+
+  // The boards' target (made the first time it is asked for).
+  get feed() {
+    if (!this.feedTarget) {
+      this.feedTarget = colorTarget([THREE.UnsignedByteType, THREE.RGBAFormat], THREE.LinearFilter, true);
+      this.feedTarget.setSize(FEED.width, FEED.height);
+    }
+    return this.feedTarget;
   }
 
   // Sets the motion blur up for this frame from the camera of the last one.
@@ -1239,7 +1282,9 @@ export class PostPipeline {
 
   dispose() {
     this.disposeTargets();
+    this.feedTarget?.dispose();
+    this.feedTarget = null;
     this.quad.geometry.dispose();
-    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.ghostMaterial, this.motionMaterial, this.airMaterial, this.airBlurMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
+    for (const m of [this.aoMaterial, this.aoBlurMaterial, this.prefilterMaterial, this.downMaterial, this.upMaterial, this.streakMaterial, this.ghostMaterial, this.motionMaterial, this.airMaterial, this.airBlurMaterial, this.feedMaterial, this.dofFarMaterial, this.dofMaterial, this.compositeMaterial]) m.dispose();
   }
 }

@@ -95,13 +95,14 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
     environment: { source: 'sky', intensity: 0.7 },
     // Clear air: the bowl closes the horizon, so there is nothing far away
-    // to dissolve, and thicker haze would only veil the field in blue.
-    fogDensity: 0.00045,
+    // to dissolve. Haze only veils the stands and lifts every dark in the
+    // picture; there is just enough of it to set the far end back a little.
+    fogDensity: 0.00014,
     exposure: 0.98,
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
-    grade: { ...PRESETS.day.grade, white: 2.4, local: 0.3, key: 0.13, contrast: 1.15, saturation: 1.0, vibrance: 0.14 },
-    air: { sun: 0.0005 },
-    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
+    grade: { ...PRESETS.day.grade, white: 2.4, local: 0.2, key: 0.13, contrast: 1.24, saturation: 1.0, vibrance: 0.12 },
+    air: { sun: 0.00013 },
+    stadium: { spill: '#6f7683', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
   sunset: {
     // The same sun as at the facility, but the bowl is turned so that it
@@ -116,10 +117,11 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
-    grade: { ...PRESETS.sunset.grade, local: 0.3, key: 0.085, ghost: 0.04 },
+    fogDensity: 0.00035,
+    grade: { ...PRESETS.sunset.grade, contrast: 1.26, local: 0.2, key: 0.085, ghost: 0.04 },
     // The sunlit upper deck throws a little warm light into the shade.
-    air: { sun: 0.00075, lamp: 0.0025 },
-    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08, falloff: 0.6, field: '#4a5040' },
+    air: { sun: 0.0004, lamp: 0.0007 },
+    stadium: { spill: '#7c818c', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.08, falloff: 0.6, field: '#4a5040' },
   },
   night: {
     // A bright field under a dark bowl: the lamps light the grass about as
@@ -131,17 +133,17 @@ const STADIUM_LIGHT = {
     // the field keeps its brightness, and only the stands and roof go dark.
     exposure: 1.1, poles: 18500, turfReflection: 0.45, fillScale: 0.25, lamps: 1.35,
     hemisphere: { sky: '#1d2a44', ground: '#1a2414', intensity: 0.3 },
-    // The air in a lit bowl glows a little, without lifting the far stands into a daytime haze.
-    fog: '#1b2331', fogDensity: 0.0012,
+    // The air in a lit bowl glows a very little; the darks stay dark.
+    fog: '#1b2331', fogDensity: 0.0003,
     // Under a full ring of lamps the grass is a rich green, not moonlit.
     // The local exposure lifts the tiers and the roof's underside a little
     // toward the lit field, gently: the bowl stays dark above the grass.
-    grade: { ...PRESETS.night.grade, saturation: 1.04, vibrance: 0.18, local: 0.15, key: 0.13 },
+    grade: { ...PRESETS.night.grade, contrast: 1.27, saturation: 1.03, vibrance: 0.16, local: 0.1, key: 0.13 },
     // The players are lit from below by the bright grass and hardly at all
     // by the black sky; the banks behind them outline them.
     athletes: { fill: ['#5b6f96', 0.2], bounce: ['#55764a', 0.6], rim: ['#e8eeff', 0.35], backRim: 0.35 },
-    air: { lamp: 0.0075 },
-    stadium: { spill: '#8a92a4', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
+    air: { lamp: 0.0014 },
+    stadium: { spill: '#646b7a', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
   },
 };
 export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));

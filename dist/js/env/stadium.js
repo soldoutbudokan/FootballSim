@@ -4,7 +4,8 @@ import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl
 import { crowdMaterial } from './crowd.js';
 import { bakeFigure, BENCH_SEAT, FIGURE_POSES } from '../athletes/figures.js';
 import { buildSubstitutes } from './substitutes.js';
-import { CLUB, drawMark, figures, fitText, lettering, letteredTexture, whenLettered } from './club.js';
+import { figures, fitText, letteredTexture } from './club.js';
+import { RIBBON, WALL, Ribbon, VideoBoard, wallTexture } from './signs.js';
 
 // The stadium: a two-tier bowl around the main field with a ring roof, a full
 // house, LED ribbon and video boards, lamps along the roof edge and both
@@ -111,8 +112,13 @@ class Loft {
   // stand rises away from the field, a wall goes up, a ceiling comes back in.
   // u runs along the bowl (yards / uScale, measured at offset dRef), v goes
   // from v0 at a to v1 at b. `info`: [value at a, value at b, constant].
-  strip(a, b, { uScale = 1, v0 = 0, v1 = 1, dRef = (a[0] + b[0]) / 2, info = null } = {}) {
+  // `wrap` = { repeat, parts } makes u run on round the whole bowl instead of
+  // starting again on every side: a whole number of repeats (yards) all the
+  // way round, or with `parts` a whole number of a repeat's parts on every
+  // side and corner, so that no sign is cut at either end.
+  strip(a, b, { uScale = 1, v0 = 0, v1 = 1, dRef = (a[0] + b[0]) / 2, info = null, wrap = null } = {}) {
     const dd = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dd, dy) || 1, S = this.samples, r = STADIUM.inner.r;
+    const run = wrap && this.run(dRef, wrap);
     for (let i = 0; i < S.length - 1; i++) {
       if (S[i].seg !== S[i + 1].seg) continue;
       const base = this.position.length / 3;
@@ -121,13 +127,26 @@ class Loft {
         for (const [point, v, k] of [[a, v0, 0], [b, v1, 1]]) {
           this.position.push(s.x + s.nx * point[0], point[1], s.z + s.nz * point[0]);
           this.normal.push(-s.nx * dy / length, dd / length, -s.nz * dy / length);
-          this.uv.push((info ? s.seg * SEGMENT_U : 0) + along / uScale, v);
+          this.uv.push(run ? run[s.seg].from + along * run[s.seg].each : (info ? s.seg * SEGMENT_U : 0) + along / uScale, v);
           if (info) this.info.push(info[k], info[2], -s.nx, -s.nz);
         }
       }
       this.index.push(base, base + 2, base + 1, base + 2, base + 3, base + 1);
     }
     return this;
+  }
+
+  // Where u starts on each side and corner, and how much of it a yard is (see strip's `wrap`).
+  run(dRef, { repeat, parts = 0 }) {
+    const lengths = [];
+    for (const s of this.samples) lengths[s.seg] = Math.max(lengths[s.seg] || 0, s.straight ? s.s : s.s * (STADIUM.inner.r + dRef));
+    const total = lengths.reduce((n, l) => n + l, 0), whole = Math.max(1, Math.round(total / repeat));
+    let from = 0;
+    return lengths.map(l => {
+      const u = parts ? Math.max(1, Math.round(l * parts / repeat)) / parts : l * whole / total, out = { from, each: u / l };
+      from += u;
+      return out;
+    });
   }
 
   // Consecutive points of a profile as strips, v counting yards along it.
@@ -164,49 +183,6 @@ function repeating(texture, anisotropy = 4) {
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.anisotropy = anisotropy;
   return texture;
-}
-
-// The LED ribbon round the upper deck's fascia: one repeat is 64 yd, four
-// messages long. It carries the club's name until the offense gives it
-// something to announce.
-const RIBBON = {
-  idle: [CLUB.name, 'MOVE THE CHAINS', CLUB.name, 'READ THE DEFENSE'],
-  touchdown: ['TOUCHDOWN'],
-  first: ['FIRST DOWN'],
-  good: ["IT'S GOOD"], win: ['VICTORY', CLUB.name],
-};
-
-function drawRibbon(c, w, h, words, hot) {
-  const g = c.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, hot ? '#eef0f2' : '#0b1d36'); g.addColorStop(1, hot ? '#c6cad0' : '#122c52');
-  c.fillStyle = g; c.fillRect(0, 0, w, h);
-  c.textBaseline = 'middle'; c.textAlign = 'center';
-  const fill = hot ? CLUB.paint : CLUB.silver, edge = hot ? CLUB.navy : '#eef0f2';
-  for (let i = 0; i < 4; i++) {
-    const x = (i + 0.5) * w / 4;
-    c.save(); c.translate(x - 205, h / 2); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 44, fill, edge); c.restore();
-    c.fillStyle = hot ? CLUB.navy : CLUB.white; c.font = lettering(52);
-    fitText(c, words[i % words.length], x, h / 2 + 3, 340);
-    c.save(); c.translate(x + 205, h / 2); c.rotate(-Math.PI / 2); drawMark(c, 0, 0, 44, fill, edge); c.restore();
-  }
-  c.fillStyle = hot ? CLUB.navy : CLUB.silver; c.fillRect(0, 0, w, 3); c.fillRect(0, h - 3, w, 3);
-}
-
-// The padded field wall: one repeat is 32 yd.
-function drawWall(c, w, h) {
-  c.fillStyle = '#0d2038'; c.fillRect(0, 0, w, h);
-  c.fillStyle = '#0a1a2e';
-  for (let x = 0; x < w; x += 64) c.fillRect(x, 0, 2, h);
-  c.fillStyle = '#d9dcdf'; c.fillRect(0, 0, w, 7);
-  c.textBaseline = 'middle'; c.textAlign = 'center';
-  c.fillStyle = '#c8ccd2'; c.font = lettering(40);
-  for (const x of [0.25, 0.75]) fitText(c, CLUB.name, w * x, h * 0.59, 300);
-  c.save(); c.translate(w * 0.5, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
-  c.save(); c.translate(w - 2, h * 0.58); c.rotate(Math.PI / 2); drawMark(c, 0, 0, 34); c.restore();
-}
-
-function wallTexture() {
-  return letteredTexture(repeating(canvasTexture(1024, 64, drawWall)), drawWall);
 }
 
 // The roof's underside: panels between trusses, 12 yd a repeat.
@@ -358,34 +334,6 @@ function suiteGlass() {
   };
   material.customProgramCacheKey = () => 'suites' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
   return material;
-}
-
-// The video boards. `info`: { home, away, clock, quarter, line } or null for the club card.
-function drawBoard(c, w, h, info) {
-  const g = c.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, '#0a1a31'); g.addColorStop(1, '#16335e');
-  c.fillStyle = g; c.fillRect(0, 0, w, h);
-  c.textBaseline = 'middle'; c.textAlign = 'center';
-  if (!info) {
-    drawMark(c, w * 0.17, h * 0.5, 226);
-    c.fillStyle = CLUB.white; c.font = lettering(168);
-    fitText(c, CLUB.name, w * 0.61, h * 0.53, w * 0.66);
-  } else {
-    drawMark(c, w * 0.09, h * 0.36, 120);
-    c.fillStyle = CLUB.silver; c.font = figures(46);
-    c.fillText('NAVY', w * 0.25, h * 0.2); c.fillText('WHITE', w * 0.75, h * 0.2);
-    c.fillStyle = CLUB.white; c.font = figures(150);
-    c.fillText(String(info.home), w * 0.25, h * 0.57); c.fillText(String(info.away), w * 0.75, h * 0.57);
-    c.fillStyle = '#ffd24a'; c.font = figures(88); c.fillText(info.clock || '', w * 0.5, h * 0.44);
-    c.fillStyle = CLUB.white; c.font = figures(40); c.fillText(info.quarter || '', w * 0.5, h * 0.17);
-    c.fillStyle = '#c8d2e0'; c.font = figures(44); fitText(c, info.line || '', w * 0.5, h * 0.86, w * 0.9);
-  }
-  c.fillStyle = CLUB.silver; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6);
-}
-
-function sign(texture, intensity) {
-  // Lit from inside; what the sun adds is its glint, which the roof's shadow takes away.
-  return bowlShaded(new THREE.MeshStandardMaterial({ color: '#000000', roughness: 0.5, metalness: 0, emissive: '#ffffff', emissiveMap: texture, emissiveIntensity: intensity }));
 }
 
 // --- the sidelines --------------------------------------------------------------
@@ -744,16 +692,13 @@ export function buildStadium(lens, manager) {
 
   // The field wall, the suites and the ribbon board.
   const wall = lofted(new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.75, metalness: 0 }));
-  group.add(new Loft(samples).strip([0, 0], [0, S.wall], { uScale: 32, v0: 0, v1: 1, dRef: 0 }).mesh(wall, 'stadium:wall'));
+  group.add(new Loft(samples).strip([0, 0], [0, S.wall], { wrap: WALL, dRef: 0 }).mesh(wall, 'stadium:wall'));
   // Smooth enough that a lamp bank or the low sun shows in the glass as a
   // glint; any rougher and each one spreads into a patch of glow.
   const suites = suiteGlass();
   group.add(new Loft(samples).strip([e1[0], e1[1]], [e1[0], 17], { uScale: 24, v0: 0, v1: 1 }).mesh(suites, 'stadium:suites'));
-  let ribbonWords = RIBBON.idle;
-  const paintRibbon = (c, w, h) => drawRibbon(c, w, h, ribbonWords, ribbonWords !== RIBBON.idle);
-  const ribbonMap = letteredTexture(repeating(canvasTexture(2048, 64, paintRibbon)), paintRibbon);
-  const ribbon = sign(ribbonMap, 1);
-  group.add(new Loft(samples).strip([22.6, 17], [22.6, 18.9], { uScale: 64, v0: 0, v1: 1 }).mesh(ribbon, 'stadium:ribbon'));
+  const ribbon = new Ribbon();
+  group.add(new Loft(samples).strip([22.6, 17], [22.6, 18.9], { wrap: { repeat: RIBBON.repeat } }).mesh(ribbon.material, 'stadium:ribbon'));
 
   // The roof: its underside and the edge that faces the field.
   const C = S.canopy;
@@ -835,13 +780,7 @@ export function buildStadium(lens, manager) {
 
   // Video boards hung from the roof at both ends.
   const boards = [];
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024; canvas.height = 288;
-  const boardTexture = new THREE.CanvasTexture(canvas);
-  boardTexture.colorSpace = THREE.SRGBColorSpace;
-  boardTexture.anisotropy = 4;
-  drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, null);
-  const screen = sign(boardTexture, 1);
+  const video = new VideoBoard(), screen = video.material;
   const frame = new StaticBatch('stadium:board');
   for (const sign of [-1, 1]) {
     const z = S.centreZ + sign * (S.inner.hz + C.inner - 1.2);
@@ -871,21 +810,10 @@ export function buildStadium(lens, manager) {
   }
 
   group.updateMatrixWorld(true);
-  let cheer = 0.12, party = 0, boardKey = 'club', boardInfo = null, glareTier = true;
+  let cheer = 0.12, party = 0, glareTier = true;
   // The wave: where its front is (radians round the bowl), how far up the
   // house is for it, how long the house has been idle, and laps left.
   const wave = { front: 0, up: 0, idle: 0, laps: 0 };
-  const paintBoard = () => {
-    drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, boardInfo);
-    boardTexture.needsUpdate = true;
-  };
-  whenLettered(paintBoard);
-  const announce = words => {
-    if (words === ribbonWords) return;
-    ribbonWords = words;
-    paintRibbon(ribbonMap.image.getContext('2d'), ribbonMap.image.width, ribbonMap.image.height);
-    ribbonMap.needsUpdate = true;
-  };
   return {
     group, heads, crowd, ribbon, screen, suites, glare, substitutes,
     // How far the house is out of its seats, 0 to 1.
@@ -923,7 +851,7 @@ export function buildStadium(lens, manager) {
       glare.material.uniforms.glareStrength.value = lens.emissiveIntensity / 9 * 1.5;
       glare.visible = glareTier && lens.emissiveIntensity > 0;
       this.flashes = flashes;
-      ribbon.emissiveIntensity = screen.emissiveIntensity = signs;
+      ribbon.material.emissiveIntensity = screen.emissiveIntensity = signs;
       suites.emissiveIntensity = rooms;
     },
 
@@ -947,7 +875,7 @@ export function buildStadium(lens, manager) {
         party = Math.max(0, party - dt);
         want = Math.max(want, 0.5 + 0.5 * Math.min(1, party / 6));
       }
-      announce(party > 0 ? RIBBON.win : !r ? RIBBON.idle : r.kind === 'touchdown' ? RIBBON.touchdown : r.kind === 'fieldgoal' ? RIBBON.good : r.firstDown ? RIBBON.first : RIBBON.idle);
+      ribbon.update(dt, party > 0 ? 'win' : !r ? null : r.kind === 'touchdown' ? 'touchdown' : r.kind === 'fieldgoal' ? 'good' : r.firstDown ? 'first' : null);
       cheer += (want - cheer) * (1 - Math.exp(-dt * (want > cheer ? 6 : 1.2)));
       u.crowdCheer.value = cheer;
       // Towels come out for a score or a first down, and go as the house sits.
@@ -958,7 +886,6 @@ export function buildStadium(lens, manager) {
       this.updateWave(state, dt, menu);
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;
       u.crowdFlash.value = (this.flashes || 0) * (0.25 + 1.5 * cheer);
-      ribbon.emissiveMap.offset.x = (ribbon.emissiveMap.offset.x + dt * (ribbonWords === RIBBON.idle ? 0.012 : 0.03)) % 1;
     },
 
     // A house kept waiting starts a wave: after eight idle seconds behind the
@@ -998,13 +925,9 @@ export function buildStadium(lens, manager) {
       for (const c of chains) c.updateMatrixWorld(true);
     },
 
-    // What the video boards show: a score line, or the club card.
-    setBoard(info) {
-      const key = info ? [info.home, info.away, info.clock, info.quarter, info.line].join('|') : 'club';
-      if (key === boardKey) return;
-      boardKey = key;
-      boardInfo = info;
-      paintBoard();
-    },
+    // What the video boards show: a score line or the club's columns, and
+    // between them the live picture where there is one.
+    setBoard(info) { video.set(info); },
+    setFeed(texture) { video.live(texture); },
   };
 }
