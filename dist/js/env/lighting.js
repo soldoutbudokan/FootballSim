@@ -171,6 +171,8 @@ function dropShadowMap(light) {
 }
 
 const SHADOW_SIZE = 48;   // yards covered by the sun's shadow map during play
+const FIELD_UNDER_LAMPS = new THREE.Color(0.034, 0.092, 0.012);   // linear radiance of the turf under the lamps
+const LAMP_RING = 48;     // lamp clusters round the stadium's roof edge in its environment map
 const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
 const UP = new THREE.Vector3(0, 1, 0);
 const TMP_RIGHT = new THREE.Vector3(), TMP_UP = new THREE.Vector3();
@@ -322,15 +324,19 @@ export class Lighting {
   // Pre-filtered environment rendered from the sky itself (plus a ground
   // hemisphere and, at night, the four light banks) so reflections match. In
   // the stadium the stands and the roof ring close the horizon, which is what
-  // a helmet there mirrors.
+  // a helmet there mirrors. With the lamps on, the ground is the lit field,
+  // the largest bright surface in the bowl, and the stadium's roof edge is a
+  // ring of lamps: a helmet carries a string of small highlights round its
+  // crown and the green field in its lower half, and everything takes a
+  // little green light from below.
   generatedEnvironment(mode, venue = 'facility') {
     const key = venue + ':' + mode;
     if (this.generated.has(key)) return this.generated.get(key);
     const envScene = new THREE.Scene();
     envScene.add(this.sky.clone());
-    const p = presetFor(mode, venue);
-    if (venue === 'stadium') {
-      const level = mode === 'night' ? 0.16 : mode === 'sunset' ? 0.3 : 0.55;
+    const p = presetFor(mode, venue), stadium = venue === 'stadium';
+    if (stadium) {
+      const level = mode === 'night' ? 0.1 : mode === 'sunset' ? 0.3 : 0.55;
       const stands = new THREE.Mesh(
         new THREE.CylinderGeometry(78, 46, 23, 48, 1, true),
         new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.23, 0.29).multiplyScalar(level * 2), side: THREE.BackSide }));
@@ -341,20 +347,35 @@ export class Lighting {
       roof.position.y = 24;
       envScene.add(stands, roof);
     }
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(90, 32).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(p.hemisphere.ground).multiplyScalar(mode === 'night' ? 0.25 : 0.9) }),
-    );
+    // Lit turf: its albedo times the lamps' irradiance (about 3) over pi; the
+    // practice field's pools are about half as bright.
+    const lit = p.poles > 0 && mode === 'night';
+    const groundColor = lit ? FIELD_UNDER_LAMPS.clone().multiplyScalar(stadium ? 1 : 0.5) : new THREE.Color(p.hemisphere.ground).multiplyScalar(mode === 'night' ? 0.25 : 0.9);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: groundColor }));
     ground.position.y = -1.5;
     envScene.add(ground);
     if (p.poles > 0) {
       const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 14, 15) });
       for (const spot of this.spots) {
-        const panel = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), lamp);
+        const panel = new THREE.Mesh(stadium ? new THREE.PlaneGeometry(8, 3) : new THREE.PlaneGeometry(4, 2), lamp);
         const dir = spot.position.clone().sub(spot.target.position).normalize();
         panel.position.copy(dir.multiplyScalar(60));
         panel.lookAt(0, 0, 0);
         envScene.add(panel);
+      }
+      // The ring under the roof's inner edge: a lamp cluster every 7.5
+      // degrees, with dark gaps between them.
+      if (stadium) {
+        const ring = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6, 0.8), lamp, LAMP_RING);
+        const o = new THREE.Object3D();
+        for (let i = 0; i < LAMP_RING; i++) {
+          const a = (i + 0.5) / LAMP_RING * Math.PI * 2;
+          o.position.set(Math.sin(a) * 55.5, 23.4, Math.cos(a) * 55.5);
+          o.lookAt(0, 0, 0);
+          o.updateMatrix();
+          ring.setMatrixAt(i, o.matrix);
+        }
+        envScene.add(ring);
       }
     }
     const target = this.pmrem.fromScene(envScene, 0.02, 0.5, 600);
