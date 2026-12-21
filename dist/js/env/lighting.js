@@ -82,7 +82,9 @@ const STADIUM_LIGHT = {
     // from all round than on an open field.
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
     environment: { source: 'sky', intensity: 0.7 },
-    fogDensity: 0.001,
+    // Clear air: the bowl closes the horizon, so there is nothing far away
+    // to dissolve, and thicker haze would only veil the field in blue.
+    fogDensity: 0.00045,
     stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
   },
   sunset: {
