@@ -146,7 +146,7 @@ export class Environment {
     this.venue = venue;
     const stadium = venue === 'stadium';
     if (stadium && !this.stadium) {
-      this.stadium = buildStadium(this.lampLens);
+      this.stadium = buildStadium(this.lampLens, this.assetManager);
       if (this.profile) this.stadium.setQuality(this.profile);
       this.root.add(this.stadium.group);
       this.stadium.group.updateMatrixWorld(true);
