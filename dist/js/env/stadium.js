@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, sceneZ } from './common.js';
-import { applyBowlShade, bowlShaded } from './bowl.js';
+import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
 import { bakeFigure, FIGURE_POSES } from '../athletes/figures.js';
 import { CLUB, drawMark, figures, fitText, lettering, letteredTexture, whenLettered } from './club.js';
 
@@ -35,6 +35,18 @@ export const STADIUM = {
   // The roof: a ring from `outer` in to `inner` (offsets), its edge at `y`.
   canopy: { inner: 38, outer: 53, y: 42 },
 };
+
+// The grass inside the field wall, which lights the bowl from below (see
+// applyFieldBounce in bowl.js).
+const { hx: FX, hz: FZ } = STADIUM.inner;
+const LIT_FIELD = { x0: -FX, x1: FX, z0: STADIUM.centreZ - FZ, z1: STADIUM.centreZ + FZ };
+
+// The bowl's own surfaces: in the roof's shadow by day, and lit by the field.
+function lofted(material) {
+  material.onBeforeCompile = shader => { applyBowlShade(shader); applyFieldBounce(shader, LIT_FIELD); };
+  material.customProgramCacheKey = () => 'bowl-field-' + material.type;
+  return material;
+}
 
 // People who asked for reduced motion get no wave and no twirling towels.
 const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -170,6 +182,9 @@ uniform float crowdTime;
 uniform float crowdCheer;
 uniform float crowdFlash;
 uniform vec3 crowdSpill;
+// How much of the spill the upper deck loses: the lamps aim at the field, so
+// what sits behind and below them stays dim (0 by day).
+uniform float crowdFalloff;
 // The wave (how far up, where its front is round the bowl in radians), the
 // towels (0 to 1), and whether anything may swing (0 with reduced motion).
 uniform vec4 crowdLife;
@@ -437,9 +452,10 @@ const CROWD_NORMAL = /* glsl */`
 `;
 
 // The floodlights' spill (the lamps point at the field, but nobody in the
-// house sits in the dark) and, at night, the flashes of cameras.
+// house sits in the dark): under the lights the lower bowl is brightest and
+// the upper deck sinks toward the roof. And at night the flashes of cameras.
 const CROWD_EMISSIVE = /* glsl */`
-totalEmissiveRadiance += diffuseColor.rgb * crowdSpill;
+totalEmissiveRadiance += diffuseColor.rgb * crowdSpill * mix(1.0, mix(1.25, 0.32, smoothstep(4.0, 34.0, crowdWorld.y)), crowdFalloff);
 if (crowdFlash > 0.0) {
   float crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdTaken(crowdCell, vCrowdInfo.y, crowdH1, crowdHere.y);
   float crowdLens = 1.0 - smoothstep(0.05, 0.2, length(crowdF - vec2(0.5, 0.86)));
@@ -450,7 +466,7 @@ if (crowdFlash > 0.0) {
 function crowdMaterial() {
   const uniforms = {
     crowdTime: { value: 0 }, crowdCheer: { value: 0.12 }, crowdFlash: { value: 0 },
-    crowdSpill: { value: new THREE.Color(0, 0, 0) }, crowdLife: { value: new THREE.Vector4(0, 0, 0, 1) },
+    crowdSpill: { value: new THREE.Color(0, 0, 0) }, crowdFalloff: { value: 0 }, crowdLife: { value: new THREE.Vector4(0, 0, 0, 1) },
   };
   const material = new THREE.MeshStandardMaterial({ name: 'crowd', color: '#ffffff', roughness: 0.88, metalness: 0 });
   material.userData.uniforms = uniforms;
@@ -462,8 +478,9 @@ function crowdMaterial() {
     fragment = inject(fragment, '#include <normal_fragment_maps>', CROWD_NORMAL);
     shader.fragmentShader = CROWD_PARS + inject(fragment, '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + CROWD_EMISSIVE);
     applyBowlShade(shader);
+    applyFieldBounce(shader, LIT_FIELD);
   };
-  material.customProgramCacheKey = () => 'crowd-v5' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v6' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }
 
@@ -797,6 +814,91 @@ function buildChains(group) {
   return crew;
 }
 
+// --- the lamps -------------------------------------------------------------------
+
+// A lamp's face: two rows of six round LED heads in a dark panel. By day they
+// are grey glass; under the lights each head glows (the emissive map is the
+// same picture), so a gantry reads as a grid of points, not a white bar.
+function lampFace() {
+  const texture = canvasTexture(96, 32, (c, w, h) => {
+    c.fillStyle = '#16191d'; c.fillRect(0, 0, w, h);
+    for (let row = 0; row < 2; row++) for (let k = 0; k < 6; k++) {
+      const x = 8 + k * 16, y = 8 + row * 16;
+      const g = c.createRadialGradient(x - 1.5, y - 1.5, 0.5, x, y, 6.5);
+      g.addColorStop(0, '#f2f4f6'); g.addColorStop(0.75, '#b9c0c7'); g.addColorStop(1, '#4d545b');
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, 6.5, 0, Math.PI * 2); c.fill();
+    }
+  });
+  texture.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ name: 'lamp-face', map: texture, emissive: '#f4f7ff', emissiveMap: texture, emissiveIntensity: 0, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide });
+}
+
+function gantrySteel() {
+  return lofted(new THREE.MeshStandardMaterial({ color: '#25292e', roughness: 0.55, metalness: 0.6 }));
+}
+
+// The glare of the lamps, one sprite a lamp in one draw: a hot core, a halo
+// and a faint star, strongest for the lamps aimed back at the camera (their
+// beams point at it). Additive, tested against depth so the roof and the
+// boards hide what is behind them; drawn only when the lamps are on, from
+// Balanced up, where bloom spreads it. The environment map is rendered from
+// a scene of its own, so the glare is never mirrored in a helmet.
+function lampGlare(positions, aims) {
+  const texture = canvasTexture(128, 128, (c, w, h) => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'lighter';
+    const halo = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    halo.addColorStop(0, 'rgba(255,255,255,1)'); halo.addColorStop(0.08, 'rgba(240,245,255,0.75)');
+    halo.addColorStop(0.25, 'rgba(200,215,255,0.16)'); halo.addColorStop(1, 'rgba(180,200,255,0)');
+    c.fillStyle = halo; c.fillRect(0, 0, w, h);
+    for (const angle of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]) {
+      const long = angle % (Math.PI / 2) === 0 ? 0.5 : 0.3;
+      c.save(); c.translate(w / 2, h / 2); c.rotate(angle);
+      const ray = c.createLinearGradient(-w * long, 0, w * long, 0);
+      ray.addColorStop(0, 'rgba(210,225,255,0)'); ray.addColorStop(0.5, 'rgba(230,238,255,0.4)'); ray.addColorStop(1, 'rgba(210,225,255,0)');
+      c.fillStyle = ray; c.fillRect(-w * long, -0.8, 2 * w * long, 1.6);
+      c.restore();
+    }
+  }, { srgb: false });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('aim', new THREE.Float32BufferAttribute(aims, 3));
+  geometry.computeBoundingSphere();
+  const uniforms = { glareMap: { value: texture }, glareStrength: { value: 0 }, glareViewport: { value: 720 } };
+  const material = new THREE.ShaderMaterial({
+    name: 'lamp-glare', uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */`
+      attribute vec3 aim;
+      uniform float glareStrength;
+      uniform float glareViewport;
+      varying float vGlare;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float facing = max(0.0, dot(aim, normalize(cameraPosition - position)));
+        vGlare = glareStrength * (0.12 + 0.88 * pow(facing, 4.0));
+        gl_Position = projectionMatrix * mv;
+        // A yard and a half across, three facing the camera.
+        gl_PointSize = (1.5 + 1.6 * facing * facing) * projectionMatrix[1][1] * 0.5 * glareViewport / -mv.z;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D glareMap;
+      varying float vGlare;
+      void main() {
+        gl_FragColor = vec4(texture2D(glareMap, gl_PointCoord).rgb * vec3(1.0, 0.98, 0.94) * vGlare, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.name = 'stadium:glare';
+  points.matrixAutoUpdate = false;
+  points.renderOrder = 2;
+  const viewport = new THREE.Vector4();
+  points.onBeforeRender = renderer => { uniforms.glareViewport.value = renderer.getCurrentViewport(viewport).w; };
+  points.visible = false;
+  return points;
+}
+
 // --- the whole -------------------------------------------------------------------
 
 // `lens`: the lamp-lens material of the light poles (its glow follows the
@@ -814,8 +916,8 @@ export function buildStadium(lens) {
   group.add(stands.mesh(crowd, 'stadium:stands'));
 
   // Concrete: ledges, walkways, risers, the slab under the upper deck and the wall behind it.
-  const concrete = bowlShaded(new THREE.MeshStandardMaterial({ color: '#7f8387', roughness: 0.9, metalness: 0 }));
-  const dark = bowlShaded(new THREE.MeshStandardMaterial({ color: '#2b2f34', roughness: 0.9, metalness: 0 }));
+  const concrete = lofted(new THREE.MeshStandardMaterial({ color: '#7f8387', roughness: 0.9, metalness: 0 }));
+  const dark = lofted(new THREE.MeshStandardMaterial({ color: '#2b2f34', roughness: 0.9, metalness: 0 }));
   const [e0, e1, e2, e3] = B.map(end);
   const structure = new Loft(samples)
     .profile([[0, S.wall], [B[0].d, S.wall], [B[0].d, B[0].y]])
@@ -827,7 +929,7 @@ export function buildStadium(lens) {
   group.add(new Loft(samples).profile([e3, [e3[0], S.canopy.y - 0.4]]).mesh(dark, 'stadium:back'));
 
   // The field wall, the suites and the ribbon board.
-  const wall = bowlShaded(new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.75, metalness: 0 }));
+  const wall = lofted(new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.75, metalness: 0 }));
   group.add(new Loft(samples).strip([0, 0], [0, S.wall], { uScale: 32, v0: 0, v1: 1, dRef: 0 }).mesh(wall, 'stadium:wall'));
   // Smooth enough that a lamp bank or the low sun shows in the glass as a
   // glint; any rougher and each one spreads into a patch of glow.
@@ -844,24 +946,41 @@ export function buildStadium(lens) {
 
   // The roof: its underside and the edge that faces the field.
   const C = S.canopy;
-  const roof = bowlShaded(new THREE.MeshStandardMaterial({ map: canopyTexture(), roughness: 0.8, metalness: 0.1 }));
-  group.add(new Loft(samples).strip([C.outer, C.y - 0.8], [C.inner, C.y], { uScale: 12, v0: 0, v1: 1.25 }).mesh(roof, 'stadium:roof'));
-  const trim = bowlShaded(new THREE.MeshStandardMaterial({ color: '#e7e9ec', roughness: 0.6, metalness: 0.2 }));
+  const roof = lofted(new THREE.MeshStandardMaterial({ map: canopyTexture(), roughness: 0.8, metalness: 0.1 }));
+  // In three strips across, so the field's glow on it fades toward the back.
+  const span = [0, 1, 2, 3].map(k => [C.outer + (C.inner - C.outer) * k / 3, C.y - 0.8 + 0.8 * k / 3]);
+  group.add(new Loft(samples).profile(span, { uScale: 12, vScale: 12, dRef: (C.inner + C.outer) / 2 }).mesh(roof, 'stadium:roof'));
+  const trim = lofted(new THREE.MeshStandardMaterial({ color: '#e7e9ec', roughness: 0.6, metalness: 0.2 }));
   group.add(new Loft(samples).strip([C.inner, C.y], [C.inner, C.y + 1.1]).mesh(trim, 'stadium:roof-edge'));
 
-  // Lamps under the roof's edge, a cluster every few yards all the way round.
-  const lamps = new StaticBatch('stadium:lamps');
+  // Lamps under the roof's edge, a gantry every few yards all the way round:
+  // a dark housing, and a face of LED heads turned down at the field.
+  const lamps = new StaticBatch('stadium:lamps'), leds = lampFace(), housing = gantrySteel(), at = [], aims = [];
+  const unitFace = new THREE.PlaneGeometry(1, 1), basis = new THREE.Matrix4(), along = new THREE.Vector3(), up = new THREE.Vector3(), aim = new THREE.Vector3();
   for (let i = 0; i < samples.length - 1; i++) {
     const a = samples[i], b = samples[i + 1];
     if (a.seg !== b.seg) continue;
     const ax = a.x + a.nx * (C.inner + 0.5), az = a.z + a.nz * (C.inner + 0.5), bx = b.x + b.nx * (C.inner + 0.5), bz = b.z + b.nz * (C.inner + 0.5);
     const length = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(length / 7)), yaw = Math.atan2(-(bz - az), bx - ax);
+    const w = Math.min(3.4, length / n * 0.6);
     for (let k = 0; k < n; k++) {
-      const t = (k + 0.5) / n;
-      lamps.box(lens, ax + (bx - ax) * t, C.y - 0.45, az + (bz - az) * t, Math.min(3.4, length / n * 0.6), 0.5, 0.8, yaw);
+      const t = (k + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = C.y - 0.5;
+      lamps.box(housing, x, y, z, w + 0.24, 0.7, 0.8, yaw);
+      // Aimed at a point on the field in front, as the real ones are; the
+      // rows of heads run along the roof edge.
+      aim.set(x * 0.25 - x, -y, THREE.MathUtils.clamp(z, -112, -8) - z).normalize();
+      up.crossVectors(aim, along.set(bx - ax, 0, bz - az)).normalize();
+      if (up.y < 0) up.negate();
+      along.crossVectors(up, aim);
+      basis.makeBasis(along, up, aim).scale(new THREE.Vector3(w, w / 3, 1)).setPosition(x + aim.x * 0.42, y + aim.y * 0.42, z + aim.z * 0.42);
+      lamps.add(leds, unitFace, basis);
+      at.push(x + aim.x * 0.5, y + aim.y * 0.5, z + aim.z * 0.5);
+      aims.push(aim.x, aim.y, aim.z);
     }
   }
   lamps.build(group, { castShadow: false, receiveShadow: false });
+  const glare = lampGlare(at, aims);
+  group.add(glare);
 
   // Video boards hung from the roof at both ends.
   const boards = [];
@@ -900,7 +1019,7 @@ export function buildStadium(lens) {
   }
 
   group.updateMatrixWorld(true);
-  let cheer = 0.12, party = 0, boardKey = 'club', boardInfo = null;
+  let cheer = 0.12, party = 0, boardKey = 'club', boardInfo = null, glareTier = true;
   // The wave: where its front is (radians round the bowl), how far up the
   // house is for it, how long the house has been idle, and laps left.
   const wave = { front: 0, up: 0, idle: 0, laps: 0 };
@@ -916,21 +1035,32 @@ export function buildStadium(lens) {
     ribbonMap.needsUpdate = true;
   };
   return {
-    group, heads, crowd, ribbon, screen, suites,
+    group, heads, crowd, ribbon, screen, suites, glare,
     // How far the house is out of its seats, 0 to 1.
     get cheer() { return cheer; },
 
-    // Performance draws one row of people and the row behind it averaged.
+    // Performance draws one row of people and the row behind it averaged,
+    // and no glare round the lamps (there is no bloom to spread it).
     setQuality(profile) {
+      glareTier = !!profile.post?.bloom;
+      glare.visible = glareTier && lens.emissiveIntensity > 0;
       const lite = (profile.props ?? 1) < 1;
       if (lite === (crowd.defines?.CROWD_LITE !== undefined)) return;
       crowd.defines = lite ? { CROWD_LITE: '' } : {};
       crowd.needsUpdate = true;
     },
 
-    // Per lighting preset: the lamps' spill on the crowd, camera flashes, how bright the signs are.
-    setLighting({ spill = '#000000', flashes = 0, signs = 1, suites: rooms = 0.25 }) {
+    // Per lighting preset: the lamps' spill on the crowd (and how much of it
+    // the upper deck loses), camera flashes, how bright the signs are, and the
+    // light the grass throws back up at the bowl.
+    setLighting({ spill = '#000000', falloff = 0, flashes = 0, signs = 1, suites: rooms = 0.25, field = '#000000' }) {
       crowd.userData.uniforms.crowdSpill.value.set(spill);
+      crowd.userData.uniforms.crowdFalloff.value = falloff;
+      FIELD_GLOW.bowlField.value.set(field);
+      // The lamps' own glow follows the lens of the light poles.
+      leds.emissiveIntensity = lens.emissiveIntensity * 1.6;
+      glare.material.uniforms.glareStrength.value = lens.emissiveIntensity / 9 * 1.5;
+      glare.visible = glareTier && lens.emissiveIntensity > 0;
       this.flashes = flashes;
       ribbon.emissiveIntensity = screen.emissiveIntensity = signs;
       suites.emissiveIntensity = rooms;

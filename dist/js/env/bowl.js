@@ -67,3 +67,42 @@ export function setBowlSun(direction, on, bounce = 0.12) {
   BOWL.bowlOn.value = on ? 1 : 0;
   BOWL.bowlBounce.value = bounce;
 }
+
+// The lit field's light on the bowl itself. The grass under the lamps (or
+// the sun) is a bright rectangle that the roof's underside, the walls and
+// the stands all face: each vertex takes the share of its view that the
+// rectangle fills, weighted by how squarely it faces it (the form factor of
+// a polygon, Lambert's closed form: an angle per edge), and the fragment
+// adds that share of the grass's light. So the soffit over the field picks
+// up a soft green-white glow that fades toward the back of the roof, and
+// what faces away from the field gets none. `bowlField` is the light the
+// grass gives off, set per lighting preset. Per vertex: no texture, no pass.
+export const FIELD_GLOW = { bowlField: { value: new THREE.Color(0, 0, 0) } };
+
+const FIELD_VERTEX = /* glsl */`
+// One edge of the rectangle seen from the vertex, a to b (unit vectors).
+float bowlFieldEdge(vec3 a, vec3 b, vec3 n) {
+  vec3 c = cross(a, b);
+  return acos(clamp(dot(a, b), -1.0, 1.0)) * dot(n, c) / max(length(c), 1e-6);
+}
+`;
+
+// For use inside a material's own onBeforeCompile, after applyBowlShade.
+// `field`: the lit rectangle on the ground, { x0, x1, z0, z1 }.
+export function applyFieldBounce(shader, { x0, x1, z0, z1 }) {
+  const corner = (x, z) => `normalize(vec3(${x.toFixed(2)}, 0.0, ${z.toFixed(2)}) - bowlP)`;
+  Object.assign(shader.uniforms, FIELD_GLOW);
+  shader.vertexShader = 'varying float vBowlField;\n' + FIELD_VERTEX + replaceOrThrow(shader.vertexShader, '#include <worldpos_vertex>', `#include <worldpos_vertex>
+  {
+    vec3 bowlP = (modelMatrix * vec4(transformed, 1.0)).xyz, bowlN = normalize(mat3(modelMatrix) * objectNormal);
+    vec3 a = ${corner(x0, z0)}, b = ${corner(x1, z0)}, c = ${corner(x1, z1)}, d = ${corner(x0, z1)};
+    vBowlField = max(0.0, (bowlFieldEdge(a, b, bowlN) + bowlFieldEdge(b, c, bowlN) + bowlFieldEdge(c, d, bowlN) + bowlFieldEdge(d, a, bowlN)) * 0.1591549);
+  }`);
+  shader.fragmentShader = 'uniform vec3 bowlField;\nvarying float vBowlField;\n' + replaceOrThrow(shader.fragmentShader, '#include <emissivemap_fragment>',
+    '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * bowlField * vBowlField;');
+}
+
+function replaceOrThrow(source, search, replacement) {
+  if (!source.includes(search)) throw new Error('Bowl shader chunk not found: ' + search);
+  return source.replace(search, replacement);
+}

@@ -80,13 +80,13 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
     environment: { source: 'sky', intensity: 0.7 },
     fogDensity: 0.001,
-    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15 },
+    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#262c20' },
   },
   sunset: {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
     environment: { source: 'sky', intensity: 0.85 },
     exposure: 1.05, poles: 7500, lamps: 1, turfReflection: 0.7,
-    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05 },
+    stadium: { spill: '#9aa0ad', flashes: 0.35, signs: 1.25, suites: 0.5, bounce: 0.05, falloff: 0.6, field: '#4a5040' },
   },
   night: {
     exposure: 1.2, poles: 15000, turfReflection: 0.45,
@@ -94,7 +94,7 @@ const STADIUM_LIGHT = {
     fog: '#263244', fogDensity: 0.0014,
     // Under a full ring of lamps the grass is a rich green, not moonlit.
     grade: { ...PRESETS.night.grade, saturation: 1.05, vibrance: 0.3 },
-    stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9 },
+    stadium: { spill: '#c4cde0', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
   },
 };
 export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));
