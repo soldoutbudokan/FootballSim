@@ -550,6 +550,38 @@ function canopyTexture() {
   return texture;
 }
 
+// The roof's leading edge is a truss: between its chords, a lattice of
+// verticals and diagonals (a W every four yards), cut out of the sky.
+function latticeTexture() {
+  const texture = canvasTexture(128, 88, (c, w, h) => {
+    c.clearRect(0, 0, w, h);
+    c.strokeStyle = '#ffffff'; c.lineCap = 'square';
+    c.lineWidth = 9; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, h); c.moveTo(w, 0); c.lineTo(w, h); c.moveTo(w / 2, 0); c.lineTo(w / 2, h); c.stroke();
+    c.lineWidth = 7; c.beginPath(); c.moveTo(0, h); c.lineTo(w / 2, 0); c.lineTo(w, h); c.stroke();
+  });
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+// The top of the back wall is open, as a concourse is: a parapet behind the
+// last row, a rail, and columns every eight yards up to a beam under the
+// roof, with the sky between them.
+function colonnadeTexture() {
+  const texture = canvasTexture(256, 64, (c, w, h) => {
+    c.clearRect(0, 0, w, h);
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, h - 11, w, 11);
+    c.fillRect(0, h * 0.62, w, 2);
+    c.fillRect(0, 0, w, 5);
+    c.fillRect(0, 0, 40, h);
+    c.fillStyle = '#c8ccd1'; c.fillRect(34, 0, 6, h);
+  });
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 // The suite level's glass: dark, with the rooms' ceiling lights showing
 // through it bay by bay. One repeat is 24 yd.
 function suiteTexture() {
@@ -816,6 +848,8 @@ function buildChains(group) {
 
 // --- the lamps -------------------------------------------------------------------
 
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+
 // A lamp's face: two rows of six round LED heads in a dark panel. By day they
 // are grey glass; under the lights each head glows (the emissive map is the
 // same picture), so a gantry reads as a grid of points, not a white bar.
@@ -907,6 +941,8 @@ function lampGlare(positions, aims) {
 export function buildStadium(lens) {
   const group = new THREE.Group();
   group.name = 'stadium';
+  // The cut-outs of the roof (its truss and the colonnade): alpha to coverage from High up.
+  const cutouts = [];
   const samples = ringSamples(), S = STADIUM, B = S.bands;
   const end = b => [b.d + b.rows * ROW, b.y + b.rows * ROW * b.slope];
 
@@ -926,7 +962,9 @@ export function buildStadium(lens) {
     .profile([[22.6, 18.9], [B[2].d, 18.9]])
     .profile([e2, [B[3].d, e2[1]], [B[3].d, B[3].y]]);
   group.add(structure.mesh(concrete, 'stadium:concrete'));
-  group.add(new Loft(samples).profile([e3, [e3[0], S.canopy.y - 0.4]]).mesh(dark, 'stadium:back'));
+  // Above the top row, a colonnade with the sky between its columns.
+  const colonnade = lofted(new THREE.MeshStandardMaterial({ color: '#3a3f45', map: colonnadeTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }));
+  group.add(new Loft(samples).strip(e3, [e3[0], S.canopy.y - 0.4], { uScale: 8, dRef: e3[0] }).mesh(colonnade, 'stadium:back'));
 
   // The field wall, the suites and the ribbon board.
   const wall = lofted(new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.75, metalness: 0 }));
@@ -950,8 +988,45 @@ export function buildStadium(lens) {
   // In three strips across, so the field's glow on it fades toward the back.
   const span = [0, 1, 2, 3].map(k => [C.outer + (C.inner - C.outer) * k / 3, C.y - 0.8 + 0.8 * k / 3]);
   group.add(new Loft(samples).profile(span, { uScale: 12, vScale: 12, dRef: (C.inner + C.outer) / 2 }).mesh(roof, 'stadium:roof'));
-  const trim = lofted(new THREE.MeshStandardMaterial({ color: '#e7e9ec', roughness: 0.6, metalness: 0.2 }));
-  group.add(new Loft(samples).strip([C.inner, C.y], [C.inner, C.y + 1.1]).mesh(trim, 'stadium:roof-edge'));
+  // The leading edge: a truss three and a half yards deep and a yard and a
+  // half thick above the roof's edge, its two chords solid and its webs a
+  // lattice the sky shows through. The lamps hang under the bottom chord.
+  const trim = lofted(new THREE.MeshStandardMaterial({ color: '#dfe2e6', roughness: 0.55, metalness: 0.3 }));
+  const T = { inner: C.inner, outer: C.inner + 1.5, y0: C.y, y1: C.y + 3.5, chord: 0.4 };
+  const box = (y0, y1) => [[T.inner, y0], [T.inner, y1], [T.outer, y1], [T.outer, y0], [T.inner, y0]];
+  const chords = new Loft(samples);
+  for (const [y0, y1] of [[T.y0, T.y0 + T.chord], [T.y1 - T.chord, T.y1]]) {
+    const ring = box(y0, y1);
+    for (let i = 0; i < 4; i++) chords.strip(ring[i], ring[i + 1]);
+  }
+  group.add(chords.mesh(trim, 'stadium:roof-edge'));
+  const web = lofted(new THREE.MeshStandardMaterial({ color: '#d4d8dc', map: latticeTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.3 }));
+  const webs = new Loft(samples);
+  for (const d of [T.inner, T.outer]) webs.strip([d, T.y0 + T.chord], [d, T.y1 - T.chord], { uScale: 4, dRef: d });
+  group.add(webs.mesh(web, 'stadium:truss'));
+  cutouts.push(colonnade, web);
+
+  // Under the roof, a rafter every eight yards from the edge to the back, and
+  // a catwalk along the middle with its toe plate and rail.
+  const steelwork = lofted(new THREE.MeshStandardMaterial({ color: '#8b9299', roughness: 0.6, metalness: 0.4 })), rafters = new StaticBatch('stadium:rafters');
+  const fall = 0.8 / (C.outer - C.inner), near = C.inner + 1.6, far = C.outer - 0.2, mid = (near + far) / 2;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const a = samples[i], b = samples[i + 1];
+    if (a.seg !== b.seg) continue;
+    const ax = a.x + a.nx * mid, az = a.z + a.nz * mid, bx = b.x + b.nx * mid, bz = b.z + b.nz * mid;
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 8));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
+      rafters.place(steelwork, UNIT_BOX, ax + (bx - ax) * t, C.y - fall * (mid - C.inner) - 0.6, az + (bz - az) * t, { yaw: Math.atan2(nx, nz), pitch: fall, scale: [0.18, 1.2, far - near] });
+    }
+  }
+  rafters.build(group, { castShadow: false, receiveShadow: false });
+  const walk = 45, floor = C.y - fall * (walk - C.inner) - 1.7;
+  group.add(new Loft(samples)
+    .strip([walk + 1.3, floor], [walk, floor], { dRef: walk })
+    .strip([walk, floor], [walk, floor + 0.2], { dRef: walk })
+    .strip([walk, floor + 1.0], [walk, floor + 1.1], { dRef: walk })
+    .mesh(steelwork, 'stadium:catwalk'));
 
   // Lamps under the roof's edge, a gantry every few yards all the way round:
   // a dark housing, and a face of LED heads turned down at the field.
@@ -1043,6 +1118,10 @@ export function buildStadium(lens) {
     // and no glare round the lamps (there is no bloom to spread it).
     setQuality(profile) {
       glareTier = !!profile.post?.bloom;
+      // The truss and the colonnade are cut out like the trees' leaves: alpha
+      // to coverage from High up, a plain alpha test below.
+      const full = (profile.props ?? 1) >= 2;
+      for (const m of cutouts) if (m.alphaToCoverage !== full) { m.alphaToCoverage = full; m.needsUpdate = true; }
       glare.visible = glareTier && lens.emissiveIntensity > 0;
       const lite = (profile.props ?? 1) < 1;
       if (lite === (crowd.defines?.CROWD_LITE !== undefined)) return;

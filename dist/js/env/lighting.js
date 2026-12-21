@@ -80,7 +80,7 @@ const STADIUM_LIGHT = {
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
     environment: { source: 'sky', intensity: 0.7 },
     fogDensity: 0.001,
-    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#262c20' },
+    stadium: { spill: '#8e96a6', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
   sunset: {
     hemisphere: { sky: '#959ac0', ground: '#4a4034', intensity: 0.8 },
