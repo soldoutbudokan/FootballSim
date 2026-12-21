@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { ContactShadows, FIELD, noiseTexture, sceneZ } from './env/common.js';
+import { ContactShadows, FIELD, sceneZ } from './env/common.js';
 import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality, setTurfVenue } from './env/field.js';
 import { buildFence, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
@@ -116,7 +116,6 @@ export class Environment {
       grass: tiled('./assets/grasslight-big.jpg', true),
       dirt: tiled('./assets/sparse_grass_diff_1k.jpg', true),
       normal: tiled('./assets/sparse_grass_nor_gl_1k.jpg', false),
-      noise: noiseTexture(256, 1907, 8, 5),
     };
   }
 

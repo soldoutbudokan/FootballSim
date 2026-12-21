@@ -132,6 +132,46 @@ export function noiseTexture(size, seed, period = 8, octaves = 5) {
   return texture;
 }
 
+// Several of those noises in the channels of one tile, so a shader gets them
+// all from one fetch: `layers` is one { seed, period, octaves } per channel
+// (two make an RG texture, three or four RGBA). A layer is the same noise
+// noiseTexture() makes from those numbers, computed with flat loops.
+export function noiseChannels(size, layers) {
+  const stride = layers.length === 2 ? 2 : 4;
+  const data = new Uint8Array(size * size * stride).fill(255);
+  const values = new Float32Array(size * size);
+  const cell0 = new Int32Array(size), cell1 = new Int32Array(size), weight = new Float32Array(size);
+  layers.forEach(({ seed, period, octaves }, channel) => {
+    const random = makeRandom(seed);
+    values.fill(0);
+    for (let o = 0, amp = 0.5; o < octaves; o++, amp *= 0.5) {
+      const p = period << o, lattice = new Float32Array(p * p);
+      for (let i = 0; i < lattice.length; i++) lattice[i] = random();
+      for (let i = 0; i < size; i++) {
+        const f = i / size * p, fi = Math.floor(f), t = f - fi;
+        cell0[i] = fi % p; cell1[i] = (fi + 1) % p; weight[i] = t * t * (3 - 2 * t);
+      }
+      for (let y = 0; y < size; y++) {
+        const r0 = cell0[y] * p, r1 = cell1[y] * p, sy = weight[y];
+        for (let x = 0; x < size; x++) {
+          const a = lattice[r0 + cell0[x]], b = lattice[r0 + cell1[x]], c = lattice[r1 + cell0[x]], d = lattice[r1 + cell1[x]], sx = weight[x];
+          values[y * size + x] += amp * (a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy);
+        }
+      }
+    }
+    let lo = Infinity, hi = -Infinity;
+    for (const v of values) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (let i = 0; i < values.length; i++) data[i * stride + channel] = Math.round((values[i] - lo) / (hi - lo) * 255);
+  });
+  const texture = new THREE.DataTexture(data, size, size, stride === 2 ? THREE.RGFormat : THREE.RGBAFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // ---------------------------------------------------------------------------
 // Static geometry batching
 

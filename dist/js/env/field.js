@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ } from './common.js';
+import { FIELD, StaticBatch, canvasTexture, makeFbm, noiseChannels, sceneZ } from './common.js';
 import { applyBowlShade, bowlShaded } from './bowl.js';
 import { CLUB, drawMark, fitText, lettering, letteredTexture } from './club.js';
 
@@ -137,6 +137,7 @@ uniform sampler2D turfGrass;
 uniform sampler2D turfDirt;
 uniform sampler2D turfWear;
 uniform sampler2D turfNoise;
+uniform sampler2D turfSpray;
 uniform sampler2D turfNumbers;
 uniform sampler2D turfNormal;
 uniform vec3 turfMean;
@@ -260,15 +261,13 @@ vec3 grassTex = g1;
 vec3 variation = clamp(grassTex / turfMean, vec3(0.25), vec3(2.5));
 float detail = luma(grassTex) / luma(turfMean);
 variation = mix(vec3(1.0), mix(vec3(detail), variation, 0.25), 0.7);
-float broad = texture2D(turfNoise, wp / 37.0).r;
-float mottled = texture2D(turfNoise, wp / 11.0 + 0.5).r;
-#ifdef TURF_HQ
-// Clumps a yard or two across: no lawn is one colour, and this is what still
-// reads from the high cameras once the blade detail has averaged away.
-float clumps = texture2D(turfNoise, mat2(0.6, -0.8, 0.8, 0.6) * wp / 3.7 + 0.21).r;
-#else
-float clumps = mottled;
-#endif
+// Three noises from one fetch of a tile 37 yd across, turned off the field's
+// axes: broad patches (r), mottling about a yard and a half across (g) and
+// clumps half a yard across (b). No lawn is one colour, and the clumps are
+// what still reads from the high cameras once the blade detail has averaged
+// away.
+vec4 turfVary = texture2D(turfNoise, mat2(0.6, -0.8, 0.8, 0.6) * wp / 37.0 + 0.21);
+float broad = turfVary.r, mottled = turfVary.g, clumps = turfVary.b;
 
 // Mow stripes: 5 yd bands between the goal lines, cross-cut in the end zones.
 // The mower lays the blades over, away from itself, so neighbouring bands lean
@@ -319,7 +318,7 @@ grass = mix(grass, dirt, smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearS
 float nearPaint = 1.0 - smoothstep(0.006, 0.03, turfFoot);
 #ifdef TURF_HQ
 vec2 wpDx = dFdx(wp), wpDy = dFdy(wp), spray = vec2(0.0);
-if (nearPaint > 0.0) spray = (vec2(textureGrad(turfNoise, wp * 0.9, wpDx * 0.9, wpDy * 0.9).r, textureGrad(turfNoise, wp.yx * 1.1 + 0.43, wpDx.yx * 1.1, wpDy.yx * 1.1).r) - 0.5) * 0.05 * nearPaint;
+if (nearPaint > 0.0) spray = (textureGrad(turfSpray, wp / 1.6, wpDx / 1.6, wpDy / 1.6).rg - 0.5) * 0.05 * nearPaint;
 float paint = fieldPaint(fp + spray, wfw) * step(0.001, onField);
 #else
 float paint = fieldPaint(fp, wfw) * step(0.001, onField);
@@ -360,7 +359,10 @@ export function createTurfMaterial(textures) {
     turfGrass: { value: textures.grass },
     turfDirt: { value: textures.dirt },
     turfWear: { value: wearTexture() },
-    turfNoise: { value: textures.noise },
+    // The turf's own noise: broad, mottled and clumps in one tile 37 yd
+    // across, and the two offsets of the paint's ragged edge in another.
+    turfNoise: { value: noiseChannels(512, [{ seed: 1907, period: 8, octaves: 5 }, { seed: 1931, period: 27, octaves: 4 }, { seed: 1949, period: 80, octaves: 3 }]) },
+    turfSpray: { value: noiseChannels(256, [{ seed: 1973, period: 12, octaves: 4 }, { seed: 1979, period: 12, octaves: 4 }]) },
     turfNumbers: { value: numberAtlas() },
     turfNormal: { value: textures.normal },
     // Mean linear colour of the lawn photograph (used to normalise it).
@@ -407,7 +409,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v5-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v6-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 
