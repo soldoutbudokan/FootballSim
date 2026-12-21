@@ -92,6 +92,7 @@ export class Athletes {
     // Small parts (towels, tape, belts, chin straps) are skipped on the lowest tier.
     this.squad.setDetail(profile.detail !== false);
     this.squad.setFabric(profile.detail !== false);
+    this.squad.setShadows(profile.shadow !== 0);
     this.markers.setQuality(profile);
     this.lodDistance = LOD_DISTANCE[profile.id] ?? Infinity;
     this.lodBand = LOD_HYSTERESIS[profile.id] ?? 2;

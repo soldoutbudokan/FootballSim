@@ -81,8 +81,42 @@ export class Squad {
       this.meshes[key] = mesh;
       this.group.add(mesh);
     }
+    // Shadows are cast from the reduced level, whatever level a man is drawn
+    // at: under the shadow map's blur the mitten hands and coarser limbs cast
+    // the same shadow, at a fifth of the triangles and skinned vertices per
+    // shadow-casting light. A caster per reduced mesh shares its buffers (no
+    // new GPU memory) and draws every athlete on the field in the shadow
+    // pass; in the main pass it draws nothing (its range is moved past the
+    // end of the index while it renders). The reduced lofts lie just inside
+    // the full surface, well within the lights' normal bias, so the full and
+    // close-up bodies do not shadow themselves with acne.
+    this.casters = [];
+    if (this.meshes.bodyLow) {
+      for (const key of ['bodyLow', 'helmetLow']) {
+        const low = this.meshes[key], source = low.geometry, g = new THREE.BufferGeometry();
+        for (const name in source.attributes) g.setAttribute(name, source.attributes[name]);
+        g.setIndex(source.index);
+        g.userData.ranges = source.userData.ranges;
+        g.boundingSphere = source.boundingSphere;
+        const caster = new THREE.Mesh(g, [low.material[0]]);
+        caster.name = low.name.replace('lod1', 'shadow');
+        caster.frustumCulled = false; caster.matrixAutoUpdate = false;
+        caster.castShadow = true; caster.receiveShadow = true;
+        caster.customDepthMaterial = low.customDepthMaterial; caster.customDistanceMaterial = low.customDistanceMaterial;
+        caster.onBeforeRender = () => { g.drawRange.start = Infinity; };
+        caster.onAfterRender = () => { g.drawRange.start = 0; };
+        this.casters.push(caster);
+        this.group.add(caster);
+      }
+      for (const mesh of Object.values(this.meshes)) mesh.castShadow = false;
+    }
     this.builders = null;
     this.updateGroups();
+  }
+
+  // Shadow casting on or off (a tier without shadow maps skips the casters).
+  setShadows(on) {
+    for (const caster of this.casters) caster.visible = on;
   }
 
   setDetail(visible) {
@@ -133,6 +167,18 @@ export class Squad {
       if (this.detail && level === 0) for (let i = 0; i < this.count; i++) if (ranges[i] && here(i)) push(ranges[i].detail);
       for (const [start, count] of runs) g.addGroup(start, count, 0);
     }
+    // The shadow casters: everybody on the field, at the reduced level.
+    for (const caster of this.casters) {
+      const g = caster.geometry, ranges = g.userData.ranges;
+      g.clearGroups();
+      let run = null;
+      for (let i = 0; i < this.count; i++) {
+        if (!ranges[i] || this.levels[i] === HIDDEN || !ranges[i].base[1]) continue;
+        const [start, count] = ranges[i].base;
+        if (run && run.start + run.count === start) run.count += count;
+        else { g.addGroup(start, count, 0); run = g.groups[g.groups.length - 1]; }
+      }
+    }
     for (const [i, mesh] of this.hero) mesh.visible = this.levels[i] === HERO;
   }
 
@@ -142,7 +188,8 @@ export class Squad {
   addHero(index, geometry) {
     const body = this.meshes.body, mesh = new THREE.Mesh(geometry, body.material[0]);
     mesh.name = 'athletes:hero';
-    mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+    // His shadow comes from the reduced caster like everybody's.
+    mesh.frustumCulled = false; mesh.castShadow = !this.casters.length; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
     mesh.customDepthMaterial = body.customDepthMaterial; mesh.customDistanceMaterial = body.customDistanceMaterial;
     mesh.visible = false;
     this.group.add(mesh);
