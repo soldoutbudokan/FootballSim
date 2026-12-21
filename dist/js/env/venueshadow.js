@@ -19,7 +19,7 @@ const AREA = { x0: -150, x1: 190, z0: sceneZ(204), z1: sceneZ(-112), y0: -1, y1:
 // The lowest sun the shadows are baked from (see setSun).
 const MIN_ELEVATION = THREE.MathUtils.degToRad(16);
 // Map size and soft taps per tier (props level 0..3).
-const TIERS = [{ size: 1024, soft: 0 }, { size: 2048, soft: 0 }, { size: 2048, soft: 0.7 }, { size: 2048, soft: 0.7 }];
+const TIERS = [{ size: 1024, soft: 0 }, { size: 2048, soft: 0 }, { size: 4096, soft: 1.1 }, { size: 4096, soft: 1.1 }];
 
 // A depth map read with hardware compares.
 function depthTarget(size) {

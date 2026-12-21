@@ -39,7 +39,7 @@ export const PRESETS = {
       haze: 1.2, gain: 7.5, clouds: ['day', 1], cloudSun: ['#fff6e8', 1.2], cloudSky: ['#aebfd8', 0.66], cloudFar: 0.042,
       hazeHeight: 0.035, night: false,
     },
-    leaves: ['#b9d2f2', 1.5], air: { sun: 0.00035 },
+    leaves: ['#b9d2f2', 1.5], air: { sun: 0.00018 },
     poles: 0, windows: 0.45, lamps: 0,
   },
   sunset: {
