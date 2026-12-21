@@ -529,7 +529,7 @@ export function setTurfQuality(material, high) {
   material.needsUpdate = true;
 }
 
-function replaceOnce(source, search, replacement) {
+export function replaceOnce(source, search, replacement) {
   if (!source.includes(search)) throw new Error('Shader chunk not found: ' + search);
   return source.replace(search, replacement);
 }

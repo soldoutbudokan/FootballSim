@@ -216,7 +216,7 @@ export class Environment {
 
     if (this.grass.enabled) {
       this.grass.mesh.visible = grass;
-      this.grass.update(dt, focus || target, wind);
+      this.grass.update(dt, focus || target, wind, camera, this.renderer.domElement.height);
     }
     if (this.profile?.detail !== false) this.animateRibbons(wind);
   }
