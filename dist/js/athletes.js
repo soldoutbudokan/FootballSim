@@ -9,6 +9,7 @@ import { Football } from './athletes/ball.js';
 import { Markers } from './athletes/markers.js';
 import { tackleContext, inferTackle, contactThreats, recentMiss } from './athletes/tackle.js';
 import { handoffMesh } from './athletes/ballskills.js';
+import { Wear } from './athletes/wear.js';
 
 // Everything that moves: the athletes, the ball, the control indicator and
 // the contact shadows. Scene units are yards; simulation +z maps to scene -z.
@@ -19,7 +20,7 @@ import { handoffMesh } from './athletes/ballskills.js';
 // Interface (plan section 3.5):
 //   new Athletes(scene, players, {camera})  players = the squad (id, team, role, number, speed)
 //   setQuality(profile)
-//   update(state, dt, {menu}) -> the controlled player's snapshot
+//   update(state, dt, {menu, replay}) -> the controlled player's snapshot
 // update() poses every rig, the ball, the indicator and the shadows, and leaves
 // their world matrices and instance buffers ready for renderer.render().
 // Distance from the camera (yards) beyond which an athlete is drawn with the
@@ -81,6 +82,7 @@ export class Athletes {
     this.ball = new Football(this.group, this.materials);
     this.markers = new Markers(this.group, players.length);
     this.qbId = players.find(p => p.role === 'qb')?.id ?? 'QB';
+    this.wear = new Wear(this.squad, this.rigList, players, this.qbId);
     this.lastClock = null;
     this.time = 0;
     this.byId = new Map();
@@ -160,7 +162,7 @@ export class Athletes {
     }
   }
 
-  update(state, dt, { menu = false } = {}) {
+  update(state, dt, { menu = false, replay = false } = {}) {
     const ctx = this.frameContext(state, dt, menu);
     const eye = this.camera?.position;
     for (const p of state.players) {
@@ -170,6 +172,11 @@ export class Athletes {
       if (eye) anim.rig.setFingers(Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) < (anim.rig.fingersOn ? 26 : 22));
       anim.rig.apply(anim.update(p, ctx), p.x, p.z, anim.yaw);
     }
+    // Stains build up in live play only, never on the title screen or in a
+    // replay; a new session (leaving the title screen) starts clean.
+    if (this.inMenu && !menu) this.wear.reset();
+    this.inMenu = menu;
+    if (!menu && !replay) this.wear.update(state, this.index, ctx.dt);
     this.squad.commit();
     this.ball.update(ctx, this);
     const controlled = state.players.find(p => p.id === (state.carrier || state.selected)) || state.players[0];
@@ -283,6 +290,7 @@ export class Athletes {
     this.squad.bones.texture.dispose();   // shader uniforms, not material properties
     this.materials.detail?.dispose();
     this.materials.folds?.dispose();
+    this.materials.stain?.dispose();
     if (this.heroGeometry) for (const g of Object.values(this.heroGeometry)) g.dispose();
   }
 

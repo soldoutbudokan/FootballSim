@@ -316,6 +316,11 @@ uniform mediump sampler2DArray athDetailMap;
 #ifdef ATH_FOLDS
 uniform sampler2D athFoldMap;
 #endif
+#ifdef ATH_WEAR
+uniform mediump sampler3D athStainMap;
+varying vec4 vAthWear;
+varying vec3 vAthBind;
+#endif
 `;
 
 // The detail layer's blue channel varies the roughness; its alpha darkens the
@@ -331,6 +336,70 @@ diffuseColor.rgb *= 1.0 + (athGrain.a - 0.5) * 1.2 * vAthDetail.w;
 // Parts with no place in the fold map carry a negative one.
 vec4 athFolds = mix(vec4(0.5, 0.5, 1.0, 1.0), texture2D(athFoldMap, max(vAthFold, 0.0)), step(0.0, vAthFold.x));
 diffuseColor.rgb *= 0.7 + 0.3 * athFolds.b;
+#endif
+`;
+
+// Wear (wear.js): each athlete's sixteen numbers sit in the last matrix of his
+// row of the bone texture. The vertex shader picks the region of the uniform a
+// point belongs to from its bone and its place and facing in the bind pose
+// (front +z, his left +x, feet at y = 0) and passes on how worn it is.
+const wearHeader = stride => `
+#ifdef ATH_WEAR
+varying vec4 vAthWear;
+varying vec3 vAthBind;
+// w0: knees and thighs (left, right); w1: seat, hips (left, right), gloves;
+// w2: jersey front and back, elbows (left, right).
+float athWearAt(int b, vec3 p, vec3 n, float knee, vec4 w0, vec4 w1, vec4 w2) {
+  float left = step(0.0, p.x), front = 0.3 + 0.7 * smoothstep(-0.2, 0.6, n.z), back = smoothstep(-0.2, 0.6, -n.z);
+  vec2 side = vec2(left, 1.0 - left);
+  if (b == 12 || b == 15 || b >= 35) return w1.w;
+  // The jersey: the belly takes the turf most, the shoulders least.
+  if (b == 1 || b == 2 || (b >= 17 && b <= 22)) return (w2.x * smoothstep(-0.2, 0.6, n.z) + w2.y * back) * (b == 1 ? 1.0 : b == 2 ? 0.65 : 0.3);
+  if (b == 0) return mix(dot(w0.zw, side) * front * 0.7 + w1.x * back, dot(w1.yz, side), smoothstep(0.35, 0.75, abs(n.x)));
+  if (b == 4 || b == 7 || b == 5 || b == 8 || b == 33 || b == 34) {
+    float k = 1.0 - smoothstep(0.07, 0.2, abs(p.y - knee)), thigh = (b == 4 || b == 7) ? 1.0 - k : 0.0;
+    return dot(w0.xy, side) * k * front + thigh * (dot(w0.zw, side) * front + w1.x * 0.4 * back);
+  }
+  float elbow = dot(w2.zw, side);
+  if (b == 26 || b == 30) return elbow;
+  if (b == 11 || b == 14) return elbow * 0.6;
+  if (b == 25 || b == 27 || b == 29 || b == 31) return elbow * 0.4;
+  if (b == 10 || b == 13 || b == 28 || b == 32) return elbow * 0.15;
+  return 0.0;
+}
+#endif
+#define ATH_STRIDE ${stride}
+`;
+const WEAR_VERTEX = `
+#ifdef ATH_WEAR
+{
+  int athId = int(athBones.x + 0.5), athRow = athId / ATH_STRIDE, athX = (ATH_STRIDE - 1) * 4;
+  vec4 athW0 = texelFetch(athBoneTexture, ivec2(athX, athRow), 0), athW1 = texelFetch(athBoneTexture, ivec2(athX + 1, athRow), 0);
+  vec4 athW2 = texelFetch(athBoneTexture, ivec2(athX + 2, athRow), 0), athW3 = texelFetch(athBoneTexture, ivec2(athX + 3, athRow), 0);
+  vAthWear = vec4(athWearAt(athId - athRow * ATH_STRIDE, position, normal, athW3.z, athW0, athW1, athW2), athW3.xy, 0.0);
+  // Each man's stains fall on another part of the noise.
+  vAthBind = position + fract(vec3(0.618, 0.382, 0.271) * float(athRow)) * 4.0;
+}
+#endif
+`;
+
+// The stain: grass green to mud brown (vAthWear.y), darkening light cloth and
+// dulling dark cloth, matte where it lies; streaked along the body, the way
+// a slide on the turf drags it, and lighter on skin. Sweat makes the skin
+// shine.
+const STAIN = `
+#ifdef ATH_WEAR
+float athStain = 0.0;
+{
+  vec2 athN = texture(athStainMap, vAthBind * vec3(2.6, 1.2, 2.6)).rg;
+  float athSkin = step(abs(vAthDetail.z - 3.0), 0.5);
+  athStain = smoothstep(athN.r * 0.85 + 0.1, athN.r * 0.85 + 0.38, vAthWear.x) * (0.3 + 0.7 * athN.g) * (1.0 - 0.5 * athSkin);
+  vec3 athTint = mix(vec3(0.6, 0.7, 0.36), vec3(0.62, 0.5, 0.38), vAthWear.y);
+  vec3 athDirt = mix(vec3(0.07, 0.09, 0.025), vec3(0.1, 0.07, 0.04), vAthWear.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * athTint, athDirt, 0.15), athStain);
+  roughnessFactor = mix(roughnessFactor, 0.95, athStain);
+  roughnessFactor *= 1.0 - 0.35 * vAthWear.z * athSkin;
+}
 #endif
 `;
 
@@ -405,6 +474,9 @@ const OCCLUSION = `
 const SHEEN = `
 #ifdef USE_SHEEN
 material.sheenColor *= vAthSurface.z * mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3)), 0.6);
+#ifdef ATH_WEAR
+material.sheenColor *= 1.0 - 0.7 * athStain;
+#endif
 #endif
 `;
 
@@ -464,9 +536,10 @@ export function markMoving(material) {
 }
 
 // boneTexture: BoneTexture.texture (it carries the stride of its rows).
-export function skinMaterial(material, boneTexture, { depth = false, detailMap = null, foldMap = null } = {}) {
+export function skinMaterial(material, boneTexture, { depth = false, detailMap = null, foldMap = null, stainMap = null } = {}) {
   const detailed = () => !!detailMap && material.userData.athDetail !== false;
   const folded = () => !!foldMap && material.userData.athDetail !== false;
+  const worn = () => !!stainMap && detailed();
   const stride = boneTexture.userData.stride, header = skinHeader(stride);
   material.onBeforeCompile = shader => {
     shader.uniforms.athBoneTexture = { value: boneTexture };
@@ -480,13 +553,14 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     // and reused after a plain one would otherwise never get its texture.
     if (detailMap) shader.uniforms.athDetailMap = { value: detailMap };
     if (foldMap) shader.uniforms.athFoldMap = { value: foldMap };
+    if (stainMap) shader.uniforms.athStainMap = { value: stainMap };
     Object.assign(shader.uniforms, CHARACTER_LIGHT);
     let vertex = shader.vertexShader, fragment = shader.fragmentShader;
-    vertex = patch(vertex, '#include <common>', '#include <common>\n' + header + SURFACE_HEADER);
+    vertex = patch(vertex, '#include <common>', '#include <common>\n' + header + SURFACE_HEADER + wearHeader(stride));
     vertex = patch(vertex, '#include <beginnormal_vertex>', 'mat4 athM = athSkin();\nvec3 objectNormal = normalize(mat3(athM) * normal);');
-    vertex = patch(vertex, '#include <begin_vertex>', 'vec3 transformed = (athM * vec4(position, 1.0)).xyz;\nvAthSurface = athSurface;\nvAthDetail = athDetail;\nvAthFold = athFold;');
+    vertex = patch(vertex, '#include <begin_vertex>', 'vec3 transformed = (athM * vec4(position, 1.0)).xyz;\nvAthSurface = athSurface;\nvAthDetail = athDetail;\nvAthFold = athFold;\n' + WEAR_VERTEX);
     fragment = patch(fragment, '#include <common>', '#include <common>\n' + FRAGMENT_HEADER);
-    fragment = patch(fragment, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGHNESS);
+    fragment = patch(fragment, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGHNESS + STAIN);
     fragment = patch(fragment, '#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAthSurface.y;');
     fragment = patch(fragment, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     fragment = patch(fragment, '#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHT);
@@ -496,8 +570,8 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     // mip sharper: numerals and nameplates stay legible a fifth further out.
     if (detailed()) fragment = patch(fragment, '#include <map_fragment>', patch(THREE.ShaderChunk.map_fragment, 'texture2D( map, vMapUv )', 'texture( map, vMapUv, -0.5 )'));
     fragment = patch(fragment, '#include <dithering_fragment>', MOVING);
-    shader.vertexShader = vertex;
-    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + fragment;
+    shader.vertexShader = (worn() ? '#define ATH_WEAR\n' : '') + vertex;
+    shader.fragmentShader = (detailed() ? '#define ATH_DETAIL\n' : '') + (folded() ? '#define ATH_FOLDS\n' : '') + (worn() ? '#define ATH_WEAR\n' : '') + fragment;
     // In the stadium the roof's shadow falls on the players too.
     applyBowlShade(shader);
     // Then each direct light, the bowl's shade and the shadows already in its
@@ -506,14 +580,14 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
     shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-5-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-6-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : ''));
   return material;
 }
 
 // A merged, skinned mesh ready for the scene, with shadow materials that skin
 // the same way.
-export function skinnedMesh(geometry, material, boneTexture, name, detailMap = null, foldMap = null) {
-  const mesh = new THREE.Mesh(geometry, skinMaterial(material, boneTexture, { detailMap, foldMap }));
+export function skinnedMesh(geometry, material, boneTexture, name, detailMap = null, foldMap = null, stainMap = null) {
+  const mesh = new THREE.Mesh(geometry, skinMaterial(material, boneTexture, { detailMap, foldMap, stainMap }));
   mesh.name = name;
   mesh.frustumCulled = false;
   mesh.castShadow = true;

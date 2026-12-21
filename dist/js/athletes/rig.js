@@ -73,7 +73,7 @@ export class Squad {
     for (const [key, builder] of Object.entries(this.builders)) {
       const material = key.startsWith('body') ? this.materials.body : this.materials.helmet;
       const body = key.startsWith('body');
-      const mesh = skinnedMesh(builder.build(), material, t, names[key], body ? this.materials.detail || null : null, body ? this.materials.folds || null : null);
+      const mesh = skinnedMesh(builder.build(), material, t, names[key], body ? this.materials.detail || null : null, body ? this.materials.folds || null : null, body ? this.materials.stain || null : null);
       // A material array makes the renderer (and the shadow pass) draw the
       // geometry groups, i.e. only the athletes at this mesh's level.
       mesh.material = [mesh.material];
@@ -542,6 +542,8 @@ export class Rig {
     for (const list of [this.uppers, this.pads, this.swings]) for (const o of list) o.quaternion.copy(HALF_TURN);
     this.root.updateMatrixWorld(true);
     this.bindInverse = this.joints.map(j => j.matrixWorld.clone().invert());
+    // The shader finds the knee region of his uniform by this (wear.js).
+    this.kneeHeight = this.joints[BONE_INDEX.knee0].matrixWorld.elements[13];
     // Every node as it stands now, so a part can be baked later (buildHero).
     this.nodes = [];
     this.root.traverse(o => this.nodes.push(o));

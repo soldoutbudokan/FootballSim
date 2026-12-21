@@ -73,3 +73,47 @@ gfxTest('every athlete on the field casts his shadow once, from the reduced leve
   assert.ok(squad.casters.every(c => !c.visible));
   athletes.dispose();
 });
+
+// Runs one rep of the simulation through the athletes as live play, keeping
+// every frame's snapshot (what a replay would show again).
+function playRep(sim, athletes, frames = []) {
+  for (let f = 0; f < 240; f++) athletes.update(sim.snapshot(), 1 / 60);
+  sim.snap();
+  for (let f = 0; f < 60 * 14; f++) {
+    sim.step(1 / 60);
+    const state = sim.snapshot();
+    frames.push(state);
+    athletes.update(state, 1 / 60);
+    if (sim.phase === 'dead' && sim.deadTime > 2.5) break;
+  }
+  return frames;
+}
+
+gfxTest('stains build up in live play only: a replay and the title screen never change them, a new session starts clean', async () => {
+  const { WEAR, WEAR_CAP } = await import('../dist/js/athletes/wear.js');
+  const { sim, players, athletes } = squadOnField({ offense: 'zone' });
+  const rows = () => players.map((p, i) => Array.from(athletes.wear.row(i)));
+  const clean = rows();
+  const frames = playRep(sim, athletes);
+  const after = rows(), at = id => after[athletes.index.get(id)];
+  // Linemen had a hand down in their stance; the man brought down took the
+  // turf; the quarterback stays clean.
+  for (const id of ['LT', 'C', 'RT']) assert.ok(at(id)[WEAR.gloves] > 0.02, `${id}'s gloves pick up the turf`);
+  const tackle = frames.at(-1).tackle;
+  assert.ok(tackle, 'the run ends in a tackle');
+  const carrier = at(tackle.carrier);
+  assert.ok(carrier[WEAR.front] + carrier[WEAR.back] + carrier[WEAR.seat] + carrier[WEAR.hipL] + carrier[WEAR.hipR] > 0.05, 'the tackled man is stained');
+  assert.deepEqual(at(athletes.qbId).slice(0, 12), clean[athletes.index.get(athletes.qbId)].slice(0, 12), 'the quarterback stays clean');
+  for (const row of after) for (let k = 0; k < 12; k++) assert.ok(row[k] <= WEAR_CAP + 1e-6, 'no region past the cap');
+  // The replay of that rep, forwards and backwards at any speed: nothing changes.
+  for (const order of [frames, [...frames].reverse(), frames.filter((s, i) => i % 3 === 0)]) {
+    for (const state of order) athletes.update(state, 1 / 120, { replay: true });
+    assert.deepEqual(rows(), after, 'a replay leaves the stains as they are');
+  }
+  // The title screen plays on without adding any; leaving it starts a new session.
+  for (const state of frames) athletes.update(state, 1 / 60, { menu: true });
+  assert.deepEqual(rows(), after, 'the title screen leaves them as they are');
+  athletes.update(sim.snapshot(), 1 / 60);
+  for (const row of rows()) for (const k of [WEAR.kneeL, WEAR.thighL, WEAR.seat, WEAR.gloves, WEAR.front, WEAR.elbowR, WEAR.sweat]) assert.ok(row[k] < 0.01, 'a new session starts with clean uniforms');
+  athletes.dispose();
+});
