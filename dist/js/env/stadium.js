@@ -585,9 +585,9 @@ export const MATTE_GLOW = '#include <emissivemap_fragment>';
 
 let matte = null;
 // Everything matte along the sidelines (clothes, skin, plastic, rubber) is
-// one material: each part brings its colour per vertex, so the whole of it
-// is one draw call (and one more in each shadow map). The bowl's shadow
-// falls on it, and it is lit a little from all round, as the players are.
+// one material: each part brings its colour per vertex, so a cluster of it
+// is one draw call. The bowl's shadow falls on it, and it is lit a little
+// from all round, as the players are.
 function paint() {
   if (!matte) {
     matte = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, vertexColors: true });
@@ -607,13 +607,38 @@ function tint(hex) {
 
 const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 
-// A standing figure with feet at (x, 0, z), facing (fx, fz).
-function person(batch, x, z, fx, fz, shirt, trousers, index) {
-  const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length]);
+// A standing figure with feet at (x, 0, z), facing (fx, fz): his body goes
+// into site.figures, which casts no shadow, and his stand-in into
+// site.shadows, which casts it for him. `far`: the lighter bake, for people
+// no camera comes near.
+function person(site, x, z, fx, fz, shirt, trousers, index, far = false) {
+  const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length], { far });
   const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(1, 1, 1));
   const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#d8d2c8', sheet: '#e8e6df' };
-  for (const [kind, geometry] of Object.entries(parts)) if (geometry) batch.add(paint(), geometry, at, tint(colours[kind] || colours.dark));
+  for (const [kind, geometry] of Object.entries(parts)) if (geometry && kind !== 'proxy') site.figures.add(paint(), geometry, at, tint(colours[kind] || colours.dark));
+  site.shadows.add(shadowCaster(), parts.proxy, at);
 }
+
+let caster = null;
+// What the people's shadow stand-ins are drawn with. They are drawn into the
+// shadow maps only (see shadowOnly).
+function shadowCaster() {
+  return caster ||= new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+}
+
+// A mesh that casts a shadow and is otherwise never seen: in every other
+// pass (the camera's, the environment map's) it asks three for no triangles.
+function shadowOnly(mesh) {
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  mesh.onBeforeRender = (renderer, scene, camera, geometry) => { geometry.drawRange.count = 0; };
+  mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.drawRange.count = Infinity; };
+  return mesh;
+}
+
+// The sidelines' people in clusters, which the camera and the shadow maps
+// cull one by one: each end line, and each side in stretches of twenty yards.
+const sidelineRegion = p => Math.abs(p.x) < 26 ? (p.z > sceneZ(60) ? 'south' : 'north') : (p.x > 0 ? 'east' : 'west') + Math.min(4, Math.max(0, Math.floor((-p.z - 10) / 20)));
 
 let steel = null;
 // Benches, frames and table legs.
@@ -621,9 +646,13 @@ function metalwork() {
   return steel ||= bowlShaded(new THREE.MeshStandardMaterial({ color: '#b9bec4', roughness: 0.42, metalness: 0.7 }));
 }
 
-// Everything that stands still along the sidelines goes into one batch, so
-// that it is one mesh per material however many things share it.
-function buildSidelines(batch) {
+// Everything that stands still along the sidelines goes into a few batches:
+// the kit into one, a mesh per material however many things share it; the
+// people into one per stretch of sideline (see sidelineRegion). The east
+// side, which no camera comes within a dozen yards of (the title camera
+// passes along the west), has the lighter bake.
+function buildSidelines(site) {
+  const batch = site.kit;
   const metal = metalwork();
   const random = (() => { let s = 20241; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
   let index = 0;
@@ -640,24 +669,24 @@ function buildSidelines(batch) {
     for (let i = 0; i < 18; i++) {
       const z = sceneZ(37 + random() * 46), x = side * (30.4 + random() * 2.6);
       const coach = i % 6 === 5;
-      person(batch, x, z, -side, (random() - 0.5) * 0.9, coach ? staff : shirt, coach ? '#2a2d31' : '#8e949d', index++);
+      person(site, x, z, -side, (random() - 0.5) * 0.9, coach ? staff : shirt, coach ? '#2a2d31' : '#8e949d', index++, side > 0);
     }
     // Photographers and security along the wall.
     for (let i = 0; i < 5; i++) {
-      person(batch, side * 34.7, sceneZ(6 + i * 26 + random() * 4), -side, random() - 0.5, i % 3 ? '#d7c21f' : '#24272b', '#24272b', index++);
+      person(site, side * 34.7, sceneZ(6 + i * 26 + random() * 4), -side, random() - 0.5, i % 3 ? '#d7c21f' : '#24272b', '#24272b', index++, side > 0);
     }
   }
   // And behind both end lines.
   for (const z of [-7, 127]) {
-    for (let i = 0; i < 3; i++) person(batch, -16 + i * 16 + random() * 3, sceneZ(z), (random() - 0.5) * 0.5, z < 0 ? -1 : 1, i % 2 ? '#d7c21f' : '#24272b', '#24272b', index++);
+    for (let i = 0; i < 3; i++) person(site, -16 + i * 16 + random() * 3, sceneZ(z), (random() - 0.5) * 0.5, z < 0 ? -1 : 1, i % 2 ? '#d7c21f' : '#24272b', '#24272b', index++);
   }
 }
 
 // What else stands along a sideline on game day: a marker at every ten
 // yards, the water tables at the ends of the benches, a kicking net, and
 // television's cameras with their operators.
-function buildKit(batch) {
-  const metal = metalwork();
+function buildKit(site) {
+  const batch = site.kit, metal = metalwork();
   const matte = paint(), dark = tint('#1a1c20'), white = tint('#e9e9e4'), orange = tint('#e2601a'), rubber = tint('#0e0f11');
 
   // Yard markers: an orange tent with the number on both faces. One texture
@@ -721,7 +750,7 @@ function buildKit(batch) {
       batch.box(matte, x + fx * 0.05, 1.72, z + fz * 0.05, 0.3, 0.3, 0.62, aim, dark);
       batch.tube(matte, [x + fx * 0.36, 1.72, z + fz * 0.36], [x + fx * 0.86, 1.72, z + fz * 0.86], 0.085, { top: 0.11, segments: 12, color: dark });
       batch.box(matte, x - fx * 0.2, 1.95, z - fz * 0.2, 0.2, 0.14, 0.22, aim, dark);
-      person(batch, x - fx * 0.75, z - fz * 0.75, fx, fz, '#24272b', '#24272b', yard + (side > 0 ? 3 : 7));
+      person(site, x - fx * 0.75, z - fz * 0.75, fx, fz, '#24272b', '#24272b', yard + (side > 0 ? 3 : 7), side > 0);
     }
   }
 }
@@ -744,20 +773,24 @@ function netMaterial() {
 }
 
 // The chain crew: the down box and the two sticks, moved to each new spot.
-// Each of the three, with what he carries, is one mesh.
+// Each of the three, with what he carries, is one mesh, and his shadow
+// (his stand-in, the stick and the box) one more.
 function buildChains(group) {
   const crew = [];
   const matte = paint(), orange = tint('#e8641b'), black = tint('#17191c');
   for (let i = 0; i < 3; i++) {
     const member = new THREE.Group();
     member.name = 'stadium:chain';
-    const batch = new StaticBatch('stadium:chain');
-    person(batch, 0.35, 0, 1, 0, '#f2f2ee', '#17191c', i * 3 + 1);
-    batch.tube(matte, [0, 0, -0.3], [0, 2.3, -0.3], 0.025, { segments: 6, color: orange });
-    if (i === 0) batch.box(matte, 0, 2.15, -0.3, 0.06, 0.42, 0.42, 0, orange);
-    else batch.box(matte, 0, 2.2, -0.3, 0.05, 0.5, 0.2, 0, orange);
-    batch.box(matte, 0, 0.02, -0.3, 0.16, 0.04, 0.16, 0, black);
-    for (const mesh of batch.build(member, { vertexColors: true })) mesh.castShadow = true;
+    const site = { figures: new StaticBatch('stadium:chain'), shadows: new StaticBatch('stadium:chain-shadow') };
+    person(site, 0.35, 0, 1, 0, '#f2f2ee', '#17191c', i * 3 + 1);
+    for (const [batch, material] of [[site.figures, matte], [site.shadows, shadowCaster()]]) {
+      batch.tube(material, [0, 0, -0.3], [0, 2.3, -0.3], 0.025, { segments: 6, color: orange });
+      if (i === 0) batch.box(material, 0, 2.15, -0.3, 0.06, 0.42, 0.42, 0, orange);
+      else batch.box(material, 0, 2.2, -0.3, 0.05, 0.5, 0.2, 0, orange);
+      batch.box(material, 0, 0.02, -0.3, 0.16, 0.04, 0.16, 0, black);
+    }
+    site.figures.build(member, { vertexColors: true, castShadow: false });
+    for (const mesh of site.shadows.build(member)) shadowOnly(mesh);
     group.add(member);
     crew.push(member);
   }
@@ -852,13 +885,12 @@ export function buildStadium(lens) {
   }
   frame.build(group, { castShadow: false, receiveShadow: false });
 
-  const sidelines = new StaticBatch('stadium:sideline');
-  buildSidelines(sidelines);
-  buildKit(sidelines);
-  for (const mesh of sidelines.build(group, { vertexColors: true })) {
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-  }
+  const site = { kit: new StaticBatch('stadium:sideline'), figures: new StaticBatch('stadium:sideline'), shadows: new StaticBatch('stadium:sideline-shadow') };
+  buildSidelines(site);
+  buildKit(site);
+  site.kit.build(group, { vertexColors: true });
+  site.figures.buildByRegion(group, sidelineRegion, { vertexColors: true, castShadow: false });
+  for (const mesh of site.shadows.build(group)) shadowOnly(mesh);
   const chains = buildChains(group);
 
   // Four floodlight banks under the roof edge, toward the corners.
