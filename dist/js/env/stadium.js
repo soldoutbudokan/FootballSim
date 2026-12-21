@@ -36,12 +36,22 @@ export const STADIUM = {
   canopy: { inner: 38, outer: 53, y: 42 },
 };
 
+// People who asked for reduced motion get no wave and no twirling towels.
+const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 const SEAT = 0.55;        // yards per seat along a row
 const ROW = 0.9;          // yards per row, front to back
 // Each side and corner numbers its seats from a multiple of this. Only the
 // crowd's strips: a textured strip counts from 0, where a float still
 // resolves the texels of a 2048-pixel map.
 const SEGMENT_U = 512;
+
+// A shader chunk replaced, or an error: a three.js update that renamed it
+// must not leave a material silently unchanged.
+function inject(source, search, replacement) {
+  if (!source.includes(search)) throw new Error('Stadium shader chunk not found: ' + search);
+  return source.replace(search, replacement);
+}
 
 // The wall's line, sampled round the bowl (east side first, toward scene +z).
 // A sample: the point on the wall, the outward normal, which of the eight
@@ -137,102 +147,282 @@ class Loft {
 
 // --- the crowd -----------------------------------------------------------------
 // uv is (seat, row). Every seat hashes to a spectator: there or not, a shirt
-// (the home colours for half, dark and plain for many), a skin tone, hair or
-// a cap, a build, and a tempo to bob and cheer to. Someone is drawn from the
-// lap to the top of the head, which is taller than a row: the head shows over
-// the lap of whoever sits behind, so a full house is shoulders and heads with
-// no seats to be seen, as from the field. Aisles cut the rows every 26 seats
-// and a vomitory opens under every other aisle. Far away, where a seat is
-// smaller than a pixel, the drawing fades to what it averages to, so the
-// stands do not shimmer.
+// (the club's navy for the most, greys, denim, a little white), a skin tone,
+// hair or a cap, a build, and a tempo to bob and cheer to. Seats come in
+// blocks from aisle to aisle, six rows deep: some are season tickets, nearly
+// all navy, and the visitors have a few blocks of the upper deck in the far
+// west corner, in their red. Alternate rows are staggered by half a seat.
+// Aisles cut the rows every 26 seats and a vomitory opens under every other
+// aisle.
+//
+// People are not painted on the slope: they sit upright in their rows, as
+// cards facing the field. The shader follows the view ray back from where it
+// met the stand to the rows it crossed on the way, and draws the first two
+// people it can meet there and the row behind them, averaged; so the side
+// stands seen along their length are tiers of heads and shoulders, not the
+// streaks a drawing sheared by the slope would be. Where a seat is narrower
+// than a pixel along the row, a row is drawn as its average across the seats,
+// and where many rows are under one pixel, as the average of the house, so
+// the far stands do not shimmer.
 
 const CROWD_PARS = /* glsl */`
 uniform float crowdTime;
 uniform float crowdCheer;
 uniform float crowdFlash;
 uniform vec3 crowdSpill;
+// The wave (how far up, where its front is round the bowl in radians), the
+// towels (0 to 1), and whether anything may swing (0 with reduced motion).
+uniform vec4 crowdLife;
 varying vec2 vCrowd;
 varying vec4 vCrowdInfo;
+// Feet up per foot out of the stand's slope.
+varying float vCrowdSlope;
+#define CROWD_SEAT 0.55
+#define CROWD_ROW 0.9
+#define CROWD_BACK 0.55
+#define CROWD_UNIT 0.75
+// Per pixel, for the people drawn there: their block (see crowdBlock) and how far the wave lifts them.
+vec2 crowdHere;
+float crowdWaveHere;
 float crowdHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
-vec3 crowdShirt(float h) {
-  if (h < 0.3) return vec3(0.024, 0.044, 0.105);
-  if (h < 0.48) return vec3(0.62, 0.62, 0.6);
-  if (h < 0.58) return vec3(0.36, 0.38, 0.42);
-  if (h < 0.74) return vec3(0.04, 0.04, 0.045);
-  if (h < 0.82) return vec3(0.07, 0.1, 0.17);
-  if (h < 0.85) return vec3(0.42, 0.045, 0.035);
-  vec3 any = 0.03 + 0.3 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
+// Where seat \`cell\` has its middle, counted in the unstaggered seats of the stand.
+float crowdCentre(vec2 cell) {
+  return cell.x + 0.5 - 0.5 * mod(cell.y, 2.0);
+}
+// The block a seat is in, aisle to aisle and six rows deep: what kind (0 the
+// home crowd, 1 season tickets, 2 the visitors, a few blocks of the upper
+// deck in the far west corner) and how much thinner than the stand it is
+// (one block in four has more empty seats). Found once per pixel: the people
+// drawn there are all within a few seats of it.
+vec2 crowdBlock(vec2 cell, float upper) {
+  float h = crowdHash(floor(cell / vec2(26.0, 6.0)) + 71.3), seg = floor(cell.x / 512.0), local = cell.x - seg * 512.0;
+  float kind = upper > 0.5 && abs(seg - 5.0) < 0.5 && local > 26.0 && local < 104.0 ? 2.0 : step(h, 0.28);
+  return vec2(kind, 0.14 * step(0.74, h));
+}
+vec3 crowdShirt(float h, float kind) {
+  if (kind > 1.5) {
+    if (h < 0.4) return vec3(0.36, 0.035, 0.03);
+    if (h < 0.62) return vec3(0.46, 0.45, 0.43);
+    if (h < 0.72) return vec3(0.15, 0.022, 0.02);
+  }
+  float navy = kind > 0.5 && kind < 1.5 ? 0.7 : 0.38;
+  if (h < navy) return vec3(0.024, 0.044, 0.105) * (0.8 + 0.5 * fract(h * 31.0));
+  h = (h - navy) / (1.0 - navy);
+  if (h < 0.22) return vec3(0.08, 0.085, 0.092);
+  if (h < 0.38) return vec3(0.22, 0.23, 0.24);
+  if (h < 0.48) return vec3(0.33, 0.35, 0.39);
+  if (h < 0.64) return vec3(0.07, 0.11, 0.2);
+  if (h < 0.8) return vec3(0.46, 0.46, 0.45);
+  if (h < 0.92) return vec3(0.03, 0.03, 0.034);
+  vec3 any = 0.03 + 0.24 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
   return mix(vec3(dot(any, vec3(0.3333))), any, 0.5);
+}
+// What a block averages to: its shirts with the dark between the people.
+vec3 crowdHouse(float kind) {
+  return kind > 1.5 ? vec3(0.19, 0.1, 0.095) : kind > 0.5 ? vec3(0.062, 0.066, 0.088) : vec3(0.088, 0.09, 0.105);
 }
 vec3 crowdSkinTone(float h) {
   return mix(vec3(0.58, 0.36, 0.24), vec3(0.13, 0.065, 0.04), smoothstep(0.3, 0.95, h));
 }
-// What is on top of the head: a cap in the home colours for three in ten, or hair.
-vec3 crowdCrown(float cap, float h) {
-  if (cap < 0.3) return crowdShirt(h * 0.56) * 0.9;
+// What is on top of the head: a cap for three in ten (navy, or the colour of the shirt), or hair.
+vec3 crowdCrown(float cap, float h, vec3 shirt) {
+  if (cap < 0.3) return (h < 0.5 ? vec3(0.024, 0.044, 0.105) : shirt) * 0.9;
   return h < 0.6 ? vec3(0.022, 0.016, 0.012) : h < 0.8 ? vec3(0.12, 0.07, 0.035) : h < 0.92 ? vec3(0.36, 0.26, 0.12) : vec3(0.4);
 }
-float crowdTaken(vec2 cell, float fill) {
-  float thin = 0.14 * step(0.72, crowdHash(floor(cell / vec2(11.0, 6.0))));
-  return step(crowdHash(cell), fill - thin) * (1.0 - step(mod(cell.x, 26.0), 1.5));
+// The vomitory under every other aisle, three rows deep; u in unstaggered seats.
+float crowdPortalAt(float u, float k) {
+  return step(abs(mod(u + 25.0, 52.0) - 26.0), 3.0) * step(2.5, k) * step(k, 5.5);
+}
+float crowdAisleAt(float u) {
+  return step(mod(u, 26.0), 2.0);
+}
+// Whether a seat is taken. Staggered rows leave the seat by the aisle empty.
+float crowdTaken(vec2 cell, float fill, float h1, float thin) {
+  float u = crowdCentre(cell);
+  return step(h1, fill - thin) * (1.0 - step(mod(u + 0.25, 26.0), 2.5)) * (1.0 - crowdPortalAt(u, cell.y));
 }
 // The spectator of seat \`cell\` at p: x across the seat from its middle, y up
-// from the seat in rows. rgb: their colour there; a: whether they are there.
-vec4 crowdPerson(vec2 cell, vec2 p, float fill, float aa) {
-  if (crowdTaken(cell, fill) < 0.5) return vec4(0.0);
-  float h1 = crowdHash(cell), h2 = crowdHash(cell + 17.3), h3 = crowdHash(cell * 1.7 + 4.1), h4 = crowdHash(cell + 3.3);
-  float up = clamp(crowdCheer * (0.5 + h3), 0.0, 1.0);
+// from the seat (person units, 0.75 yd). rgb: their colour there; a: whether
+// they are there. aa: the pixel's footprint across and up.
+vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 aa) {
+  float h1 = crowdHash(cell);
+  if (crowdTaken(cell, fill, h1, crowdHere.y) < 0.5) return vec4(0.0);
+  float h2 = crowdHash(cell + 17.3), h3 = crowdHash(cell * 1.7 + 4.1), h4 = crowdHash(cell + 3.3), kind = crowdHere.x;
+  // The visitors do not get up for the home side's plays; everyone stands for the wave, each in their own time.
+#ifdef CROWD_LITE
+  float wave = crowdWaveHere;
+#else
+  float wave = smoothstep(0.2 + 0.35 * h2, 0.5 + 0.35 * h2, crowdWaveHere);
+#endif
+  float up = max(clamp(crowdCheer * (0.5 + h3) * (kind > 1.5 ? 0.25 : 1.0), 0.0, 1.0), wave);
   float lift = 0.4 * up + (0.012 + 0.07 * up) * sin(crowdTime * (4.0 + 5.0 * h2) + h1 * 60.0);
   vec2 q = vec2(p.x - (h3 - 0.5) * 0.1, p.y - lift) / (0.92 + 0.16 * h4);
   float ax = abs(q.x), wide = 0.42 - 0.07 * (1.0 - clamp(q.y / 0.8, 0.0, 1.0));
-  float torso = (1.0 - smoothstep(-aa, aa, ax - wide)) * (1.0 - smoothstep(-aa, aa, q.y - (0.82 - 0.4 * ax)));
-  float head = 1.0 - smoothstep(1.0 - aa * 5.0, 1.0 + aa * 5.0, length((q - vec2(0.0, 0.99)) / vec2(0.17, 0.215)));
-  // On their feet, a little over half of them throw their arms up, in a V.
+  float torso = (1.0 - smoothstep(-aa.x, aa.x, ax - wide)) * (1.0 - smoothstep(-aa.y, aa.y, q.y - (0.82 - 0.4 * ax))) * smoothstep(-aa.y, aa.y, q.y + 0.05);
+  float ha = 0.5 * (aa.x / 0.17 + aa.y / 0.215);
+  float head = 1.0 - smoothstep(1.0 - ha, 1.0 + ha, length((q - vec2(0.0, 0.99)) / vec2(0.17, 0.215)));
+  // On their feet, a little over half of them throw their arms up, in a V; in the wave, all of them.
   float reach = 0.72 + 0.7 * smoothstep(0.6, 0.95, up);
-  float arms = step(0.6, up) * step(fract(h1 * 7.0), 0.56) * (1.0 - smoothstep(-aa, aa, abs(ax - 0.31 - 0.2 * (q.y - 0.72)) - 0.045))
-    * step(0.72, q.y) * (1.0 - smoothstep(-aa, aa, q.y - reach));
-  vec3 shirt = crowdShirt(h2) * (0.8 + 0.3 * h3);
+  float raised = step(0.6, up) * max(step(fract(h1 * 7.0), 0.56), step(0.5, wave));
+  float arms = raised * (1.0 - smoothstep(-aa.x, aa.x, abs(ax - 0.31 - 0.2 * (q.y - 0.72)) - 0.045))
+    * step(0.72, q.y) * (1.0 - smoothstep(-aa.y, aa.y, q.y - reach));
+  vec3 shirt = crowdShirt(h2, kind) * (0.8 + 0.3 * h3);
   vec3 skin = crowdSkinTone(h4);
   vec3 legs = h4 < 0.45 ? vec3(0.05, 0.065, 0.11) : h4 < 0.8 ? vec3(0.028, 0.028, 0.032) : vec3(0.27, 0.22, 0.15);
   // A trunk is round, the lap is in the shade of the row in front, and below
   // the belt (which shows only when they stand) are the legs.
-  vec3 color = mix(legs, shirt * (0.72 + 0.4 * clamp(q.y / 0.8, 0.0, 1.0)), smoothstep(0.0, 0.03 + aa, q.y)) * (0.7 + 0.3 * (1.0 - ax * ax / (wide * wide + 1e-3)));
+  vec3 color = mix(legs, shirt * (0.72 + 0.4 * clamp(q.y / 0.8, 0.0, 1.0)), smoothstep(0.0, 0.03 + aa.y, q.y)) * (0.7 + 0.3 * (1.0 - ax * ax / (wide * wide + 1e-3)));
   color = mix(color, mix(shirt, skin, smoothstep(reach - 0.42, reach - 0.36, q.y)), arms * (1.0 - torso));
-  color = mix(color, mix(skin, crowdCrown(h3, fract(h1 * 13.0)), smoothstep(1.03, 1.03 + aa + 0.03, q.y)), head);
-  return vec4(color, max(torso, max(head, arms)));
+  color = mix(color, mix(skin, crowdCrown(h3, fract(h1 * 13.0), shirt), smoothstep(1.03, 1.03 + aa.y + 0.03, q.y)), head);
+  float cover = max(torso, max(head, arms));
+  // A big play: a share of those with their arms up twirl a towel over one hand.
+#ifndef CROWD_LITE
+  if (raised > 0.5 && fract(h2 * 5.3) < 0.45 * crowdLife.z && kind < 1.5) {
+    float side = h3 > 0.5 ? 1.0 : -1.0, swing = crowdLife.w * sin(crowdTime * 8.0 + h1 * 20.0);
+    vec2 t = vec2(q.x - side * (0.46 + 0.12 * swing), q.y - reach - 0.12);
+    t.x -= 0.5 * swing * t.y;
+    float towel = (1.0 - smoothstep(-aa.x, aa.x, abs(t.x) - 0.19)) * (1.0 - smoothstep(-aa.y, aa.y, abs(t.y) - 0.14));
+    color = mix(color, vec3(0.58, 0.58, 0.56) * (0.85 + 0.3 * smoothstep(-0.14, 0.14, t.y)), towel);
+    cover = max(cover, towel);
+  }
+#endif
+  return vec4(color, cover);
+}
+// A row where a seat is narrower than a pixel: the people averaged across
+// their seats at height y, a shirt for every five seats fading into the
+// block's average between them, so the row neither stripes nor shimmers.
+// Premultiplied: rgb is colour times coverage, a the coverage.
+vec4 crowdRow(float u, float k, float y, float fill, vec2 aa, bool shirts) {
+  vec2 block = crowdHere;
+  float kind = block.x, g = u / 5.0, gi = floor(g + 0.5);
+  vec3 shirt = crowdHouse(kind) * 1.6;
+  if (shirts) shirt = mix(crowdShirt(crowdHash(vec2(gi, k + 0.5)), kind), shirt, 0.5 + 0.4 * smoothstep(0.3, 0.5, abs(g - gi)));
+  float up = max(clamp(crowdCheer * (kind > 1.5 ? 0.25 : 1.0), 0.0, 1.0), crowdWaveHere);
+  y -= 0.4 * up;
+  float torso = (0.7 + 0.14 * clamp(y / 0.8, 0.0, 1.0)) * smoothstep(-0.05 - aa.y, -0.05 + aa.y, y) * (1.0 - smoothstep(0.66 - aa.y, 0.82 + aa.y, y));
+  float head = 0.3 * (1.0 - smoothstep(0.5 - aa.y * 4.0, 1.0 + aa.y * 4.0, abs(y - 0.99) / 0.215));
+  float arms = step(0.6, up) * (0.1 + 0.3 * crowdWaveHere) * step(0.72, y) * (1.0 - smoothstep(1.25, 1.45, y));
+  float taken = (fill - block.y) * (1.0 - crowdAisleAt(u)) * (1.0 - crowdPortalAt(u, k));
+  // Towels over the heads after a big play, averaged too.
+  float towels = crowdLife.z * step(0.6, up) * step(kind, 1.5) * 0.2 * (1.0 - smoothstep(0.1, 0.25, abs(y - 1.55)));
+  vec3 rgb = shirt * (0.72 + 0.4 * clamp(y / 0.8, 0.0, 1.0)) * 0.85 * torso + vec3(0.2, 0.13, 0.09) * head + vec3(0.3, 0.22, 0.17) * arms + vec3(0.58) * towels;
+  return vec4(rgb, torso + head + arms + towels) * taken;
+}
+// Row k, upright: the ray met the stand at uv and crossed the plane the
+// people of row k sit in \`dv\` rows before that. Footprints come from the
+// derivatives of the continuous quantities (uv, ratio, rise), so they do not
+// jump where the first row drawn does. \`person\`: draw the people of the row
+// (else only its average). Premultiplied colour and coverage; \`at\` gets
+// (seat, height, footprint across, footprint up).
+vec4 crowdCard(float k, vec2 uv, float ratio, float climb, vec2 dU, vec2 dV, vec2 dRatio, vec2 dRise, float fill, bool person, out vec4 at) {
+  float dv = uv.y - CROWD_BACK - k;
+  at = vec4(0.0, 0.0, 9.0, 9.0);
+  if (dv < 0.0) return vec4(0.0);
+  float u = uv.x - dv * (CROWD_ROW / CROWD_SEAT) * ratio;
+  float h = dv * CROWD_ROW * climb / CROWD_UNIT;
+  vec2 du = dU - (CROWD_ROW / CROWD_SEAT) * (dV * ratio + dv * dRatio);
+  vec2 dh = (CROWD_ROW / CROWD_UNIT) * (dV * climb - dv * dRise);
+  vec2 foot = vec2(abs(du.x) + abs(du.y), abs(dh.x) + abs(dh.y));
+  at = vec4(u + 0.5 * mod(k, 2.0), h, foot);
+  vec2 aa = clamp(foot * 0.5, 0.012, 0.45);
+#ifdef CROWD_LITE
+  float w = person ? step(0.6, foot.x) : 1.0;
+#else
+  float w = person ? smoothstep(0.45, 0.8, foot.x) : 1.0;
+#endif
+  vec4 result = vec4(0.0);
+  if (w < 1.0) {
+    vec4 one = crowdPerson(vec2(floor(at.x), k), vec2(fract(at.x) - 0.5, h), fill, aa);
+    result = vec4(one.rgb * one.a, one.a);
+  }
+  if (w > 0.0) result = mix(result, crowdRow(u, k, h, fill, aa, true), w);
+  // The lap is in the shade of the row in front.
+  result.rgb *= 0.55 + 0.45 * smoothstep(0.05, 0.75, h);
+  return result;
 }
 `;
 
 const CROWD_FRAGMENT = /* glsl */`
-vec2 crowdCell = floor(vCrowd), crowdF = fract(vCrowd);
-float crowdFoot = max(max(abs(dFdx(vCrowd.x)), abs(dFdy(vCrowd.x))), max(abs(dFdx(vCrowd.y)), abs(dFdy(vCrowd.y))));
-float crowdAA = clamp(crowdFoot * 0.75, 0.012, 0.22);
-float crowdH1 = crowdHash(crowdCell), crowdH2 = crowdHash(crowdCell + 17.3), crowdH3 = crowdHash(crowdCell * 1.7 + 4.1);
-float crowdAisle = step(mod(crowdCell.x, 26.0), 1.5);
-float crowdPortal = step(abs(mod(crowdCell.x + 25.0, 52.0) - 25.5), 3.1) * step(2.5, crowdCell.y) * step(crowdCell.y, 5.5);
-float crowdThere = crowdTaken(crowdCell, vCrowdInfo.y);
-// Whoever has this seat, and over their lap the head of whoever sits in front.
-vec4 crowdBack = crowdPerson(crowdCell, vec2(crowdF.x - 0.5, crowdF.y), vCrowdInfo.y, crowdAA);
-vec4 crowdNear = crowdPerson(crowdCell - vec2(0.0, 1.0), vec2(crowdF.x - 0.5, crowdF.y + 1.0), vCrowdInfo.y, crowdAA) * step(0.5, crowdCell.y);
-// An empty seat shows its folded back; between two people it is dark.
-float crowdFold = step(0.08, crowdF.x) * step(crowdF.x, 0.92) * smoothstep(0.12, 0.2, crowdF.y) * (1.0 - smoothstep(0.64, 0.72, crowdF.y));
-vec3 crowdSeat = mix(vec3(0.014, 0.016, 0.022), vec3(0.03, 0.05, 0.11) * (0.7 + 0.6 * crowdF.y), crowdFold);
-vec3 crowdColor = mix(crowdSeat, vec3(0.016, 0.016, 0.02), crowdThere);
-crowdColor = mix(crowdColor, crowdBack.rgb, crowdBack.a);
-crowdColor = mix(crowdColor, crowdNear.rgb, crowdNear.a);
-float crowdMask = max(crowdBack.a, crowdNear.a);
-// A seat under a pixel: its average. Many under one: the average of the house.
-vec3 crowdMean = mix(vec3(0.022, 0.032, 0.062),
-  0.5 * crowdShirt(crowdH2) * (0.8 + 0.3 * crowdH3) + 0.11 * mix(crowdSkinTone(crowdHash(crowdCell + 3.3)), crowdCrown(crowdH3, fract(crowdH1 * 13.0)), 0.45), crowdThere);
-crowdColor = mix(crowdColor, crowdMean, smoothstep(0.28, 0.8, crowdFoot));
-crowdColor = mix(crowdColor, vec3(0.115, 0.108, 0.118) * (0.8 + 0.4 * crowdHash(floor(crowdCell / 6.0))), smoothstep(1.3, 3.2, crowdFoot));
-vec3 crowdConcrete = vec3(0.27, 0.28, 0.29) * (0.82 + 0.3 * step(0.8, crowdF.y));
-crowdColor = mix(crowdColor, crowdConcrete, max(crowdAisle * (1.0 - crowdNear.a), step(vCrowd.y, 0.3)) * (1.0 - smoothstep(1.3, 3.2, crowdFoot) * 0.5));
-crowdColor = mix(crowdColor, vec3(0.012), crowdPortal);
+// The ray in the stand's own frame: along the row, out from the field, up
+// (only its ratios matter, so it is not normalised).
+vec3 crowdRay = -vViewPosition * mat3(viewMatrix), crowdWorld = cameraPosition + crowdRay;
+vec2 crowdOut = -vCrowdInfo.zw;
+float crowdDO = max(dot(crowdRay.xz, crowdOut), 1e-3);
+float crowdRatio = dot(crowdRay.xz, vec2(-crowdOut.y, crowdOut.x)) / crowdDO;
+float crowdRise = crowdRay.y / crowdDO;
+float crowdClimb = max(vCrowdSlope - crowdRise, 0.04);
+vec2 crowdDU = vec2(dFdx(vCrowd.x), dFdy(vCrowd.x)), crowdDV = vec2(dFdx(vCrowd.y), dFdy(vCrowd.y));
+#ifdef CROWD_LITE
+vec2 crowdDRatio = vec2(0.0), crowdDRise = vec2(0.0);
+#else
+vec2 crowdDRatio = vec2(dFdx(crowdRatio), dFdy(crowdRatio)), crowdDRise = vec2(dFdx(crowdRise), dFdy(crowdRise));
+#endif
+vec2 crowdCellP = vec2(floor(vCrowd.x + 0.5 * mod(floor(vCrowd.y), 2.0)), floor(vCrowd.y));
+crowdHere = crowdBlock(crowdCellP, step(18.0, crowdWorld.y));
+crowdWaveHere = 0.0;
+if (crowdLife.x > 0.0) {
+  float d = mod(atan(crowdWorld.z + 60.0, crowdWorld.x) - crowdLife.y + 3.14159, 6.28318) - 3.14159;
+  crowdWaveHere = crowdLife.x * exp(-d * d * 60.0);
+}
+// The first row whose people the ray can meet: the tallest of them (on
+// their feet with their arms up, a towel over that) reach this high.
+float crowdStand = clamp(max(crowdCheer * 1.5, crowdWaveHere * 2.0), 0.0, 1.0);
+float crowdTop = CROWD_UNIT * (1.32 + 0.72 * crowdStand + 0.3 * crowdLife.z);
+float crowdK = max(0.0, ceil(vCrowd.y - CROWD_BACK - crowdTop / (CROWD_ROW * crowdClimb)));
+vec4 crowdAtA, crowdAtB = vec4(0.0, 0.0, 9.0, 9.0);
+vec4 crowdA = crowdCard(crowdK, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdAtA);
+#ifdef CROWD_LITE
+// Performance: one row of people and the row behind them averaged.
+vec4 crowdB = vec4(0.0), crowdC = vec4(0.0);
+if (crowdA.a < 0.995) {
+  float dv = vCrowd.y - CROWD_BACK - crowdK - 1.0;
+  if (dv >= 0.0) crowdB = crowdRow(vCrowd.x - dv * (CROWD_ROW / CROWD_SEAT) * crowdRatio, crowdK + 1.0, dv * CROWD_ROW * crowdClimb / CROWD_UNIT, vCrowdInfo.y, clamp(crowdAtA.zw * 0.5, 0.012, 0.45), false);
+  crowdB.rgb *= 0.55 + 0.45 * smoothstep(0.05, 0.75, dv * CROWD_ROW * crowdClimb / CROWD_UNIT);
+  // and the rows behind that, as the block's average.
+  float h = (dv - 1.0) * CROWD_ROW * crowdClimb / CROWD_UNIT;
+  crowdC = (dv >= 1.0 ? 0.85 * vCrowdInfo.y * (1.0 - smoothstep(0.75, 1.2, h)) : 0.0) * vec4(crowdHouse(crowdHere.x) * 1.2, 1.0);
+}
+#else
+vec4 crowdB = crowdA.a > 0.995 ? vec4(0.0) : crowdCard(crowdK + 1.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdAtB);
+// Any row behind those two, averaged.
+float crowdDv3 = vCrowd.y - CROWD_BACK - crowdK - 2.0;
+vec4 crowdC = crowdDv3 >= 0.0 && (1.0 - crowdA.a) * (1.0 - crowdB.a) > 0.005 ? crowdRow(vCrowd.x - crowdDv3 * (CROWD_ROW / CROWD_SEAT) * crowdRatio, crowdK + 2.0, crowdDv3 * CROWD_ROW * crowdClimb / CROWD_UNIT, vCrowdInfo.y, vec2(0.1), true) : vec4(0.0);
+#endif
+// Else the stand itself where the ray meets it: dark behind and between
+// people, an empty seat's folded back, the aisles' concrete steps.
+float crowdOpen = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
+vec3 crowdColor = crowdA.rgb + (1.0 - crowdA.a) * (crowdB.rgb + (1.0 - crowdB.a) * crowdC.rgb);
+vec2 crowdFP = vec2(fract(vCrowd.x + 0.5 * mod(crowdCellP.y, 2.0)), fract(vCrowd.y));
+if (crowdOpen > 0.002) {
+  vec3 seat = vec3(0.016, 0.016, 0.02);
+#ifndef CROWD_LITE
+  float fold = step(0.08, crowdFP.x) * step(crowdFP.x, 0.92) * smoothstep(0.12, 0.2, crowdFP.y) * (1.0 - smoothstep(0.64, 0.72, crowdFP.y));
+  fold *= (1.0 - smoothstep(0.3, 0.8, dot(crowdDU, crowdDU))) * (1.0 - crowdTaken(crowdCellP, vCrowdInfo.y, crowdHash(crowdCellP), crowdHere.y));
+  seat = mix(seat, vec3(0.03, 0.045, 0.085) * (0.7 + 0.6 * crowdFP.y), fold);
+#endif
+  seat = mix(seat, vec3(0.27, 0.28, 0.29) * (0.82 + 0.3 * step(0.8, crowdFP.y)), max(crowdAisleAt(vCrowd.x), step(vCrowd.y, 0.3)));
+  crowdColor += crowdOpen * mix(seat, vec3(0.012), crowdPortalAt(vCrowd.x, crowdCellP.y));
+}
+float crowdMask = 1.0 - crowdOpen;
+// The wave: a band of people up out of the shade of the rows in front, arms high.
+crowdColor *= 1.0 + 0.6 * crowdWaveHere;
+// Many rows under one pixel: the average of the house.
+float crowdRows = abs(crowdDV.x) + abs(crowdDV.y);
+if (crowdRows > 1.3) crowdColor = mix(crowdColor, crowdHouse(crowdHere.x) * (0.85 + 0.3 * crowdHash(floor(crowdCellP / 6.0))), smoothstep(1.3, 3.2, crowdRows));
+// For the light and the flashes: the front person.
+bool crowdFirst = crowdA.a > 0.02 || crowdB.a <= 0.0;
+vec4 crowdAt = crowdFirst ? crowdAtA : crowdAtB;
+vec2 crowdCell = vec2(floor(crowdAt.x), crowdFirst ? crowdK : crowdK + 1.0), crowdF = vec2(fract(crowdAt.x), crowdAt.y / 1.2);
+float crowdFoot = max(min(crowdAt.z, 2.0), crowdRows);
+#ifdef CROWD_LITE
+float crowdH1 = fract(dot(crowdCell, vec2(0.618, 0.371)));
+#else
+float crowdH1 = crowdHash(crowdCell);
+#endif
 diffuseColor.rgb = crowdColor * vCrowdInfo.x;
 `;
 
@@ -242,7 +432,7 @@ const CROWD_NORMAL = /* glsl */`
 {
   vec2 crowdTurn = vCrowdInfo.zw + vec2(-vCrowdInfo.w, vCrowdInfo.z) * (crowdH1 - 0.5) * 0.9;
   vec3 crowdFront = normalize((viewMatrix * vec4(crowdTurn.x, 0.3, crowdTurn.y, 0.0)).xyz);
-  normal = normalize(mix(normal, crowdFront, 0.6 * crowdMask * (1.0 - smoothstep(0.3, 0.9, crowdFoot))));
+  normal = normalize(mix(normal, crowdFront, 0.6 * crowdMask * (1.0 - smoothstep(0.6, 1.5, crowdRows))));
 }
 `;
 
@@ -250,8 +440,8 @@ const CROWD_NORMAL = /* glsl */`
 // house sits in the dark) and, at night, the flashes of cameras.
 const CROWD_EMISSIVE = /* glsl */`
 totalEmissiveRadiance += diffuseColor.rgb * crowdSpill;
-{
-  float crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdThere;
+if (crowdFlash > 0.0) {
+  float crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdTaken(crowdCell, vCrowdInfo.y, crowdH1, crowdHere.y);
   float crowdLens = 1.0 - smoothstep(0.05, 0.2, length(crowdF - vec2(0.5, 0.86)));
   totalEmissiveRadiance += vec3(20.0, 21.0, 24.0) * crowdPop * mix(crowdLens, 0.5, smoothstep(0.3, 0.9, crowdFoot));
 }
@@ -260,21 +450,20 @@ totalEmissiveRadiance += diffuseColor.rgb * crowdSpill;
 function crowdMaterial() {
   const uniforms = {
     crowdTime: { value: 0 }, crowdCheer: { value: 0.12 }, crowdFlash: { value: 0 },
-    crowdSpill: { value: new THREE.Color(0, 0, 0) },
+    crowdSpill: { value: new THREE.Color(0, 0, 0) }, crowdLife: { value: new THREE.Vector4(0, 0, 0, 1) },
   };
   const material = new THREE.MeshStandardMaterial({ name: 'crowd', color: '#ffffff', roughness: 0.88, metalness: 0 });
   material.userData.uniforms = uniforms;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'attribute vec4 crowdInfo;\nvarying vec2 vCrowd;\nvarying vec4 vCrowdInfo;\n'
-      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrowd = uv;\nvCrowdInfo = crowdInfo;');
-    shader.fragmentShader = CROWD_PARS + shader.fragmentShader
-      .replace('#include <map_fragment>', CROWD_FRAGMENT)
-      .replace('#include <normal_fragment_maps>', CROWD_NORMAL)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + CROWD_EMISSIVE);
+    shader.vertexShader = 'attribute vec4 crowdInfo;\nvarying vec2 vCrowd;\nvarying vec4 vCrowdInfo;\nvarying float vCrowdSlope;\n'
+      + inject(shader.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\nvCrowd = uv;\nvCrowdInfo = crowdInfo;\nvCrowdSlope = length(normal.xz) / max(normal.y, 0.2);');
+    let fragment = inject(shader.fragmentShader, '#include <map_fragment>', CROWD_FRAGMENT);
+    fragment = inject(fragment, '#include <normal_fragment_maps>', CROWD_NORMAL);
+    shader.fragmentShader = CROWD_PARS + inject(fragment, '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + CROWD_EMISSIVE);
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'crowd-v4';
+  material.customProgramCacheKey = () => 'crowd-v5' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }
 
@@ -680,6 +869,9 @@ export function buildStadium(lens) {
 
   group.updateMatrixWorld(true);
   let cheer = 0.12, party = 0, boardKey = 'club', boardInfo = null;
+  // The wave: where its front is (radians round the bowl), how far up the
+  // house is for it, how long the house has been idle, and laps left.
+  const wave = { front: 0, up: 0, idle: 0, laps: 0 };
   const paintBoard = () => {
     drawBoard(canvas.getContext('2d'), canvas.width, canvas.height, boardInfo);
     boardTexture.needsUpdate = true;
@@ -695,6 +887,14 @@ export function buildStadium(lens) {
     group, heads, crowd, ribbon, screen, suites,
     // How far the house is out of its seats, 0 to 1.
     get cheer() { return cheer; },
+
+    // Performance draws one row of people and the row behind it averaged.
+    setQuality(profile) {
+      const lite = (profile.props ?? 1) < 1;
+      if (lite === (crowd.defines?.CROWD_LITE !== undefined)) return;
+      crowd.defines = lite ? { CROWD_LITE: '' } : {};
+      crowd.needsUpdate = true;
+    },
 
     // Per lighting preset: the lamps' spill on the crowd, camera flashes, how bright the signs are.
     setLighting({ spill = '#000000', flashes = 0, signs = 1, suites: rooms = 0.25 }) {
@@ -727,9 +927,38 @@ export function buildStadium(lens) {
       announce(party > 0 ? RIBBON.win : !r ? RIBBON.idle : r.kind === 'touchdown' ? RIBBON.touchdown : r.kind === 'fieldgoal' ? RIBBON.good : r.firstDown ? RIBBON.first : RIBBON.idle);
       cheer += (want - cheer) * (1 - Math.exp(-dt * (want > cheer ? 6 : 1.2)));
       u.crowdCheer.value = cheer;
+      // Towels come out for a score or a first down, and go as the house sits.
+      const big = party > 0 || score || !!r?.firstDown;
+      u.crowdLife.value.z = big ? THREE.MathUtils.smoothstep(cheer, 0.45, 0.8) : 0;
+      u.crowdLife.value.w = CALM ? 0 : 1;
+      this.updateWave(state, dt, menu);
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;
       u.crowdFlash.value = (this.flashes || 0) * (0.25 + 1.5 * cheer);
       ribbon.emissiveMap.offset.x = (ribbon.emissiveMap.offset.x + dt * (ribbonWords === RIBBON.idle ? 0.012 : 0.03)) % 1;
+    },
+
+    // A house kept waiting starts a wave: after eight idle seconds behind the
+    // title screen, or a dead ball left lying for twelve. It goes round the
+    // bowl twice (about 25 s a lap) and dies away; the house sits at once when
+    // a play starts. Never with reduced motion.
+    updateWave(state, dt, menu) {
+      const u = crowd.userData.uniforms.crowdLife.value;
+      const waiting = !CALM && cheer < 0.3 && (menu || (state.phase === 'dead' && (state.deadTime || 0) > 12));
+      wave.idle = waiting ? wave.idle + dt : Math.min(wave.idle, 0);
+      if (waiting && !wave.laps && wave.idle > (menu ? 8 : 0)) {
+        wave.laps = 2;
+        wave.front = Math.random() * Math.PI * 2;
+      }
+      if (wave.laps) {
+        wave.laps = waiting ? Math.max(0, wave.laps - dt * 0.25 / (Math.PI * 2)) : 0;
+        // The next one waits a while.
+        if (!wave.laps) wave.idle = -12;
+      }
+      if (wave.laps || wave.up > 0.01) wave.front = (wave.front + dt * 0.25) % (Math.PI * 2);
+      const want = wave.laps > 0.03 ? 1 : 0;
+      wave.up += (want - wave.up) * (1 - Math.exp(-dt * (want ? 1.5 : waiting ? 1 : 4)));
+      u.x = wave.up < 0.01 ? 0 : wave.up;
+      u.y = wave.front;
     },
 
     // The down box at the ball; the sticks ten yards apart from where the series began.
