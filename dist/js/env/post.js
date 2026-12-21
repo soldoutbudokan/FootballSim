@@ -339,13 +339,22 @@ void main() {
   vec3 color = texture2D(tColor, vUv).rgb;
 #ifdef USE_SHARPEN
   // Unsharp mask on luminance, in a compressed range so that a lamp or a
-  // glint does not ring, and bounded so that a white line on dark grass
-  // gains an edge, not a halo. The colour keeps its hue: only its level moves.
-  vec3 around = texture2D(tColor, vUv + vec2(texel.x, 0.0)).rgb + texture2D(tColor, vUv - vec2(texel.x, 0.0)).rgb
-              + texture2D(tColor, vUv + vec2(0.0, texel.y)).rgb + texture2D(tColor, vUv - vec2(0.0, texel.y)).rgb;
-  float lc = lumaOf(color) * exposure, la = lumaOf(around) * 0.25 * exposure;
+  // glint does not ring. It brightens by at most 0.06 of that range and
+  // darkens by at most a quarter of the pixel's own level: a white line on
+  // dark grass gains an edge, and the grass beside it no black outline.
+  // The amount follows the local contrast, as in AMD's contrast-adaptive
+  // sharpening: full on the grass and the faces of the numerals, little where
+  // neighbours differ wildly (the crowd's seat-by-seat colour, the far
+  // field's sub-pixel lines), which sharpening would only make fizz.
+  // The colour keeps its hue: only its level moves.
+  vec4 ln = vec4(lumaOf(texture2D(tColor, vUv + vec2(texel.x, 0.0)).rgb), lumaOf(texture2D(tColor, vUv - vec2(texel.x, 0.0)).rgb),
+                 lumaOf(texture2D(tColor, vUv + vec2(0.0, texel.y)).rgb), lumaOf(texture2D(tColor, vUv - vec2(0.0, texel.y)).rgb)) * exposure;
+  float lc = lumaOf(color) * exposure, la = dot(ln, vec4(0.25));
   float tc = lc / (1.0 + lc), ta = la / (1.0 + la);
-  float sharper = clamp(tc + clamp((tc - ta) * sharpen, -0.06, 0.06), 0.0, 0.985);
+  vec4 tn = ln / (1.0 + ln);
+  float lo = min(tc, min(min(tn.x, tn.y), min(tn.z, tn.w))), hi = max(tc, max(max(tn.x, tn.y), max(tn.z, tn.w)));
+  float amount = sharpen * clamp(min(lo, 1.0 - hi) / max(hi, 1e-4), 0.0, 1.0);
+  float sharper = clamp(tc + clamp((tc - ta) * amount, -0.25 * tc, 0.06), 0.0, 0.985);
   color *= (sharper / (1.0 - sharper)) / max(lc, 1e-4);
 #endif
 #ifdef USE_FRINGE
