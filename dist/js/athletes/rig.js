@@ -311,8 +311,25 @@ const AO = {
   neck: v => (0.4 + 0.5 * v) * (1 - 0.4 * smoothstep(0.7, 1, v)),
   sock: v => 1 - 0.5 * (1 - smoothstep(0.1, 0.22, v)),
   forearm: v => 0.87 + 0.13 * smoothstep(0, 0.6, v),
-  collar: v => 0.75 + 0.25 * v,
+  // Down inside the neck of the pads it is dark.
+  collar: v => 1 - 0.85 * smoothstep(0.9, -0.2, v),
 };
+// Skin is not one colour: ruddier and darker over the point of the elbow (at
+// height `elbow` on the piece, on its back side, +Z), paler along the inside.
+function flushed(g, elbow) {
+  const p = g.attributes.position, c = g.attributes.color;
+  for (let i = 0; i < p.count; i++) {
+    const back = smoothstep(-0.02, 0.05, p.getZ(i)), red = back * bumpAt(p.getY(i), elbow, 0.045), pale = 1 - back;
+    c.setXYZ(i, c.getX(i) * (1 - 0.1 * red + 0.05 * pale), c.getY(i) * (1 - 0.2 * red + 0.06 * pale), c.getZ(i) * (1 - 0.2 * red + 0.06 * pale));
+  }
+  return g;
+}
+// The neck of the jersey dips to a V in front, and a little behind: what lies
+// near the rim is let down the slope of the yoke.
+function neckline(y, t, p) {
+  const front = angleBetween(t, FRONT), dip = 0.052 * Math.max(0, 1 - Math.sqrt(front * front + 0.01) / 1.05) + 0.008 * Math.max(0, -Math.sin(t)), s = smoothstep(0.3, 0.37, y);
+  p[1] -= dip * s; p[2] += Math.sign(p[2]) * 0.62 * dip * s;
+}
 // A soft 0..1 bump of half-width w centred on c.
 function bumpAt(x, c, w) { const d = (x - c) / w; return Math.exp(-d * d); }
 
@@ -344,8 +361,8 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // The jersey below the pads: pulled into the belt, blousing a little over
     // it, with soft folds where it bunches at the waist.
     abdomen: loft([
-      { y: -0.04, w: 0.156, d: 0.104 }, { y: 0.028, w: 0.169, d: 0.116 }, { y: 0.068, w: 0.183, d: 0.128 },
-      { y: 0.15, w: 0.188, d: 0.134 }, { y: 0.27, w: 0.199, d: 0.142 },
+      { y: -0.04, w: 0.156, d: 0.104 }, { y: 0.024, w: 0.174, d: 0.12 }, { y: 0.05, w: 0.2, d: 0.142 }, { y: 0.085, w: 0.21, d: 0.151 },
+      { y: 0.15, w: 0.206, d: 0.147 }, { y: 0.27, w: 0.211, d: 0.148 },
     ], {
       ...L(28, 2, 20), capTop: false, capBottom: false, ao: AO.abdomen,
       sculpt: (y, t) => (0.0045 * Math.sin(t * 5 + y * 30 + 1.3) + 0.003 * Math.sin(t * 3 - y * 55)) * smoothstep(0.0, 0.05, y) * (1 - smoothstep(0.09, 0.2, y)),
@@ -353,13 +370,13 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // The jersey over the shoulder pads: a wide, squared yoke whose edge shows
     // through the cloth front and back, split down the sternum and the spine.
     chest: loft([
-      { y: -0.06, w: 0.188, d: 0.131, n: 2.1 }, { y: 0.03, w: 0.21, d: 0.15, n: 2.1 },
-      { y: 0.11, w: 0.232, d: 0.16, n: 2.3 }, { y: 0.17, w: 0.252, d: 0.168, n: 2.5 },
-      { y: 0.23, w: 0.272, d: 0.162, n: 2.6 }, { y: 0.275, w: 0.279, d: 0.151, n: 2.6 },
-      { y: 0.305, w: 0.267, d: 0.139, n: 2.5 }, { y: 0.328, w: 0.236, d: 0.125, n: 2.35 },
-      { y: 0.348, w: 0.182, d: 0.108, n: 2.15 }, { y: 0.362, w: 0.128, d: 0.093 }, { y: 0.374, w: 0.1, d: 0.084 },
+      { y: -0.06, w: 0.2, d: 0.139, n: 2.1 }, { y: 0.03, w: 0.221, d: 0.156, n: 2.15 },
+      { y: 0.11, w: 0.239, d: 0.163, n: 2.35 }, { y: 0.17, w: 0.256, d: 0.168, n: 2.55 },
+      { y: 0.23, w: 0.274, d: 0.163, n: 2.7 }, { y: 0.28, w: 0.281, d: 0.153, n: 2.7 },
+      { y: 0.312, w: 0.268, d: 0.141, n: 2.6 }, { y: 0.334, w: 0.232, d: 0.127, n: 2.4 },
+      { y: 0.35, w: 0.18, d: 0.113, n: 2.2 }, { y: 0.361, w: 0.137, d: 0.101 }, { y: 0.37, w: 0.112, d: 0.092 },
     ], {
-      ...L(30, 2, 24), capBottom: false, flipU: true, ao: AO.chest,
+      ...L(30, 2, 24), capBottom: false, capTop: false, shape: neckline, flipU: true, ao: AO.chest,
       sculpt: (y, t) => {
         const face = Math.abs(Math.sin(t)), plate = smoothstep(0.085, 0.12, y) * (1 - smoothstep(0.2, 0.3, y));
         // The back plate shows less than the chest plate: it would stand off
@@ -369,10 +386,12 @@ export function createGeometries({ low = false, hero = false } = {}) {
           + 0.004 * Math.sin(t * 4 + y * 26) * (1 - smoothstep(0.02, 0.1, y));
       },
     }),
-    collar: loft([{ y: 0.35, w: 0.103, d: 0.091 }, { y: 0.37, w: 0.097, d: 0.086 }, { y: 0.384, w: 0.092, d: 0.081 }], { ...L(16, 1), capTop: false, capBottom: false, ao: AO.collar }),
+    // The collar band round the open neck, turned in over the edge and closed
+    // down onto the neck inside it.
+    collar: loft([{ y: 0.3645, w: 0.129, d: 0.101 }, { y: 0.374, w: 0.111, d: 0.092 }, { y: 0.379, w: 0.102, d: 0.085 }, { y: 0.376, w: 0.097, d: 0.08 }, { y: 0.35, w: 0.093, d: 0.077 }], { ...L(24, 1, 16), capTop: false, capBottom: false, ao: AO.collar, shape: neckline }),
     // Neck and the slope of the trapezius under the collar.
     neck: loft([
-      { y: 0.3, w: 0.11, d: 0.082 }, { y: 0.35, w: 0.088, d: 0.076, z: -0.004 }, { y: 0.39, w: 0.077, d: 0.072, z: -0.004 }, { y: 0.47, w: 0.067, d: 0.067 },
+      { y: 0.235, w: 0.13, d: 0.122 }, { y: 0.3, w: 0.114, d: 0.1 }, { y: 0.35, w: 0.09, d: 0.077, z: -0.004 }, { y: 0.39, w: 0.077, d: 0.072, z: -0.004 }, { y: 0.47, w: 0.067, d: 0.067 },
     ], { ...L(14, 1, 10), capBottom: false, ao: AO.neck }),
     // The lower leg in its sock: calf high at the back, shin to the front, a
     // slim ankle.
@@ -389,7 +408,7 @@ export function createGeometries({ low = false, hero = false } = {}) {
       ]),
     }),
     // Upper arm: biceps to the front (-Z), triceps behind.
-    upperArm: loft([
+    upperArm: flushed(loft([
       { y: 0.05, w: 0.064, d: 0.066 }, { y: -0.02, w: 0.077, d: 0.082 }, { y: -0.12, w: 0.075, d: 0.085, z: -0.003 },
       { y: -0.21, w: 0.07, d: 0.08, z: -0.004 }, { y: -0.3, w: 0.059, d: 0.064, z: -0.001 }, { y: -0.36, w: 0.052, d: 0.055 }, { y: -0.4, w: 0.045, d: 0.047 },
     ], {
@@ -398,19 +417,20 @@ export function createGeometries({ low = false, hero = false } = {}) {
         { y: -0.205, t: BACK, sy: 0.055, st: 0.55, a: 0.0125 },    // -Z is the front of the arm: the biceps
         { y: -0.17, t: FRONT - 0.45, sy: 0.075, st: 0.42, a: 0.0095 }, { y: -0.18, t: FRONT + 0.5, sy: 0.06, st: 0.36, a: 0.007 }, // the two heads of the triceps
         { y: -0.2, t: OUT, sy: 0.08, st: 0.24, a: -0.0045 }, { y: -0.2, t: IN, sy: 0.08, st: 0.24, a: -0.0045 }, // the grooves between
-        { y: -0.37, t: FRONT, sy: 0.025, st: 0.4, a: 0.004 },     // elbow
+        { y: -0.372, t: FRONT, sy: 0.022, st: 0.34, a: 0.007 },     // the point of the elbow
+        { y: -0.31, t: OUT, sy: 0.05, st: 0.5, a: -0.003 }, { y: -0.31, t: IN, sy: 0.05, st: 0.5, a: -0.003 },
       ]),
-    }),
+    }), -0.37),
     // The shoulder-pad cap under the jersey, and the tight sleeve that ends
     // on the biceps. The cap sits out over the deltoid, away from the neck.
     sleeve: loft([
-      { y: 0.062, w: 0.052, d: 0.062, x: 0.004, z: -0.004, n: 2.2 }, { y: 0.049, w: 0.084, d: 0.098, x: 0.001, z: -0.006, n: 2.4 },
-      { y: 0.02, w: 0.1, d: 0.115, x: -0.003, z: -0.008, n: 2.5 }, { y: -0.03, w: 0.102, d: 0.117, x: -0.004, z: -0.008, n: 2.5 },
-      { y: -0.078, w: 0.096, d: 0.107, x: -0.003, z: -0.005, n: 2.35 }, { y: -0.103, w: 0.088, d: 0.095 },
-      { y: -0.15, w: 0.089, d: 0.098, z: -0.002 }, { y: -0.196, w: 0.088, d: 0.097, z: -0.003 }, { y: -0.203, w: 0.078, d: 0.086, z: -0.003 },
+      { y: 0.067, w: 0.06, d: 0.072, x: 0.004, z: -0.004, n: 2.4 }, { y: 0.057, w: 0.088, d: 0.102, x: 0.0, z: -0.006, n: 2.6 },
+      { y: 0.03, w: 0.103, d: 0.119, x: -0.004, z: -0.008, n: 2.8 }, { y: -0.025, w: 0.107, d: 0.122, x: -0.006, z: -0.008, n: 2.8 },
+      { y: -0.075, w: 0.102, d: 0.114, x: -0.005, z: -0.006, n: 2.6 }, { y: -0.107, w: 0.093, d: 0.102, x: -0.002, z: -0.003, n: 2.3 },
+      { y: -0.15, w: 0.091, d: 0.1, z: -0.002 }, { y: -0.196, w: 0.091, d: 0.1, z: -0.003 }, { y: -0.203, w: 0.078, d: 0.086, z: -0.003 },
     ], { ...L(22, 2, 18), capBottom: false, ao: AO.sleeve }),
     // Forearm: full below the elbow, tapering to a narrow wrist.
-    forearm: loft([
+    forearm: flushed(loft([
       { y: 0.035, w: 0.047, d: 0.049 }, { y: -0.012, w: 0.055, d: 0.056, z: -0.002 },
       { y: -0.07, w: 0.065, d: 0.065, z: -0.005 }, { y: -0.13, w: 0.06, d: 0.058, z: -0.004 },
       { y: -0.2, w: 0.049, d: 0.046 }, { y: -0.27, w: 0.035, d: 0.032, z: 0.002 },
@@ -421,8 +441,9 @@ export function createGeometries({ low = false, hero = false } = {}) {
         { y: -0.075, t: OUT + 2.6, sy: 0.065, st: 0.5, a: 0.0085 }, { y: -0.095, t: BACK, sy: 0.07, st: 0.42, a: 0.0055 },   // the outer mass, the flexors
         { y: -0.1, t: FRONT - 0.3, sy: 0.08, st: 0.35, a: 0.0045 }, { y: -0.12, t: OUT + 2.1, sy: 0.09, st: 0.2, a: -0.0035 },
         { y: -0.12, t: BACK - 0.75, sy: 0.09, st: 0.2, a: -0.0035 },
+        { y: 0.0, t: FRONT, sy: 0.03, st: 0.36, a: 0.006 }, { y: -0.2, t: FRONT + 0.2, sy: 0.14, st: 0.14, a: 0.0025 },   // the elbow, and the edge of the bone below it
       ]),
-    }),
+    }), 0),
     // A sweatband around the biceps, below the sleeve.
     band: loft([{ y: -0.232, w: 0.074, d: 0.087, z: -0.004 }, { y: -0.247, w: 0.0735, d: 0.086, z: -0.004 }, { y: -0.262, w: 0.07, d: 0.081, z: -0.003 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
     // The back plate hanging from the shoulder pads over the small of the
@@ -816,9 +837,9 @@ export class Rig {
       // Right-hand limbs are mirror images of the left.
       // (Staff wear a polo's short sleeve, not a cap over a shoulder pad, and trousers cut straight.)
       const cap = staff ? 0.84 * limb ** 0.7 : 1.02 * limb ** 0.7, loose = staff ? 1.12 : 1;
-      const legScale = [s * limb * loose, k, limb * loose], armScale = [s * limb, k, limb], capScale = [s * cap, k, cap];
-      // Muscle scales with the build; wrists and ankles much less.
-      const slim = limb ** -0.5, wristFit = v => { const w = lerp(1, slim, smoothstep(-0.18, -0.33, v.y)); v.x *= w; v.z *= w; };
+      const arms = 1 + (limb - 1) * 0.6, legScale = [s * limb * loose, k, limb * loose], armScale = [s * arms, k, arms], capScale = [s * cap, k, cap];
+      // Muscle scales with the build, more in the legs than the arms; wrists and ankles much less.
+      const slim = limb ** -0.5, wristFit = v => { const w = lerp(1, arms ** -0.5, smoothstep(-0.18, -0.33, v.y)); v.x *= w; v.z *= w; };
       const ankleFit = staff
         ? v => { const w = lerp(1.12, 1.5, smoothstep(-0.08, -0.46, v.y)); v.x *= w; v.z *= w; }
         : v => { const w = lerp(1, slim, smoothstep(-0.3, -0.46, v.y)); v.x *= w; v.z *= w; };
@@ -855,15 +876,15 @@ export class Rig {
       // the arm's twist only builds up toward the elbow. The sleeve's tube
       // keeps clear of the biceps of the biggest builds.
       const arm = { from: upper, to: fore, bones: [['pad' + i, 0.09], ['swing' + i, 0.3], ['upMid' + i, 0.6], [upper, 0.95]] };
-      const fit = 1.05 * limb / cap;
+      const fit = 1.05 * arms / cap;
       const sleeveFit = fit > 1 ? v => { const w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)); v.x *= w; v.z *= w; } : null;
-      body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * limb, 0.45, look.armSleeve ? 0.5 : 0.3), blend: [elbow(fore)], chain: arm });
+      body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.5 : 0.3), blend: [elbow(fore)], chain: arm });
       body(upper, geometry.sleeve, { scale: capScale, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 0.62 * limb ** 0.7, 0.29, 0.55), uv: region(i === 0 ? 'sleeveL' : 'sleeveR', { flipU: i === 0, flipV: true }), chain: arm, warp: sleeveFit, ...dress('shirt') });
       // Elbow to wrist the forearm turns over with the hand, a little at the
       // elbow and all the way at the wrist; tape and gloves follow the same
       // weights as the arm they wrap.
       const turn = { from: fore, to: hand, bones: [[fore, 0.2], ['foreMid' + i, 0.6], ['foreTwist' + i, 1]] };
-      body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * limb, 0.4, look.armSleeve ? 0.5 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
+      body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * arms, 0.4, look.armSleeve ? 0.5 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
       if (look.band && !look.armSleeve) body(upper, geometry.band, { scale: armScale, ...paint(look.band), surface: SURFACE.tape, grain: grain(GRAIN.rib, 0.46, 0.03, 0.7), chain: arm, detail: true });
       if (look.tape) body(fore, geometry.tape, { scale: armScale, color: '#ebe9e2', surface: SURFACE.tape, grain: grain(GRAIN.weave, 0.22, 0.09), uv: plain, blend: [[hand, 0.03]], chain: turn, warp: wristFit, detail: true });
       const gloveScale = [s * gs[0], gs[1], gs[2]], glove = { scale: gloveScale, ...paint(look.glove), surface: SURFACE.glove, grain: [GRAIN.leather, 4, 5, 0.22] };

@@ -39,7 +39,7 @@ export function lineup(benches) {
   for (const side of [1, -1]) {
     const numbers = side > 0 ? NAVY : WHITE;
     const add = (x, z, yaw, pose) => men.push({
-      side, x, z, yaw, pose, number: numbers[(men.length * 7 + 3) % numbers.length],
+      side, x, z, yaw, pose, number: numbers[(men.length * 5 + 3) % numbers.length],
       skin: SKIN_TONES[Math.floor(random() * SKIN_TONES.length)], build: BUILDS[Math.floor(random() * BUILDS.length)],
       phase: random() * 6.283, glove: random() < 0.6, cleat: random() < 0.55,
     });

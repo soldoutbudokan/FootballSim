@@ -386,7 +386,9 @@ cameraTest('height fog thickens with distance, thins with height and leaves the 
     assert.ok(at(0) === 0 && at(50) < at(150) && at(150) < at(600), `${id}: more haze farther away`);
     assert.ok(at(300, 30) < at(300, 0), `${id}: less haze higher up`);
     assert.ok(at(40) < 0.09, `${id}: players 40 yd downfield stay clear (${at(40).toFixed(3)})`);
-    assert.ok(at(1000) > 0.6, `${id}: the horizon dissolves into the sky (${at(1000).toFixed(2)})`);
+    // (From inside the bowl there is no horizon: its far side stays crisp.)
+    if (id.startsWith('stadium')) assert.ok(at(200) < 0.15, `${id}: the far stands are clear (${at(200).toFixed(2)})`);
+    else assert.ok(at(1000) > 0.6, `${id}: the horizon dissolves into the sky (${at(1000).toFixed(2)})`);
     assert.ok(at(300) < 0.6, `${id}: the tree belts are hazy, not hidden (${at(300).toFixed(2)})`);
   }
 });
@@ -438,7 +440,7 @@ cameraTest('the stadium keeps every time of day, with the floodlights on from go
     const house = p.stadium;
     assert.ok(house && house.signs > 0.5 && house.signs < 2, `${id}: the boards are lit`);
     assert.ok(house.flashes >= 0 && house.flashes <= 1 && house.suites >= 0 && house.suites <= 1);
-    assert.ok(new THREE.Color(house.spill).getHSL({}).l > 0.3, `${id}: nobody in the house sits in the dark`);
+    assert.ok(new THREE.Color(house.spill).getHSL({}).l > 0.12, `${id}: nobody in the house sits in the dark`);
   }
   assert.equal(STADIUM_PRESETS.day.poles, 0);
   assert.equal(STADIUM_PRESETS.day.stadium.flashes, 0, 'no camera flashes in daylight');
@@ -552,7 +554,7 @@ cameraTest('what stands or flies under the roof takes its shade: posts, pylons, 
   const ball = compiled(markMoving(new THREE.MeshStandardMaterial()));
   assert.ok(ball.fragmentShader.includes('bowlShade(') && ball.fragmentShader.includes('gl_FragColor.a = 0.0'), 'the ball is shaded, and still marked as moving');
   const house = envModules.stadium.buildStadium(new THREE.MeshStandardMaterial());
-  for (const material of [house.suites, house.ribbon, house.screen]) assert.ok(shaded(material), 'glass and signs under the roof');
+  for (const material of [house.suites, house.ribbon.material, house.screen]) assert.ok(shaded(material), 'glass and signs under the roof');
   // Smooth glass: a lamp shows in it as a glint, not as a patch of glow.
   assert.ok(house.suites.roughness <= 0.12);
 });

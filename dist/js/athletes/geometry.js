@@ -82,9 +82,9 @@ export function mounds(list) {
 // ring's radius: muscle bellies, pads under the cloth, wrinkles. Keys may run
 // up or down (limbs are authored from the joint downwards); `capTop` and
 // `capBottom` always mean the upper and lower end, and faces always point
-// outwards. A partial arc builds a fitted cloth panel; unlike a full tube,
+// outwards. `shape(y, t, point)` may move the finished point itself. A partial arc builds a fitted cloth panel; unlike a full tube,
 // its two edges are not welded.
-export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, arcStart = 0, arcLength = TAU } = {}) {
+export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, shape = null, arcStart = 0, arcLength = TAU } = {}) {
   const rings = interpolateRings(keys, subdiv);
   const positions = [], uvs = [], indices = [], colors = [], occlusion = [];
   const cols = radial + 1, y0 = rings[0].y, y1 = rings[rings.length - 1].y, span = (y1 - y0) || 1;
@@ -97,7 +97,9 @@ export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom =
         const h = sculpt(r.y, t), len = Math.hypot(px, pz) || 1;
         px += px / len * h; pz += pz / len * h;
       }
-      positions.push(r.x + px, r.y, r.z + pz);
+      const at = [r.x + px, r.y, r.z + pz];
+      if (shape) shape(r.y, t, at);
+      positions.push(...at);
       uvs.push(flipU ? 1 - j / radial : j / radial, v);
       shade(v, t);
     }
@@ -181,7 +183,7 @@ export function pants({ low = false, hero = false } = {}) {
         * (1 - 0.25 * Math.exp(-(((leg - 0.74) / 0.03) ** 2)) * front) * (1 - 0.18 * Math.exp(-(((leg - 0.92) / 0.025) ** 2)) * front);
     },
     sculpt: mounds([
-      { y: 0.03, t: BACK + 0.62, sy: 0.075, st: 0.5, a: 0.02 },                // glute
+      { y: 0.03, t: BACK + 0.5, sy: 0.085, st: 0.9, a: 0.014 },                // the seat: knit stretched over it, not into it
       { y: 0.115, t: OUT + 0.25, sy: 0.03, st: 0.4, a: 0.006, flat: 0.6 },     // hip pad
       { y: -0.2, t: FRONT - 0.15, sy: 0.085, st: 0.5, a: 0.013, flat: 0.7 },   // thigh pad
       { y: -0.27, t: OUT + 0.35, sy: 0.1, st: 0.45, a: 0.006 },               // outer quad
@@ -201,7 +203,7 @@ export function pants({ low = false, hero = false } = {}) {
   for (let i = 0; i < p.count; i++) {
     // The cleft of the seat and the crotch lie in shade.
     const deep = (1 - smoothstep(0, 0.03, p.getX(i) + H)) * smoothstep(0.12, 0.05, p.getY(i)) * (p.getZ(i) < 0.02 ? 1 : 0.5);
-    if (deep > 0) occ.setX(i, occ.getX(i) * (1 - 0.52 * deep));
+    if (deep > 0) occ.setX(i, occ.getX(i) * (1 - 0.36 * deep));
     if (p.getX(i) > -H) continue;
     flat[i] = 1;
     p.setX(i, -H);

@@ -33,7 +33,7 @@ export const CLUBS = {
 };
 export const clubFor = (spec, game = false) => (game && spec.team === 'defense' ? CLUBS.visitors : CLUBS.home);
 
-export const SKIN_TONES = ['#e2b08d', '#c98f66', '#a86d47', '#855536', '#633d2b', '#48291d', '#b57f5b', '#70462f'];
+export const SKIN_TONES = ['#e0b496', '#c5946f', '#a27151', '#82593f', '#613f31', '#472b21', '#b08064', '#6e4935'];
 
 // Jersey, number, outline, trim and sleeve-stripe colours for one player.
 export function jerseyFor(spec, game = false) {
@@ -211,42 +211,10 @@ function paintJersey(ctx, x0, y0, spec, index = 0, game = false) {
   // highlight on the panel above it.
   t.rect(0, 0.735, 1, 0.742, shade + '0.2)');
   t.rect(0, 0.742, 1, 0.93, tintTo + '0.035)');
-  // Folds shaded into the cloth: pulled from under the arms towards the
-  // middle of the body, and bunched where the jersey goes into the belt.
-  // Each has a shaded and a lit edge; on white cloth the shade is softer but
-  // still there, or a white jersey reads as a flat shape.
-  const fold = (u0, v0, u1, v1, width, strength) => {
-    ctx.lineCap = 'round';
-    for (const [dy, color, k] of [[0, shade, 1], [-width * 0.55 * PX, tintTo, look.light ? 0.35 : 0.5]]) {
-      for (const w of [1, 0.55]) {
-        ctx.strokeStyle = color + (strength * k * 0.5) + ')'; ctx.lineWidth = width * w * PX;
-        ctx.beginPath(); ctx.moveTo(t.x(u0), t.y(v0) + dy);
-        ctx.quadraticCurveTo(t.x((u0 + u1) / 2), t.y(Math.min(v0, v1) - 0.04) + dy, t.x(u1), t.y(v1) + dy); ctx.stroke();
-      }
-    }
-  };
-  const rnd = i => hashString(spec.id + 'fold' + i);
-  for (const [centre, dir] of [[0.75, 1], [0.75, -1], [0.25, 1], [0.25, -1]]) {
-    for (let i = 0; i < 3; i++) {
-      const v = 0.5 - i * 0.13 - 0.06 * rnd(i + centre * 8 + dir);
-      fold(centre + dir * 0.2, v, centre + dir * (0.05 + 0.05 * rnd(i + 20)), v - 0.12 - 0.08 * rnd(i + 40), 7, look.light ? 0.13 : 0.15);
-    }
-  }
-  for (let i = 0; i < 9; i++) {
-    const u = (i + rnd(i + 60)) / 9, len = 0.05 + 0.06 * rnd(i + 70), v = 0.03 + 0.12 * rnd(i + 80);
-    fold(u, v, u + len, v + 0.03 * (rnd(i + 90) - 0.5), 5, look.light ? 0.13 : 0.15);
-  }
-  // Ribbed collar with a V at the front and the club's diamond under it.
-  t.rect(0, 0.955, 1, 1.02, look.trim);
-  t.rect(0, 0.948, 1, 0.956, shade + '0.3)');
-  ctx.fillStyle = look.trim;
-  ctx.beginPath();
-  ctx.moveTo(t.x(0.75 - 0.04), t.y(0.96)); ctx.lineTo(t.x(0.75), t.y(0.875)); ctx.lineTo(t.x(0.75 + 0.04), t.y(0.96));
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = look.jersey === TEAM.navy ? '#0a1a30' : look.jersey;
-  ctx.beginPath();
-  ctx.moveTo(t.x(0.75 - 0.022), t.y(0.965)); ctx.lineTo(t.x(0.75), t.y(0.91)); ctx.lineTo(t.x(0.75 + 0.022), t.y(0.965));
-  ctx.closePath(); ctx.fill();
+  // The seam of the collar, and the club's diamond under its V. (The top rows
+  // are the trim's: the collar band and the cuffs of the jersey sample them.)
+  t.rect(0, 0.965, 1, 1.02, look.trim);
+  t.rect(0, 0.958, 1, 0.966, shade + '0.3)');
   const dx = 0.009 * t.W, dy = 0.026 * t.H, cx = t.x(0.75), cy = t.y(0.815);
   ctx.fillStyle = look.light ? look.trim : TEAM.silver;
   ctx.beginPath(); ctx.moveTo(cx, cy - dy); ctx.lineTo(cx + dx, cy); ctx.lineTo(cx, cy + dy); ctx.lineTo(cx - dx, cy); ctx.closePath(); ctx.fill();
@@ -447,6 +415,8 @@ function paintHelmets(clubs) {
   if (clubs.length === 1) { t.wrapS = THREE.RepeatWrapping; t.repeat.x = 2; }
   return t;
 }
+// `hex` moved toward white by k.
+const shadeHex = (hex, k) => '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), k * k).getHexString();
 function paintHelmet(ctx, club) {
   const S = 512;
   ctx.scale(2, 2);
@@ -460,19 +430,41 @@ function paintHelmet(ctx, club) {
   ctx.fillStyle = club.band[0]; ctx.fillRect(S / 2 - w / 2 - 2, 0, w + 4, S);
   ctx.fillStyle = club.band[1]; ctx.fillRect(S / 2 - w / 2, 0, w, S);
   ctx.fillStyle = club.band[2]; ctx.fillRect(S / 2 - w * 0.17, 0, w * 0.34, S);
-  // Vent slots either side of the spine, front and back.
-  ctx.fillStyle = '#04080e';
-  for (const [th, ph, rot] of [[38, 44, 0.5], [-38, 44, -0.5], [148, 52, -0.45], [-148, 52, 0.45], [70, 30, 1.2], [-70, 30, -1.2]]) {
+  // What is cut into the shell and screwed to it. Each cut has a lit lower
+  // lip, each screw a bright head: the paint has no relief of its own.
+  const lip = shadeHex(club.shell, 0.34), deep = '#04070c';
+  const slot = (th, ph, rot, long, wide) => {
     const [x, y] = at(th, ph);
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
-    ctx.beginPath(); ctx.ellipse(0, 0, 5, 15, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = lip; ctx.beginPath(); ctx.ellipse(0, 0, wide + 1.4, long + 1.4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = deep; ctx.beginPath(); ctx.ellipse(0, 0, wide, long, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+  };
+  // A line pressed along the shell through points (theta, phi).
+  const seam = (points, side) => {
+    for (const [dx, color, width] of [[0.9, lip, 1.3], [0, deep, 1.5]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); points.forEach(([th, ph], i) => { const [x, y] = at(side * th, ph); if (i) ctx.lineTo(x + dx, y + dx); else ctx.moveTo(x + dx, y + dx); }); ctx.stroke();
+    }
+  };
+  const screw = (th, ph, r = 3) => {
+    const [x, y] = at(th, ph);
+    ctx.fillStyle = deep; ctx.beginPath(); ctx.arc(x, y, r + 1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#c3c8ce'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#5a616a'; ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, Math.PI * 2); ctx.fill();
+  };
+  // Vents either side of the spine, front and back, and one over each temple.
+  for (const s of [-1, 1]) {
+    slot(s * 36, 43, s * 0.5, 13, 3.6); slot(s * 24, 60, s * 0.25, 9, 3); slot(s * 148, 50, -s * 0.45, 13, 3.6); slot(s * 70, 34, s * 1.2, 11, 3.2); slot(s * 160, 74, -s * 0.3, 9, 3);
+    // The edge of the jaw flap, up round the ear, and the seam of the back.
+    seam([[60, 92], [70, 100], [82, 121], [98, 128], [112, 122]], s);
+    seam([[118, 96], [140, 101], [166, 103]], s);
+    screw(s * 57, 97); screw(s * 60, 126); screw(s * 34, 79, 2.6); screw(s * 118, 116); screw(s * 104, 88, 2.4);
   }
   for (const s of [-1, 1]) {
-    // Ear hole with its rubber ring.
-    const [ex, ey] = at(s * 92, 109);
-    ctx.fillStyle = '#1a2230'; ctx.beginPath(); ctx.arc(ex, ey, 13, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#020305'; ctx.beginPath(); ctx.arc(ex, ey, 9, 0, Math.PI * 2); ctx.fill();
+    // Ear hole: a rubber ring in a cut edge.
+    const [ex, ey] = at(s * 92, 110);
+    for (const [r, color] of [[12.5, lip], [11.4, '#15191f'], [9.6, '#3a414b'], [8.6, '#020305']]) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(ex, ey, r, 0, Math.PI * 2); ctx.fill(); }
     // The club mark: two silver chevrons pointing forward (up the texture).
     const [lx, ly] = at(s * 90, 84);
     if (club.mark === 'crown') { crown(ctx, lx, ly + 2, 96, s); continue; }
@@ -645,7 +637,7 @@ function leatherNormal() {
 // Roughness, metalness and sheen per kind of surface; baked per vertex because
 // the squad's cloth, skin, rubber and metal share one material.
 export const SURFACE = {
-  cloth: [0.74, 0, 0.22], pants: [0.56, 0, 0.3], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.6, 0, 0.12],
+  cloth: [0.76, 0, 0.2], pants: [0.68, 0, 0.26], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.5, 0, 0.1],
   eye: [0.12, 0, 0], sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
   collar: [0.85, 0, 0.2], plate: [0.45, 0, 0],
   shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.5, 0, 0], visor: [0.05, 0.85, 0],
@@ -656,12 +648,12 @@ export const SURFACE = {
 // their numbers and the striped pants and socks; the detail array carries the
 // weave of each fabric, the stain noise the wear of a session), one
 // clear-coated material for the helmets, and the ball.
-export function createMaterials(players, { atlasScale = 2, defer = false } = {}) {
+export function createMaterials(players, { atlasScale = 2, defer = false, manager } = {}) {
   const atlas = buildJerseyAtlas(players, { scale: atlasScale, defer });
   return {
     atlas,
     detail: detailTexture(),
-    folds: foldTexture(),
+    folds: foldTexture(manager),
     stain: stainTexture(),
     body: new THREE.MeshPhysicalMaterial({ name: 'athlete-body', map: atlas.texture, vertexColors: true, roughness: 1, metalness: 1, sheen: 1, sheenRoughness: 0.5, sheenColor: '#ffffff' }),
     helmet: new THREE.MeshPhysicalMaterial({ name: 'athlete-helmet', map: helmetTexture(atlas.game), vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.08 }),

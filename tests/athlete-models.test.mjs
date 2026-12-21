@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { decodePng } from '../scripts/bake/png.mjs';
 
 // Geometry tests use the same vendored renderer as the release, without WebGL.
 const THREE = await import('../dist/vendor/three.module.js').catch(() => null);
@@ -42,7 +44,7 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
       }
     }
     const total = gs => Object.values(gs).reduce((n, g) => n + g.index.count / 3, 0);
-    assert.ok(total(full) < 14300, `shared full-detail parts: ${total(full)} triangles`);
+    assert.ok(total(full) < 14450, `shared full-detail parts: ${total(full)} triangles`);
     assert.ok(total(low) < total(full) * 0.4, 'reduced geometry remains substantially cheaper');
     // One athlete: the limbs count twice, one of the two facemasks is worn,
     // and the reduced level has none of the small detail parts.
@@ -54,7 +56,7 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
     // Jointed fingers, one-piece pants, a face and rounder limbs and torso took
     // the full level from 13,600 to about 17,000, eyes, lids and a modelled face
     // a thousand more; the reduced level is as it was.
-    assert.ok(worn < 18500 && wornLow < 3250, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
+    assert.ok(worn < 18600 && wornLow < 3300, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
   } finally { for (const g of [...Object.values(full), ...Object.values(low)]) g.dispose(); }
 });
 
@@ -198,15 +200,16 @@ modelTest('fabric detail layers are tiling, neutral on average and one per kind 
 });
 
 modelTest('the fold map is flat where there is no cloth to fold, and every part has its place in it or none', () => {
-  const data = folds.buildFoldData(), { width, height } = folds.FOLD_MAP;
-  assert.equal(data.length, width * height * 4);
+  // (Baked by scripts/bake-folds.mjs.)
+  const { width, height } = folds.FOLD_MAP, png = decodePng(readFileSync(new URL('../dist/art/folds.png', import.meta.url))), { data } = png;
+  assert.deepEqual([png.width, png.height, png.channels], [width, height, 3]);
   // Mean slope and the share of pixels that carry a fold, over a panel of the uniform atlas.
   const panel = (name, cell) => {
     const [rx, ry, rw, rh] = uniform.REGIONS[name];
     let bent = 0, n = 0; const sum = [0, 0];
     for (let y = Math.round(ry * height); y < Math.round((ry + rh) * height); y++) {
       for (let x = Math.round((cell + rx) * width / folds.CELLS); x < Math.round((cell + rx + rw) * width / folds.CELLS); x++) {
-        const o = (y * width + x) * 4;
+        const o = (y * width + x) * 3;
         sum[0] += data[o] - 127.5; sum[1] += data[o + 1] - 127.5; n++;
         if (Math.abs(data[o] - 127.5) > 6 || Math.abs(data[o + 1] - 127.5) > 6) bent++;
       }
@@ -220,6 +223,12 @@ modelTest('the fold map is flat where there is no cloth to fold, and every part 
   }
   assert.equal(panel('sock', 1).bent, 0, 'socks are ribbed, not folded');
   assert.equal(panel('white', 1).bent, 0);
+  // Folds are simulated once and the panels cut from them: the seams meet.
+  for (const [name, cell] of [['torso', 0], ['sleeveL', 0], ['leg', 1]]) {
+    const [rx, ry, rw, rh] = uniform.REGIONS[name], at = (x, y, c) => data[(y * width + x) * 3 + c];
+    const left = Math.round((cell + rx) * width / folds.CELLS), right = left + Math.round(rw * width / folds.CELLS) - 1;
+    for (let y = Math.round((ry + 0.02) * height); y < Math.round((ry + rh - 0.02) * height); y += 3) for (const c of [0, 1]) assert.ok(Math.abs(at(left, y, c) - at(right, y, c)) < 24, `${name}: the cloth closes round the body at row ${y}`);
+  }
   // Each vertex of a body carries either no place in the map or one inside it.
   const specs = [{ id: 'qb', role: 'qb', number: 12, team: 'offense' }];
   const materials = { body: new THREE.MeshStandardMaterial(), helmet: new THREE.MeshStandardMaterial() };

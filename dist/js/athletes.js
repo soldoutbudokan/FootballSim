@@ -65,7 +65,7 @@ export class Athletes {
     this.handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
     this.fixedAtlas = options.atlasScale !== undefined;
     // (Painted before the first frame: setQuality may change its size first.)
-    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality), defer: true });
+    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality), defer: true, manager: options.manager });
     const geometry = createGeometries(), low = createGeometries({ low: true });
     this.squad = new Squad(scene, players.length, this.materials);
     this.group = this.squad.group;

@@ -25,8 +25,9 @@ vendored('the broadcast curve keeps mid grey, carries sunlit white to white and 
     // Sunlit paint (exposed about 0.7) reads white, not grey.
     assert.ok(toneCurve(0.7, g) >= 0.93, `${id}: exposed 0.7 reaches ${toneCurve(0.7, g).toFixed(3)}`);
     assert.ok(toneCurve(0.7, g) > srgb(acesGrey(0.7)) + 0.07, `${id}: whites brighter than the plain curve`);
-    // Darker than the plain curve below mid grey (contrast), never by more than a fifth.
-    assert.ok(toneCurve(0.05, g) <= srgb(acesGrey(0.05)) && toneCurve(0.05, g) > 0.8 * srgb(acesGrey(0.05)), `${id}: shadows`);
+    // Darker than the plain curve below mid grey (contrast), never by more than 30 %.
+    // (The stadium's is the stronger grade: its air is nearly clear.)
+    assert.ok(toneCurve(0.05, g) <= srgb(acesGrey(0.05)) && toneCurve(0.05, g) > (id.startsWith('stadium') ? 0.7 : 0.8) * srgb(acesGrey(0.05)), `${id}: shadows`);
     let last = -1;
     for (let x = 0.004; x < g.white; x *= 1.03) {
       const v = toneCurve(x, g);
