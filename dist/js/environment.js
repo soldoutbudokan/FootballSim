@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
-import { ContactShadows, FIELD, noiseTexture, sceneZ } from './env/common.js';
-import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfQuality, setTurfVenue } from './env/field.js';
+import { ContactShadows, FIELD, sceneZ } from './env/common.js';
+import { buildGoalPost, buildGround, buildPylons, createTurfMaterial, lineOverlay, setTurfFiltering, setTurfLook, setTurfQuality, setTurfVenue } from './env/field.js';
 import { buildFence, buildFieldhouse, buildFilmTower, buildLampGlow, buildLightPoles, buildTeamBuilding } from './env/facility.js';
 import { buildSidelineProps } from './env/props.js';
 import { GROUND_RADIUS, buildHorizonBuildings, buildParking, buildTerrain, buildTreeLine, buildTrees } from './env/landscape.js';
@@ -9,6 +9,7 @@ import { VenueShadow } from './env/venueshadow.js';
 import { Lighting } from './env/lighting.js';
 import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
+import { TurfMarks } from './env/marks.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
 import { FloodShadow } from './env/floodshadow.js';
@@ -45,6 +46,9 @@ export class Environment {
     const textures = this.loadTextures();
     this.turf = createTurfMaterial(textures);
     buildGround(this.root, this.turf, GROUND_RADIUS);
+    // The record of play in the grass (stamped by scene.js in live play).
+    this.marks = new TurfMarks(renderer);
+    this.turf.userData.uniforms.turfMarks.value = this.marks.texture;
 
     // Goal posts and pylons on both fields.
     this.ribbons = [];
@@ -129,7 +133,6 @@ export class Environment {
       grass: tiled('./assets/grasslight-big.jpg', true),
       dirt: tiled('./assets/sparse_grass_diff_1k.jpg', true),
       normal: tiled('./assets/sparse_grass_nor_gl_1k.jpg', false),
-      noise: noiseTexture(256, 1907, 8, 5),
     };
   }
 
@@ -152,6 +155,7 @@ export class Environment {
     this.lighting.setPoleHeads(stadium ? this.stadium.heads : this.poleHeads);
     setTurfVenue(this.turf, stadium);
     this.grass.setVenue(stadium);
+    this.marks.clear();
     this.setLighting(this.lighting.mode);
     if (stadium && this.spot !== undefined) this.stadium.setChains(this.spot, this.toGo ?? null);
   }
@@ -159,6 +163,7 @@ export class Environment {
   setLighting(mode) {
     this.lighting.setPreset(mode, this.venue);
     this.floodShadow.configure();
+    setTurfLook(this.turf, this.venue, this.lighting.mode);
     const p = this.lighting.preset;
     this.lampLens.emissiveIntensity = p.lamps * 9;
     this.lampGlow.visible = this.lot.glow.visible = p.lamps > 0.5;
@@ -189,6 +194,7 @@ export class Environment {
     this.sideline.detail.visible = level >= 1;
     this.venueShadow.setQuality(level);
     setTurfQuality(this.turf, level >= 1);
+    this.marks.enabled = level >= 1;
     // Anisotropic filtering of the turf is close to free on a GPU but the
     // dearest part of the turf on a software renderer (about a fifth of a
     // Balanced frame on SwiftShader), so it is kept from High up. The paint is
@@ -238,7 +244,7 @@ export class Environment {
 
     if (this.grass.enabled) {
       this.grass.mesh.visible = grass;
-      this.grass.update(dt, focus || target, wind);
+      this.grass.update(dt, focus || target, wind, camera, this.renderer.domElement.height);
     }
     if (this.profile?.detail !== false) this.animateRibbons(wind);
   }

@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { FIELD, StaticBatch, canvasTexture, makeFbm, sceneZ } from './common.js';
+import { FIELD, StaticBatch, canvasTexture, makeFbm, noiseChannels, sceneZ } from './common.js';
 import { applyBowlShade, bowlShaded } from './bowl.js';
 import { CLUB, drawMark, fitText, lettering, letteredTexture } from './club.js';
 
@@ -137,6 +137,8 @@ uniform sampler2D turfGrass;
 uniform sampler2D turfDirt;
 uniform sampler2D turfWear;
 uniform sampler2D turfNoise;
+uniform sampler2D turfSpray;
+uniform sampler2D turfMarks;
 uniform sampler2D turfNumbers;
 uniform sampler2D turfNormal;
 uniform vec3 turfMean;
@@ -149,6 +151,7 @@ uniform float turfNormalScale;
 uniform float turfSecondX;
 uniform float turfSheen;
 uniform float turfTilt;
+uniform vec3 turfSpecTint;
 #ifdef TURF_STADIUM
 uniform sampler2D turfArt;
 #endif
@@ -204,17 +207,20 @@ float fieldPaint(vec2 p, vec2 fw) {
   float inside = step(0.0, cell.x) * step(cell.x, 1.0) * step(0.0, cell.y) * step(cell.y, 1.0);
   float value = 5.0 - abs(5.0 - kn);      // 1..5 -> 10..50
   vec2 atlas = vec2((value - 1.0 + (17.0 + cell.x * 266.0) / 300.0) / 5.0, (16.0 + cell.y * 168.0) / 200.0);
-#ifdef TURF_ANISO
-  paint = max(paint, texture2D(turfNumbers, atlas).a * inside);
-#else
+  // The numbers cover a few per cent of the field, so the atlas is read only
+  // inside a block. The derivatives are taken first, where every pixel of a
+  // quad still runs the same code.
+  vec2 atlasDx = dFdx(atlas), atlasDy = dFdy(atlas);
+#ifndef TURF_ANISO
   // Without anisotropic filtering: the mip level follows the footprint's
   // short axis (at most 4x sharper than its long one), which keeps distant
   // numbers legible for a little aliasing along the long axis.
-  vec2 atlasDx = dFdx(atlas), atlasDy = dFdy(atlas);
   float major = max(length(atlasDx), length(atlasDy)), minor = min(length(atlasDx), length(atlasDy));
   float sharpen = max(major * 0.25, minor) / max(major, 1e-6);
-  paint = max(paint, textureGrad(turfNumbers, atlas, atlasDx * sharpen, atlasDy * sharpen).a * inside);
+  atlasDx *= sharpen;
+  atlasDy *= sharpen;
 #endif
+  if (inside > 0.0) paint = max(paint, textureGrad(turfNumbers, atlas, atlasDx, atlasDy).a);
 
   // Directional arrows beside every number except the 50, toward the nearer goal.
   float goalward = kn < 5.0 ? -1.0 : 1.0;
@@ -257,27 +263,40 @@ vec3 grassTex = g1;
 vec3 variation = clamp(grassTex / turfMean, vec3(0.25), vec3(2.5));
 float detail = luma(grassTex) / luma(turfMean);
 variation = mix(vec3(1.0), mix(vec3(detail), variation, 0.25), 0.7);
-float broad = texture2D(turfNoise, wp / 37.0).r;
-float mottled = texture2D(turfNoise, wp / 11.0 + 0.5).r;
+// Three noises from one fetch of a tile 37 yd across, turned off the field's
+// axes: broad patches (r), mottling about a yard and a half across (g) and
+// clumps half a yard across (b). No lawn is one colour, and the clumps are
+// what still reads from the high cameras once the blade detail has averaged
+// away.
+vec4 turfVary = texture2D(turfNoise, mat2(0.6, -0.8, 0.8, 0.6) * wp / 37.0 + 0.21);
+float broad = turfVary.r, mottled = turfVary.g, clumps = turfVary.b;
+// The record of play on the main field (env/marks.js): grass torn and
+// flattened (r) and soil showing (g) where players planted, cut and went down.
 #ifdef TURF_HQ
-// Clumps a yard or two across: no lawn is one colour, and this is what still
-// reads from the high cameras once the blade detail has averaged away.
-float clumps = texture2D(turfNoise, mat2(0.6, -0.8, 0.8, 0.6) * wp / 3.7 + 0.21).r;
+// The map is coarse (an eighth of a yard) and its marks small: it is read a
+// mip sharper than the footprint asks, or a scuff seen at a low angle would
+// blur away.
+vec2 played = texture(turfMarks, vec2((fp.x + 32.0) / 64.0, (fp.y + 6.0) / 132.0), -1.0).rg
+  * (second ? 0.0 : 1.0) * step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
 #else
-float clumps = mottled;
+const vec2 played = vec2(0.0);
 #endif
 
 // Mow stripes: 5 yd bands between the goal lines, cross-cut in the end zones.
 // The mower lays the blades over, away from itself, so neighbouring bands lean
 // in opposite directions: across the field between the goal lines, along it
 // in the end zones.
-float stripeEdge = min(16.0, 0.5 / max(turfFoot, 1e-4));
+// The bands are a square wave box-filtered over the pixel's footprint: its
+// integral is a triangle wave, so a pixel's average is the difference of two
+// triangle values. Far away a pixel still shows the band it lies in, and one
+// that straddles two shows their mix.
 bool midfield = fp.y > 10.0 && fp.y < 110.0;
-float stripe = midfield
-  ? clamp(sin(3.14159265 * (fp.y - 10.0) / 5.0) * stripeEdge, -1.0, 1.0)
-  : clamp(sin(3.14159265 * (fp.x + 26.666667) / 5.333333) * stripeEdge, -1.0, 1.0);
-// Lean in (x, north) = the turf's tangent frame. Zero off the fields.
-vec2 turfLean = (midfield ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * stripe * onField;
+float stripeU = midfield ? (fp.y - 10.0) / 10.0 : (fp.x + 26.666667) / 10.666667;
+float stripeW = max((midfield ? wfw.y / 10.0 : wfw.x / 10.666667), 1e-4);
+float stripe = clamp(((0.5 - abs(fract(stripeU + 0.5 * stripeW) - 0.5)) - (0.5 - abs(fract(stripeU - 0.5 * stripeW) - 0.5))) / stripeW, -1.0, 1.0);
+// Lean in (x, north) = the turf's tangent frame. Zero off the fields, and
+// gone where the grass has been torn up.
+vec2 turfLean = (midfield ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * stripe * onField * (1.0 - played.r);
 // A blade's broad upper face looks back along its lean: seen (or lit) from
 // behind the lean a band is light and glossy, from in front of it dark. That
 // is why the bands swap as the camera moves around the field. The tilted
@@ -287,10 +306,11 @@ vec3 toEye = cameraPosition - vTurfWorld;
 float eyeDistance = length(toEye);
 vec2 eyeFlat = vec2(toEye.x, -toEye.z) / max(length(toEye.xz), 1e-3);
 float grazing = 1.0 - clamp(toEye.y / max(eyeDistance, 1e-3), 0.0, 1.0);
-float nap = dot(turfLean, -eyeFlat) * (0.25 + 0.45 * grazing) + 0.5 * stripe * onField;
+float nap = dot(turfLean, -eyeFlat) * (0.25 + 0.45 * grazing) + 0.5 * stripe * onField * (1.0 - played.r);
 vec3 maintained = turfColor * (1.0 + turfStripe * nap) * (0.9 + 0.2 * broad);
-// Light bands run a little yellower (more blade face, less shadowed thatch).
-maintained *= mix(vec3(0.985, 1.0, 1.03), vec3(1.03, 1.0, 0.93), 0.5 + 0.5 * clamp(nap, -1.0, 1.0));
+// Light bands run a little yellower (more blade face), dark ones show more
+// of the thatch under the blades, which is warm, not blue.
+maintained *= mix(vec3(0.97, 1.0, 0.95), vec3(1.05, 1.0, 0.9), 0.5 + 0.5 * clamp(nap, -1.0, 1.0));
 maintained *= mix(vec3(1.06, 1.0, 0.84), vec3(0.95, 1.0, 1.08), clumps) * (0.93 + 0.14 * clumps);
 vec3 rough = turfRough * (0.8 + 0.4 * broad) * mix(vec3(1.0), vec3(1.1, 1.02, 0.78), smoothstep(0.45, 0.8, mottled));
 vec3 grass = mix(rough, maintained, onField) * variation;
@@ -302,24 +322,36 @@ float wear = wearSample.r * (second ? 0.55 : 1.0) * onField;
 #ifdef TURF_STADIUM
 wear *= step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
 #endif
-vec3 dirt = texture2D(turfDirt, wp / 2.4).rgb * turfDirtTint;
+wear = max(wear, 0.5 * played.r);
+// Soil shows only where the wear passes 0.45 or play has dug it up:
+// elsewhere it is not read.
+vec2 dirtUv = wp / 2.4, dirtDx = dFdx(dirtUv), dirtDy = dFdy(dirtUv);
+vec3 dirt = vec3(0.0);
+if (wear > 0.44 || played.g > 0.004) dirt = textureGrad(turfDirt, dirtUv, dirtDx, dirtDy).rgb * turfDirtTint;
 // Worn turf first goes thin and straw-coloured, then shows soil in the worst spots.
 grass = mix(grass, grass * vec3(1.1, 1.0, 0.7) * 0.94, smoothstep(0.05, 0.6, wear) * 0.7);
-grass = mix(grass, dirt, smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b));
+// Where play tore it, the grass is crushed every which way: paler and
+// straw-coloured, then soil kicked up through it (never more than about
+// two thirds, however often a spot is dug).
+grass = mix(grass, mix(grass, vec3(luma(grass)) * vec3(1.6, 1.35, 0.7), 0.6) * 1.25, 0.6 * played.r);
+grass = mix(grass, dirt, max(smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b), 0.65 * played.g));
 
 // Paint, sprayed on the grass: the edges follow the blades (a noise offset of
 // about an inch, only while a pixel is finer than that), the troughs between
 // blades stay green, and traffic wears it thin.
 float nearPaint = 1.0 - smoothstep(0.006, 0.03, turfFoot);
 #ifdef TURF_HQ
-vec2 spray = (vec2(texture2D(turfNoise, wp * 0.9).r, texture2D(turfNoise, wp.yx * 1.1 + 0.43).r) - 0.5) * 0.05 * nearPaint;
+vec2 wpDx = dFdx(wp), wpDy = dFdy(wp), spray = vec2(0.0);
+if (nearPaint > 0.0) spray = (textureGrad(turfSpray, wp / 1.6, wpDx / 1.6, wpDy / 1.6).rg - 0.5) * 0.05 * nearPaint;
 float paint = fieldPaint(fp + spray, wfw) * step(0.001, onField);
 #else
 float paint = fieldPaint(fp, wfw) * step(0.001, onField);
 #endif
 float paintWear = 0.86 + 0.14 * mottled - 0.35 * wear * (0.6 + 0.4 * wearSample.b);
 float paintCover = mix(0.93, clamp(0.5 + 0.55 * detail, 0.45, 1.0), nearPaint);
-paint *= clamp(paintWear, 0.0, 1.0) * paintCover;
+// Cleats chew the paint where they tear the grass.
+paint *= clamp(paintWear, 0.0, 1.0) * paintCover * clamp(1.0 - 0.3 * played.r - 0.55 * played.g, 0.0, 1.0);
+float turfCoat = paint;   // how much of the grass is under paint (for its sheen)
 #ifdef TURF_STADIUM
 {
   // The club's paint (premultiplied): both end zones in its colour with its
@@ -327,19 +359,27 @@ paint *= clamp(paintWear, 0.0, 1.0) * paintCover;
   const float HW = 26.666667;
   vec2 ez = fp.y > 60.0 ? vec2((fp.x + HW) / (2.0 * HW), (fp.y - 110.0) / 10.0) : vec2((HW - fp.x) / (2.0 * HW), (10.0 - fp.y) / 10.0);
   float inZone = span(ez.x, 0.0, 1.0, wfw.x / (2.0 * HW)) * span(ez.y, 0.0, 1.0, wfw.y / 10.0);
-  vec4 art = texture2D(turfArt, vec2(clamp(ez.x, 0.002, 0.998), 0.625 + 0.375 * clamp(ez.y, 0.006, 0.994))) * inZone;
   vec2 lg = vec2(fp.x + 7.5, fp.y - 52.5) / 15.0;
   float inMark = step(0.0, lg.x) * step(lg.x, 1.0) * step(0.0, lg.y) * step(lg.y, 1.0);
-  art += texture2D(turfArt, vec2(0.25 * clamp(lg.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(lg.y, 0.004, 0.996))) * inMark;
+  // The art covers the end zones and the mark, a sixth of the field: it is
+  // read only there, with the derivatives taken before the branch.
+  vec2 ezUv = vec2(clamp(ez.x, 0.002, 0.998), 0.625 + 0.375 * clamp(ez.y, 0.006, 0.994)), ezDx = dFdx(ezUv), ezDy = dFdy(ezUv);
+  vec2 lgUv = vec2(0.25 * clamp(lg.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(lg.y, 0.004, 0.996)), lgDx = dFdx(lgUv), lgDy = dFdy(lgUv);
+  vec4 art = vec4(0.0);
+  if (inZone > 0.0) art = textureGrad(turfArt, ezUv, ezDx, ezDy) * inZone;
+  if (inMark > 0.0) art += textureGrad(turfArt, lgUv, lgDx, lgDy);
   float artCover = clamp(paintWear, 0.0, 1.0) * paintCover;
   grass = grass * (1.0 - art.a * artCover) + art.rgb * artCover * (0.8 + 0.2 * clamp(detail, 0.0, 1.4));
+  turfCoat = max(turfCoat, art.a * artCover);
 }
 #endif
-vec3 albedo = mix(grass, turfPaint * (0.8 + 0.2 * clamp(detail, 0.0, 1.4)), paint);
+// The paint is sprayed on the blades, so it leans with them: a line is a
+// little brighter across a light band than across a dark one.
+vec3 albedo = mix(grass, turfPaint * (0.8 + 0.2 * clamp(detail, 0.0, 1.4)) * (1.0 + 0.5 * turfStripe * clamp(nap, -1.0, 1.0)), paint);
 diffuseColor.rgb = albedo;
 // Blades are glossy; painted and worn grass less so. Far away the blade
 // normals average out, so the surface is rougher there (no sparkle).
-float turfGloss = onField * (1.0 - 0.6 * paint) * (1.0 - smoothstep(0.1, 0.7, wear));
+float turfGloss = onField * (1.0 - 0.6 * paint) * (1.0 - smoothstep(0.1, 0.7, wear)) * (1.0 - 0.7 * played.r);
 float turfRoughness = mix(0.93, mix(turfSheen, 0.88, smoothstep(0.02, 0.12, turfFoot)), turfGloss);
 `;
 
@@ -348,8 +388,12 @@ export function createTurfMaterial(textures) {
     turfGrass: { value: textures.grass },
     turfDirt: { value: textures.dirt },
     turfWear: { value: wearTexture() },
-    turfNoise: { value: textures.noise },
+    // The turf's own noise: broad, mottled and clumps in one tile 37 yd
+    // across, and the two offsets of the paint's ragged edge in another.
+    turfNoise: { value: noiseChannels(512, [{ seed: 1907, period: 8, octaves: 5 }, { seed: 1931, period: 27, octaves: 4 }, { seed: 1949, period: 80, octaves: 3 }]) },
+    turfSpray: { value: noiseChannels(256, [{ seed: 1973, period: 12, octaves: 4 }, { seed: 1979, period: 12, octaves: 4 }]) },
     turfNumbers: { value: numberAtlas() },
+    turfMarks: { value: null },
     turfNormal: { value: textures.normal },
     // Mean linear colour of the lawn photograph (used to normalise it).
     turfMean: { value: new THREE.Vector3(0.130, 0.244, 0.018) },
@@ -359,7 +403,8 @@ export function createTurfMaterial(textures) {
     turfPaint: { value: new THREE.Color('#f2f1ea') },
     // Mow stripes: albedo contrast of the nap, how far the bands' shading
     // normals lean (tangent of the angle) and the roughness of healthy blades.
-    turfStripe: { value: 0.3 },
+    turfStripe: { value: 0.24 },
+    turfSpecTint: { value: new THREE.Color(1, 1, 1) },
     turfTilt: { value: 0.065 },
     turfSheen: { value: 0.74 },
     turfNormalScale: { value: 0.55 },
@@ -381,10 +426,18 @@ export function createTurfMaterial(textures) {
     fragment = replaceOnce(fragment, '#include <roughnessmap_fragment>', 'float roughnessFactor = turfRoughness;');
     // Tangent-space normal map sampled in world space; the ground is flat so
     // the tangent frame is the world x / north / up axes in view space.
+    // Light that leaves a grass canopy has been scattered among the blades,
+    // so its sheen is green-yellow, not the white or blue of the sky it
+    // mirrors. The paint's sheen stays neutral.
+    fragment = replaceOnce(fragment, '#include <aomap_fragment>', /* glsl */`
+      vec3 turfSheenTint = mix(turfSpecTint, vec3(1.0), turfCoat);
+      reflectedLight.directSpecular *= turfSheenTint;
+      reflectedLight.indirectSpecular *= turfSheenTint;
+      #include <aomap_fragment>`);
     fragment = replaceOnce(fragment, '#include <normal_fragment_maps>', /* glsl */`
       vec3 mapN = texture2D(turfNormal, wp / 2.19).xyz * 2.0 - 1.0;
       // Blade detail fades as it drops under a pixel; the mown bands lean.
-      mapN.xy *= turfNormalScale * (1.0 - 0.7 * smoothstep(0.02, 0.15, turfFoot));
+      mapN.xy *= turfNormalScale * (1.0 - 0.7 * smoothstep(0.02, 0.15, turfFoot)) * (1.0 + 1.5 * played.r);
       mapN.xy -= turfLean * turfTilt;
       mat3 turfTbn = mat3(
         normalize((viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz),
@@ -395,8 +448,38 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v4-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v8-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
+}
+
+// The grass's look per venue and time of day: the albedo of maintained
+// blades (sRGB), the tint of their sheen (linear; see the shader) and the
+// albedo contrast of the mown bands. The stadium's sky reflection is blue and
+// its haze long, and both land on a green with almost no blue in it, which
+// swings the hue to teal: its grass is lighter and less blue-starved, and its
+// sheen more strongly tinted. At golden hour the low sun and the lamps are
+// warm already, and the same grass would turn khaki: it stays nearer the old
+// green. The facility's photographed sky has a green ground, so its grass was
+// already natural and changes less. The tufts take the same colour and bands.
+export const TURF_LOOK = {
+  stadium: {
+    day: { color: '#405e27', specTint: [0.77, 1, 0.53], stripe: 0.24 },
+    sunset: { color: '#3a5b22', specTint: [0.85, 1, 0.65], stripe: 0.24 },
+    night: { color: '#405e27', specTint: [0.85, 1, 0.65], stripe: 0.24 },
+  },
+  facility: {
+    day: { color: '#37591f', specTint: [0.85, 1, 0.7], stripe: 0.26 },
+    sunset: { color: '#37591f', specTint: [0.85, 1, 0.65], stripe: 0.26 },
+    night: { color: '#37591f', specTint: [0.85, 1, 0.65], stripe: 0.26 },
+  },
+};
+
+export function setTurfLook(material, venue, mode) {
+  const looks = TURF_LOOK[venue] || TURF_LOOK.facility, look = looks[mode] || looks.day;
+  const uniforms = material.userData.uniforms;
+  uniforms.turfColor.value.set(look.color);
+  uniforms.turfSpecTint.value.setRGB(...look.specTint);
+  uniforms.turfStripe.value = look.stripe;
 }
 
 // The stadium field's paint, one atlas: the end zone (53 1/3 x 10 yd) across
@@ -467,7 +550,7 @@ export function setTurfQuality(material, high) {
   material.needsUpdate = true;
 }
 
-function replaceOnce(source, search, replacement) {
+export function replaceOnce(source, search, replacement) {
   if (!source.includes(search)) throw new Error('Shader chunk not found: ' + search);
   return source.replace(search, replacement);
 }
@@ -480,6 +563,12 @@ export function buildGround(parent, material, radius) {
   const ground = new THREE.Mesh(geometry, material);
   ground.position.set(18, 0, sceneZ(60));
   ground.receiveShadow = true;
+  // The turf is the dearest shader in the frame and lies under nearly
+  // everything else: drawn after the other opaque meshes (renderOrder 0), the
+  // depth test rejects the grass behind the stands, the sideline and the
+  // players instead of shading it and painting over it. The tufts (4) and
+  // everything transparent still come after it.
+  ground.renderOrder = 1;
   ground.name = 'turf';
   parent.add(ground);
   return ground;

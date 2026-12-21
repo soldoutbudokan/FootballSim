@@ -1,15 +1,23 @@
 import * as THREE from '../../vendor/three.module.js';
 import { KEEP_NORMAL_FRAGMENT, canvasTexture, makeRandom } from './common.js';
 import { applyBowlShade } from './bowl.js';
+import { replaceOnce } from './field.js';
 
 // Grass tufts near the camera (balanced profile and above). Each tuft is two
 // crossed alpha-tested cards carrying a painted cluster of blades. Tufts live
 // in a square tile that wraps around a focus point in the vertex shader, so
 // they stay fixed in the world while the tile follows the action; tufts fade
-// out toward the tile edge and are suppressed on painted lines and numbers.
+// out toward the tile edge and where they would be too small to read. The
+// blades that stand in a line or a numeral are painted like the turf under
+// them, tips more than roots, with an inch of overspray at the edges.
 
 const TILE = 24;          // yards
 const MAX_TUFTS = 60000;
+// The game camera stands 7-8 yd up: its nearest grass is 8-10 yd away and a
+// blade there is a few pixels tall, a texture rather than a blade (side by
+// side, frames with all, a third and none of the tufts cannot be told apart
+// there). From there a third of them is drawn, for a third of the cost.
+const HIGH_CAMERA = 6, HIGH_SHARE = 0.3;
 
 function tuftTexture() {
   const random = makeRandom(902);
@@ -28,6 +36,45 @@ function tuftTexture() {
   });
 }
 
+const PAINT_COVER = /* glsl */`
+uniform sampler2D tuftNumbers;
+// Paint over a band |d| < w, with about an inch of overspray past its edge.
+float tuftBand(float d, float w) { return 1.0 - smoothstep(w - 0.01, w + 0.035, abs(d)); }
+// How much paint there is at p (0..1): lines, hashes, ticks, border, numerals
+// and arrows, as the turf shader paints them. p: field-local (x, simulation
+// z). The blades are painted per pixel, not per tuft (a tuft is wider than a
+// line: only the blades that stand in the paint are white); the vertex shader
+// asks per tuft, without the numerals' atlas (numerals false).
+float tuftPaintCover(vec2 p, bool numerals) {
+  const float HW = 26.666667;
+  float zl = p.y - 10.0;
+  float k = clamp(floor(zl / 5.0 + 0.5), 0.0, 20.0);
+  float cover = tuftBand(zl - 5.0 * k, (k < 0.5 || k > 19.5) ? 0.1111 : 0.0556) * step(abs(p.x), HW + 0.02);
+  float kh = floor(zl + 0.5), ax = abs(p.x);
+  float tick = step(0.5, kh) * step(kh, 99.5) * step(0.5, mod(kh, 5.0));
+  float hashes = tuftBand(ax - 3.416667, 0.333333) + tuftBand(ax - (HW - 0.444444), 0.333333);
+  cover = max(cover, tuftBand(zl - kh, 0.0556) * tick * min(hashes, 1.0));
+  float border = tuftBand(ax - (HW + 1.0), 1.0) * step(-2.0, p.y) * step(p.y, 122.0);
+  border = max(border, (tuftBand(p.y + 1.0, 1.0) + tuftBand(p.y - 121.0, 1.0)) * step(ax, HW + 2.0));
+  cover = max(cover, min(border, 1.0));
+  // The numerals (the turf's own atlas, a little blurred for the overspray)
+  // and the arrows beside them.
+  const float BW = 1.583333;
+  float kn = clamp(floor(zl / 10.0 + 0.5), 1.0, 9.0), zc = 10.0 + 10.0 * kn;
+  float side = p.x < 0.0 ? -1.0 : 1.0, v = -side * (p.x - side * (HW - 13.0));
+  vec2 cell = vec2((side * (p.y - zc) + BW) / (2.0 * BW), (v + 1.0) * 0.5);
+  if (numerals && cell.x > 0.0 && cell.x < 1.0 && cell.y > 0.0 && cell.y < 1.0) {
+    float value = 5.0 - abs(5.0 - kn);
+    vec2 atlas = vec2((value - 1.0 + (17.0 + cell.x * 266.0) / 300.0) / 5.0, (16.0 + cell.y * 168.0) / 200.0);
+    cover = max(cover, textureLod(tuftNumbers, atlas, 1.0).a);
+  }
+  float du = (p.y - zc) * (kn < 5.0 ? -1.0 : 1.0);
+  float arrowHalf = 0.25 * (1.0 - clamp((du - (BW + 0.2)) / 0.97, 0.0, 1.0));
+  cover = max(cover, tuftBand(du - (BW + 0.685), 0.485) * tuftBand(v - 0.72, arrowHalf) * step(0.5, abs(kn - 5.0)));
+  return cover * step(-2.2, p.y) * step(p.y, 122.2);
+}
+`;
+
 const VERTEX_PARS = /* glsl */`
 uniform vec3 tuftFocus;
 uniform float tuftTile;
@@ -36,37 +83,41 @@ uniform float tuftWind;
 uniform float tuftSecondX;
 uniform float tuftVenue;     // 1 in the stadium: one field, with painted end zones and a midfield mark
 uniform float tuftStripe;
+uniform float tuftFocal;     // pixels per yard of height at one yard from the lens
 attribute vec4 tuftOffset;   // tile x, tile z (scene), height, yaw
 attribute float tuftShade;
 varying float vTuftShade;
 varying float vTuftHeight;
 varying float vTuftBand;
+varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
+`;
 
-float tuftOnPaint(vec2 p) {
-  // p: field-local (x, simulation z). Lines, hashes, border and number blocks.
-  float zl = p.y - 10.0;
-  float line = abs(zl - 5.0 * clamp(floor(zl / 5.0 + 0.5), 0.0, 20.0));
-  float paint = step(line, 0.16) * step(abs(p.x), 26.8);
-  float tick = abs(zl - floor(zl + 0.5));
-  float ax = abs(p.x);
-  paint = max(paint, step(tick, 0.12) * (step(3.0, ax) * step(ax, 3.85) + step(25.8, ax) * step(ax, 26.6)));
-  paint = max(paint, step(26.55, ax) * step(ax, 28.8));
-  float kn = clamp(floor(zl / 10.0 + 0.5), 1.0, 9.0);
-  float zc = 10.0 + 10.0 * kn;
-  paint = max(paint, step(abs(ax - 13.67), 1.15) * step(abs(p.y - zc), 2.9));
-  return paint * step(-2.2, p.y) * step(p.y, 122.2);
-}
+const FRAGMENT_PARS = /* glsl */`
+uniform vec3 tuftColor;
+uniform vec3 tuftPaint;
+uniform vec3 tuftSpecTint;
+uniform float tuftStripe;
+varying float vTuftShade;
+varying float vTuftHeight;
+varying float vTuftBand;
+varying vec3 vTuftField;
+
 `;
 
 const BEGIN_VERTEX = /* glsl */`
 vec2 rel = tuftOffset.xy - tuftFocus.xz;
 vec2 site = tuftFocus.xz + rel - tuftTile * floor(rel / tuftTile + 0.5);
-// Fade with distance from the camera: tufts only read as blades up close.
+// Fade with distance from the camera: tufts only read as blades up close,
+// and one under two pixels tall is a smudge, not a blade.
 float fade = 1.0 - smoothstep(9.0, 15.0, length(site - cameraPosition.xz));
 fade *= 1.0 - smoothstep(0.8, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile));
+fade *= smoothstep(1.5, 3.0, tuftOffset.z * tuftFocal / max(distance(vec3(site.x, 0.0, site.y), cameraPosition), 0.1));
 vec2 sim = vec2(site.x, -site.y);
 vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, sim.y) : sim;
-fade *= 1.0 - tuftOnPaint(local);
+// Paint weighs the blades down, and the lines are cut short before they are
+// sprayed: a tuft rooted in a line stands lower, so the line keeps a soft,
+// ragged edge rather than a crest of white blades.
+fade *= 1.0 - 0.65 * tuftPaintCover(local, false);
 // The stadium's paint: no green blades through the end zones or the mark.
 fade *= 1.0 - tuftVenue * step(abs(local.x), 26.8) * (step(local.y, 10.0) * step(0.0, local.y) + step(110.0, local.y) * step(local.y, 120.0));
 fade *= 1.0 - tuftVenue * step(length(local - vec2(0.0, 60.0)), 7.2);
@@ -82,6 +133,7 @@ float sway = sin(tuftTime * 2.1 + site.x * 0.41 + site.y * 0.29 + tuftShade * 9.
 vec3 transformed = vec3(site.x + across.x + sway * 0.06, position.y * h, site.y + across.y + sway * 0.03);
 vTuftShade = tuftShade;
 vTuftHeight = position.y;
+vTuftField = vec3(local + vec2(across.x + sway * 0.06, -across.y - sway * 0.03), tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2));
 `;
 
 export class GrassTufts {
@@ -127,8 +179,12 @@ export class GrassTufts {
       tuftWind: { value: 0.35 },
       tuftSecondX: { value: 63.333333 },
       tuftVenue: { value: 0 },
+      tuftFocal: { value: 600 },
       tuftStripe: turfUniforms.turfStripe,
       tuftColor: turfUniforms.turfColor,
+      tuftPaint: turfUniforms.turfPaint,
+      tuftSpecTint: turfUniforms.turfSpecTint,
+      tuftNumbers: turfUniforms.turfNumbers,
     };
     const material = new THREE.MeshStandardMaterial({
       map: tuftTexture(), roughness: 0.95, metalness: 0, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide,
@@ -141,24 +197,32 @@ export class GrassTufts {
     });
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, this.uniforms);
-      shader.vertexShader = VERTEX_PARS + shader.vertexShader
-        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
-        .replace('#include <begin_vertex>', BEGIN_VERTEX);
-      shader.fragmentShader = 'uniform vec3 tuftColor;\nuniform float tuftStripe;\nvarying float vTuftShade;\nvarying float vTuftHeight;\nvarying float vTuftBand;\n' + shader.fragmentShader
-        .replace('#include <normal_fragment_begin>', KEEP_NORMAL_FRAGMENT)
-        .replace(
+      let vertex = replaceOnce(shader.vertexShader, '#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);');
+      shader.vertexShader = PAINT_COVER + VERTEX_PARS + replaceOnce(vertex, '#include <begin_vertex>', BEGIN_VERTEX);
+      const fragment = replaceOnce(shader.fragmentShader, '#include <normal_fragment_begin>', KEEP_NORMAL_FRAGMENT);
+      // The blades' sheen is the turf's: tinted by the canopy, neutral on paint.
+      const sheen = replaceOnce(fragment, '#include <aomap_fragment>', /* glsl */`
+        vec3 tuftSheenTint = mix(tuftSpecTint, vec3(1.0), tuftCoat);
+        reflectedLight.directSpecular *= tuftSheenTint;
+        reflectedLight.indirectSpecular *= tuftSheenTint;
+        #include <aomap_fragment>`);
+      shader.fragmentShader = PAINT_COVER + FRAGMENT_PARS + replaceOnce(sheen,
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
         float paleTip = smoothstep(0.4, 1.0, vTuftHeight);
         vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.86 + 0.32 * vTuftShade) * mix(0.9, 1.22, vTuftHeight);
         tuftAlbedo = mix(tuftAlbedo, tuftAlbedo * vec3(1.15, 1.08, 0.8), paleTip * vTuftShade * 0.6);
-        diffuseColor = vec4(tuftAlbedo * (0.84 + 0.22 * tuft.g), tuft.a);
+        // Paint is sprayed from above: it coats the tips and only partly the roots.
+        float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
+        tuftCoat *= mix(0.55, 1.0, vTuftHeight);
+        tuftAlbedo = mix(tuftAlbedo * (0.84 + 0.22 * tuft.g), tuftPaint * (0.86 + 0.14 * vTuftShade), tuftCoat);
+        diffuseColor = vec4(tuftAlbedo, tuft.a);
         `,
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v2';
+    material.customProgramCacheKey = () => 'grass-tufts-v4';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
@@ -166,12 +230,13 @@ export class GrassTufts {
     this.mesh.castShadow = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 4;
+    this.highShare = HIGH_SHARE;
     scene.add(this.mesh);
     this.setCount(0);
   }
 
   setCount(count) {
-    const n = Math.min(MAX_TUFTS, Math.max(0, Math.round(count)));
+    const n = this.count = Math.min(MAX_TUFTS, Math.max(0, Math.round(count)));
     this.mesh.geometry.setDrawRange(0, n * 12);
     this.mesh.visible = n > 0;
     this.enabled = n > 0;
@@ -181,9 +246,24 @@ export class GrassTufts {
     this.uniforms.tuftVenue.value = stadium ? 1 : 0;
   }
 
-  update(dt, focus, wind) {
-    this.uniforms.tuftTime.value += dt;
-    this.uniforms.tuftWind.value = wind;
-    this.uniforms.tuftFocus.value.copy(focus);
+  // `camera` and `height` (the drawing buffer's, in pixels) size the blades
+  // on screen. From a camera higher than HIGH_CAMERA the tile is centred on
+  // the band of ground where blades can still be seen and drawn thinner.
+  update(dt, focus, wind, camera = null, height = 720) {
+    const u = this.uniforms;
+    u.tuftTime.value += dt;
+    u.tuftWind.value = wind;
+    u.tuftFocus.value.copy(focus);
+    let n = this.count;
+    if (camera) {
+      u.tuftFocal.value = height / (2 * Math.tan(camera.fov * Math.PI / 360));
+      if (camera.position.y > HIGH_CAMERA) {
+        const e = camera.matrixWorld.elements, fx = -e[8], fz = -e[10], flat = Math.hypot(fx, fz) || 1;
+        const ahead = Math.max(10, 1.3 * camera.position.y);
+        u.tuftFocus.value.set(camera.position.x + fx / flat * ahead, 0, camera.position.z + fz / flat * ahead);
+        n = Math.round(n * this.highShare);
+      }
+    }
+    this.mesh.geometry.setDrawRange(0, n * 12);
   }
 }

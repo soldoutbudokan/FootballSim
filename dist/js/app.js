@@ -255,6 +255,8 @@ function start() {
   setMode();
   view.firstFrame = true;
   graphics.reset();
+  // A new session starts on a fresh field (env/marks.js).
+  view.environment.marks.clear();
   last = performance.now();
   syncPlay();
 }
@@ -417,6 +419,7 @@ function startComeback(scenario = null) {
   $('practice-mode').value = 'comeback';
   if (inMenu) start(); else syncPlay();
   view.firstFrame = true;
+  view.environment.marks.clear();
   renderBrief();
   openDialog('comeback-brief');
 }
@@ -1324,6 +1327,7 @@ $('apply-settings').onclick = () => {
   if (mode === 'comeback') {
     closeAllDialogs();
     if (inMenu) start();
+    view?.environment.marks.clear();
     renderBrief();
     openDialog('comeback-brief');
     return;
