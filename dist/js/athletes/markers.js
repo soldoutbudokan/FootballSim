@@ -83,10 +83,11 @@ export class Markers {
     this.pop = 1;
   }
 
-  setQuality(profile) {
-    const noShadowMaps = !profile.shadow;
-    this.bodies.material.opacity = noShadowMaps ? 0.55 : 0.3;
-    this.feet.material.opacity = noShadowMaps ? 0.45 : 0.32;
+  // Every tier casts the players' shadows (the sun's map, or the capsules
+  // of env/floodshadow.js), so the blobs are only the contact at the turf.
+  setQuality() {
+    this.bodies.material.opacity = 0.3;
+    this.feet.material.opacity = 0.32;
   }
 
   update(ctx, athletes, controlled, ball, menu) {

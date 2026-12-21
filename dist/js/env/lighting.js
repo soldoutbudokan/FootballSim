@@ -177,26 +177,6 @@ const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
 const UP = new THREE.Vector3(0, 1, 0);
 const TMP_RIGHT = new THREE.Vector3(), TMP_UP = new THREE.Vector3();
 
-// Spot-light shadow aimed at the action instead of down the cone axis, so the
-// dominant pole bank's shadow map spends its texels on the play (the same
-// ~48 yd area the sun's frustum covers by day). The light itself, its cone and
-// its pool on the grass are unchanged. (three.js does not export
-// SpotLightShadow, so the instance's updateMatrices is wrapped.)
-function aimShadowAtAction(spot) {
-  const shadow = spot.shadow, base = shadow.updateMatrices.bind(shadow);
-  shadow.aim = new THREE.Object3D();
-  shadow.coverRadius = SHADOW_SIZE / 2;   // yards around the aim point
-  shadow.updateMatrices = light => {
-    const distance = light.position.distanceTo(shadow.aim.position);
-    shadow.focus = Math.min(1.5, Math.atan(shadow.coverRadius / Math.max(1, distance)) / light.angle);
-    shadow.aim.updateMatrixWorld();
-    const target = light.target;
-    light.target = shadow.aim;
-    base(light);
-    light.target = target;
-  };
-}
-
 export class Lighting {
   constructor(scene, renderer, sky, assetManager) {
     this.scene = scene;
@@ -220,9 +200,9 @@ export class Lighting {
     scene.add(this.sun, this.sun.target);
     this.sunDirection = new THREE.Vector3(0, 1, 0);
     this.focus = new THREE.Vector3(0, 0, -35);
+    // The lamp banks. They cast no shadow maps: their shadows of the players
+    // are drawn from the players' limbs (env/floodshadow.js).
     this.spots = [];
-    this.casters = [];             // the pole lights that cast shadows at night
-    this.poleShadows = 1;          // how many of them (the nearest to the play)
     this.shadowsEnabled = true;
     this.setShadowSize(SHADOW_SIZE);
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -243,12 +223,6 @@ export class Lighting {
       spot.position.copy(head.position);
       spot.target.position.copy(head.aim);
       spot.visible = false;
-      aimShadowAtAction(spot);
-      spot.shadow.camera.near = 6;
-      spot.shadow.camera.far = 160;
-      spot.shadow.bias = -0.0003;
-      spot.shadow.normalBias = 0.03;
-      spot.shadow.mapSize.copy(this.sun.shadow.mapSize);
       this.scene.add(spot, spot.target);
       this.spots.push(spot);
     }
@@ -265,25 +239,14 @@ export class Lighting {
     });
   }
 
-  // By day the sun casts the shadows. At night the pole banks nearest the
-  // play do: one on Balanced, two from High up, so every player throws the
-  // crossed pair of shadows that says "under the lights". None on the
-  // performance tier.
+  // The sun casts the shadow map, from Balanced up and while it is the real
+  // sun. The lamps' and (on Performance) the sun's shadows of the players
+  // are the flood shadows' (env/floodshadow.js).
   updateShadowCasters() {
     const night = this.preset.poles > 0;
     this.sun.castShadow = this.shadowsEnabled && !night;
-    for (const spot of this.spots) spot.castShadow = this.shadowsEnabled && night && this.casters.includes(spot);
-    for (const light of [this.sun, ...this.spots]) if (!light.castShadow) dropShadowMap(light);
+    if (!this.sun.castShadow) dropShadowMap(this.sun);
   }
-
-  // The pole lights nearest a scene-space point (re-chosen only between reps).
-  chooseDominant(point) {
-    const distance = spot => Math.hypot(spot.position.x - point.x, spot.position.z - point.z);
-    this.casters = [...this.spots].sort((a, b) => distance(a) - distance(b)).slice(0, this.poleShadows);
-    this.updateShadowCasters();
-  }
-
-  get dominant() { return this.casters[0] || null; }
 
   setPreset(mode, venue = this.venue) {
     this.mode = PRESETS[mode] ? mode : 'day';
@@ -386,21 +349,10 @@ export class Lighting {
   setQuality(profile) {
     const enabled = profile.shadow > 0;
     this.shadowsEnabled = enabled;
-    const poleShadows = profile.shadow >= 2048 ? 2 : 1;
-    if (poleShadows !== this.poleShadows) {
-      this.poleShadows = poleShadows;
-      this.chooseDominant(this.focus);
-    }
     this.renderer.shadowMap.enabled = enabled;
-    if (enabled) {
-      // A lamp bank is yards wide, so its shadow is soft: past 2048 texels a
-      // spot map only costs memory.
-      for (const light of [this.sun, ...this.spots]) {
-        const size = light === this.sun ? profile.shadow : Math.min(2048, profile.shadow);
-        if (light.shadow.mapSize.x === size) continue;
-        light.shadow.mapSize.set(size, size);
-        dropShadowMap(light);
-      }
+    if (enabled && this.sun.shadow.mapSize.x !== profile.shadow) {
+      this.sun.shadow.mapSize.set(profile.shadow, profile.shadow);
+      dropShadowMap(this.sun);
     }
     this.updateShadowCasters();
   }
@@ -413,7 +365,6 @@ export class Lighting {
     camera.left = camera.bottom = -size / 2;
     camera.right = camera.top = size / 2;
     camera.updateProjectionMatrix();
-    for (const spot of this.spots) spot.shadow.coverRadius = size / 2;
   }
 
   // Keeps the tight shadow frustum centred on the action. The centre snaps to
@@ -432,7 +383,6 @@ export class Lighting {
     this.sun.position.copy(snapped).addScaledVector(d, 120);
     this.sun.target.updateMatrixWorld();
     this.sun.updateMatrixWorld();
-    for (const spot of this.spots) spot.shadow.aim.position.copy(point);
-    if (immediate) this.chooseDominant(point);
+    if (immediate) this.updateShadowCasters();
   }
 }

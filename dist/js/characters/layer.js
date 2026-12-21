@@ -138,6 +138,13 @@ export class AthletesLayer {
     return p ? out.set(p.x || 0, STANDING_HELMET_TOP, -(p.z || 0)) : null;
   }
 
+  // Read-only accessor for the floodlight shadows (env/floodshadow.js): the
+  // active layer's joints, where it can give them (the procedural athletes
+  // can; the skinned ones keep their contact shadows). False otherwise.
+  eachSkeleton(visit) {
+    return typeof this.active.eachSkeleton === 'function' && this.active.eachSkeleton(visit) === true;
+  }
+
   // Never throws: a broken frame still returns the controlled player and
   // leaves world matrices consistent for the render that follows.
   update(state, dt, options) {
