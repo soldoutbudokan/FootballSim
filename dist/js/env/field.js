@@ -478,7 +478,7 @@ export const TURF_LOOK = {
     night: { color: '#46602b', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.66 },
   },
   facility: {
-    day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.88 },
+    day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.74 },
     sunset: { color: '#405f2b', specTint: [0.85, 1, 0.65], stripe: 0.24, raked: 0.3 },
     night: { color: '#3a5226', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.55 },
   },

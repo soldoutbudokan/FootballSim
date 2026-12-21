@@ -35,6 +35,17 @@ export const TACKLE_SWING = { angle: 25 * DEG, rise: 1.2 };
 // players sit in the upper part of the frame.
 const MENU_FRAMING = { landscape: { x: 0.42, y: 0.05 }, portrait: { x: 0, y: 0.38 } };
 
+// After the whistle the game camera cranes down and in to the end of the play:
+// `distance` yards from the ball and `height` above the grass, through a
+// longer lens, over `time` seconds. The result banner fills the lower left,
+// so the ball is kept above and right of the centre (normalised screen).
+// Left alone it backs off again (`away`), before the huddle forms round the
+// lens, to a wider view of it and the defense beyond; from a touchdown's party only a little.
+export const DEAD_RIG = {
+  distance: 10, height: 3.6, fov: 36, delay: 0.35, time: 3.4, framing: { x: 0.14, y: 0.16 }, portrait: { x: 0, y: 0.3 },
+  away: { delay: 4.8, time: 3.6, distance: 21, height: 7.6, party: 0.25 },
+};
+
 const smoothstep = t => { const k = clamp(t, 0, 1); return k * k * (3 - 2 * k); };
 
 // Critically damped spring toward `target` (Unity-style SmoothDamp).
@@ -117,7 +128,7 @@ export class CameraDirector {
       else if (this.mode === 'all22') pose = this.all22Pose(state, controlled, dt);
       else pose = this.gameCamera(state, controlled, aspect);
       smooth = pose.smooth * (1 + this.transition * 1.6);
-      if (state.phase === 'dead') pose = this.deadPose(pose, state);
+      if (state.phase === 'dead') pose = this.deadPose(pose, state, aspect);
     }
     this.apply(pose, smooth, dt);
   }
@@ -233,8 +244,10 @@ export class CameraDirector {
   // toward it. Pushing toward the old look-at point, 12 yd downfield, would
   // carry the camera over the tackle and frame empty grass. The game camera
   // also rises and steps aside (away from the tackle, or from the players
-  // standing over the ball) so a downed carrier is not hidden behind them.
-  deadPose(pose, state) {
+  // standing over the ball) so a downed carrier is not hidden behind them,
+  // then cranes down to him (DEAD_RIG): the players get up, celebrate and walk
+  // off close enough to be people. A kick keeps the wide view of the posts.
+  deadPose(pose, state, aspect = 16 / 9) {
     if (!this.hold) {
       const side = this.mode === 'game' ? (this.swingSide || crowdSide(state)) : 0;
       this.hold = { position: this.position.clone(), target: this.target.clone(), fov: this.fov, side };
@@ -249,6 +262,18 @@ export class CameraDirector {
       const swung = this.swingSide !== 0;
       position.x += this.hold.side * (swung ? 1 : 2.5) * settle;
       position.y += (swung ? 0.5 : 1.4) * settle;
+    }
+    if (this.mode === 'game' && !state.kick) {
+      const R = DEAD_RIG, crane = smoothstep((t - R.delay) / R.time);
+      const dx = position.x - focus.x, dz = position.z - focus.z, flat = Math.hypot(dx, dz) || 1;
+      const away = smoothstep((t - R.away.delay) / R.away.time) * (state.result?.kind === 'touchdown' ? R.away.party : 1);
+      if (away > 0) focus.lerp(huddleOf(state.players), away);
+      const distance = Math.min(flat, R.distance) * (1 - away) + R.away.distance * away, height = Math.min(position.y, R.height) * (1 - away) + R.away.height * away;
+      const near = (flat + (distance - flat) * crane) / flat;
+      position.set(focus.x + dx * near, position.y + (height - position.y) * crane, focus.z + dz * near);
+      const fov = this.hold.fov + (Math.min(this.hold.fov, R.fov) - this.hold.fov) * crane;
+      const framed = aimOffset(position, focus, aspect < 1 ? R.portrait : R.framing, fov, aspect);
+      return { position, target: this.hold.target.clone().lerp(framed, settle), fov, smooth: 0.45 };
     }
     const reach = position.distanceTo(focus);
     const push = Math.min(0.22, t * 0.06) * clamp((reach - 6) / reach, 0, 1);
@@ -344,6 +369,13 @@ export function aimOffset(position, focus, framing, fov, aspect) {
     position.y + Math.tan(pitch) * flat,
     position.z + Math.cos(yaw) * flat,
   );
+}
+
+// Where most of the offense (the first eleven) stands, a little toward the
+// other side: the middle man each way.
+function huddleOf(players) {
+  const at = key => { const all = players.slice(0, 11).map(p => p[key]).sort((a, b) => a - b); return all[all.length >> 1]; };
+  return new THREE.Vector3(at('x'), 1, at('z') + 3);
 }
 
 // The side (-1 or +1, simulation x) the game camera swings to while the
