@@ -163,3 +163,35 @@ gfxTest('the level of detail goes by size on screen and cross-fades instead of p
   assert.equal(drawnBy(athletes, i), '0:0', 'Balanced keeps him detailed to a smaller size');
   athletes.dispose();
 });
+
+gfxTest('close-ups are baked in idle time, the men at the snap first; the jersey atlas is sized by tier', () => {
+  const idle = [];
+  globalThis.requestIdleCallback = callback => idle.push(callback);
+  try {
+    const { sim, camera, athletes } = squadOnField();
+    const squad = athletes.squad, atlas = athletes.materials.atlas, offsets = new Map(atlas.offsets);
+    assert.equal(atlas.px, 1, 'without a tier: the 2048 px atlas');
+    athletes.setQuality({ id: 'high', shadow: 2048, hero: 9 });
+    assert.equal(atlas.px, 2, 'High paints it at 4096 px');
+    assert.deepEqual(new Map(atlas.offsets), offsets, 'every jersey keeps its place in it');
+    for (const material of squad.variants('body')) assert.equal(material.map, atlas.texture);
+    camera.position.set(0, 2.5, -sim.spot);
+    const snapshot = sim.snapshot();
+    assert.equal(snapshot.phase, 'presnap');
+    for (let frame = 0; frame < 5; frame++) {
+      const before = squad.hero.size;
+      athletes.update(snapshot, 1 / 60);
+      assert.equal(squad.hero.size, before, 'nothing is baked inside a frame');
+    }
+    // One bake per idle callback: the quarterback, the back, the center and the guards first.
+    const first = [];
+    while (idle.length && first.length < 5) { const before = new Set(squad.hero.keys()); idle.shift()(); for (const i of squad.hero.keys()) if (!before.has(i)) first.push(athletes.rigList[i].spec.id); }
+    assert.deepEqual(first, ['QB', 'R', 'C', 'LG', 'RG']);
+    athletes.setQuality({ id: 'balanced', shadow: 1024, hero: 0 });
+    assert.equal(atlas.px, 1, 'Balanced goes back to 2048 px');
+    assert.equal(squad.hero.size, 0);
+    athletes.dispose();
+  } finally {
+    delete globalThis.requestIdleCallback;
+  }
+});

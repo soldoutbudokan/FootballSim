@@ -44,6 +44,11 @@ const REFERENCE_FOV = 46;
 // apart), and the HERO_KEEP most recently used are kept.
 export const HERO_MAX = 6;
 const HERO_BAND = 1.5, HERO_AHEAD = 2, HERO_KEEP = 12, HERO_SPACING = 4;
+// Close-ups are baked off the frame, in the browser's idle time (within
+// BAKE_WAIT ms at the latest); the men nearest the ball at the snap are baked
+// at the first presnap, before anyone needs them. Without idle callbacks
+// (Node) a bake runs in the frame, HERO_SPACING frames apart.
+const PREBAKE = ['R', 'C', 'LG', 'RG'], BAKE_WAIT = 400;
 // Highest ball (yards) a player reaches for: a leaping two-hand catch.
 const CATCH_TOP = 2.6;
 
@@ -52,14 +57,14 @@ export const HELMET_REFLECTION = 1.6;
 
 export class Athletes {
   // options.camera: the scene camera, for the distance level of detail
-  // (without it the controlled player stands in for the camera).
+  // (without it the controlled player stands in for the camera);
+  // options.quality: the graphics profile it starts with.
   constructor(scene, players, options = {}) {
     this.scene = scene;
     this.camera = options.camera || null;
-    // Phones and tablets keep the 2048 px jersey atlas; everything else paints
-    // it at twice the size.
-    const handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
-    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? (handheld ? 1 : 2) });
+    this.handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+    this.fixedAtlas = options.atlasScale !== undefined;
+    this.materials = createMaterials(players, { atlasScale: options.atlasScale ?? this.atlasScale(options.quality) });
     const geometry = createGeometries(), low = createGeometries({ low: true });
     this.squad = new Squad(scene, players.length, this.materials);
     this.group = this.squad.group;
@@ -88,6 +93,9 @@ export class Athletes {
     this.heroUsed = new Float64Array(players.length);
     this.frame = 0;
     this.lastBake = -Infinity;
+    this.bakes = new Set();   // athletes waiting for their close-up body, nearest first
+    this.idle = 0;
+    this.prebaked = false;
     this.ball = new Football(this.group, this.materials);
     this.markers = new Markers(this.group, players.length);
     this.qbId = players.find(p => p.role === 'qb')?.id ?? 'QB';
@@ -108,7 +116,25 @@ export class Athletes {
     this.lodPixels = LOD_PIXELS[profile.id] ?? 0;
     this.heroDistance = profile.hero || 0;
     this.squad.warmFades();
-    if (!this.heroDistance) for (const i of [...this.squad.hero.keys()]) this.squad.removeHero(i);
+    if (!this.heroDistance) {
+      for (const i of [...this.squad.hero.keys()]) this.squad.removeHero(i);
+      this.bakes.clear(); this.prebaked = false;
+    }
+    if (!this.fixedAtlas) this.setAtlas(this.atlasScale(profile));
+  }
+
+  // The jersey atlas: 4096 px on High and Ultra, where close-ups show it;
+  // 2048 px on the lower tiers and on phones and tablets.
+  atlasScale(profile) {
+    return !this.handheld && (profile?.id === 'high' || profile?.id === 'ultra') ? 2 : 1;
+  }
+
+  setAtlas(px) {
+    const atlas = this.materials.atlas;
+    if (atlas.px === px) return;
+    const old = atlas.texture, texture = atlas.repaint(px);
+    for (const material of this.squad.variants('body')) { material.map = texture; material.needsUpdate = true; }
+    old.dispose();
   }
 
   // The lighting preset's fill, bounce and rim for the players (env/lighting.js).
@@ -179,17 +205,13 @@ export class Athletes {
   chooseHeroes(close, near) {
     close.sort((a, b) => a[0] - b[0]);
     this.frame++;
-    let heroes = 0, baked = this.frame - this.lastBake < HERO_SPACING;
+    let heroes = 0;
     for (const [d, i, was] of close) {
       if (heroes < HERO_MAX && d < (was ? near + HERO_BAND : near)) { this.levels[i] = HERO; heroes++; }
       if (this.squad.hero.has(i)) this.heroUsed[i] = this.frame;
-      else if (!baked) {
-        this.heroGeometry ||= createGeometries({ hero: true });
-        this.squad.addHero(i, this.rigList[i].buildHero(this.heroGeometry));
-        this.heroUsed[i] = this.lastBake = this.frame;
-        baked = true;
-      }
+      else this.bakes.add(i);
     }
+    this.drainBakes();
     if (this.squad.hero.size > HERO_KEEP) {
       let stale = -1;
       for (const i of this.squad.hero.keys()) if (this.levels[i] !== HERO && (stale < 0 || this.heroUsed[i] < this.heroUsed[stale])) stale = i;
@@ -200,6 +222,11 @@ export class Athletes {
   // height: the drawing buffer's height (px), for the level of detail.
   update(state, dt, { menu = false, replay = false, height = 0 } = {}) {
     const ctx = this.frameContext(state, dt, menu);
+    if (ctx.presnap && !menu && this.heroDistance > 0 && !this.prebaked) {
+      this.prebaked = true;
+      for (const id of [this.qbId, ...PREBAKE]) if (this.index.has(id) && !this.squad.hero.has(this.index.get(id))) this.bakes.add(this.index.get(id));
+      this.drainBakes();
+    }
     const eye = this.camera?.position, lens = this.lens();
     for (const p of state.players) {
       const anim = this.animators.get(p.id);
@@ -301,6 +328,26 @@ export class Athletes {
     return ctx;
   }
 
+  // Bakes the next close-up body waiting: in an idle callback where there is
+  // one, else in this frame if the last bake was HERO_SPACING frames ago.
+  drainBakes() {
+    if (!this.bakes.size || this.idle) return;
+    if (typeof requestIdleCallback === 'function') {
+      this.idle = requestIdleCallback(() => { this.idle = 0; this.bakeNext(); this.drainBakes(); }, { timeout: BAKE_WAIT });
+    } else if (this.frame - this.lastBake >= HERO_SPACING) this.bakeNext();
+  }
+
+  bakeNext() {
+    for (const i of this.bakes) {
+      this.bakes.delete(i);
+      if (this.disposed || !this.heroDistance || this.squad.hero.has(i)) continue;
+      this.heroGeometry ||= createGeometries({ hero: true });
+      this.squad.addHero(i, this.rigList[i].buildHero(this.heroGeometry));
+      this.heroUsed[i] = this.lastBake = this.frame;
+      return;
+    }
+  }
+
   // Scene-space point at the crown of player `id`'s helmet, wherever his
   // pose puts it (a crouched stance, a dive). Used for the receiver badges.
   helmetTop(id, out) {
@@ -314,6 +361,9 @@ export class Athletes {
   // skinned athletes replace it). Every geometry, material and texture under
   // the group belongs to this instance.
   dispose() {
+    this.disposed = true;
+    if (this.idle && typeof cancelIdleCallback === 'function') cancelIdleCallback(this.idle);
+    this.bakes.clear();
     this.group.removeFromParent();
     const textures = new Set();
     this.group.traverse(o => {

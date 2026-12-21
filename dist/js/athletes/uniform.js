@@ -132,8 +132,10 @@ function canvas(w, h) {
 // package, with room to spare.
 
 export const ATLAS = { cols: 4, rows: 8, cellW: 512, cellH: 256, pad: 4 };
-// Cells are painted at `ATLAS.scale` times that size: 2 (a 4096 px atlas)
-// keeps the numerals, nameplates and seams crisp in close-ups.
+// Cells are painted at a scale times that size: 2 (a 4096 px atlas) keeps
+// the numerals, nameplates and seams crisp in close-ups on High and Ultra;
+// the lower tiers, which have no close-ups, paint 1 (2048 px, a quarter of
+// the memory and of the texture reads' bandwidth).
 let PX = 1;
 
 // Invented surnames for the nameplates, picked by the player's id.
@@ -319,40 +321,55 @@ function paintShared(ctx, x0, y0) {
   sock.rect(-0.2, 0.56, 1.2, 0.6, TEAM.silver); sock.rect(-0.2, 0.64, 1.2, 0.68, TEAM.silver);
 }
 
+// The atlas can be painted again at another scale (atlas.repaint(px), into a
+// new texture); every place in it is a fraction of its size, so the bodies'
+// texture coordinates hold at any scale.
 export function buildJerseyAtlas(players, { scale: px = 2 } = {}) {
   const { cols, rows } = ATLAS;
   if (players.length >= cols * rows) throw new Error('Jersey atlas holds ' + (cols * rows - 1) + ' players');
-  const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px, pad = ATLAS.pad * px;
-  const c = canvas(cols * cellW, rows * cellH), ctx = c.getContext('2d');
-  const origin = (x0, y0) => [(x0 + pad) / c.width, 1 - (y0 + cellH - pad) / c.height];
-  const offsets = new Map();
-  const last = cols * rows - 1, sx = (last % cols) * cellW, sy = Math.floor(last / cols) * cellH;
+  const last = cols * rows - 1, offsets = new Map();
+  const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
+  players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
+  let ctx = null;
   const paint = () => {
+    const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px;
     PX = px;
     players.forEach((spec, i) => {
       const x0 = (i % cols) * cellW, y0 = Math.floor(i / cols) * cellH;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, cellW, cellH); ctx.clip();
       paintJersey(ctx, x0, y0, spec, i);
       ctx.restore();
-      offsets.set(spec.id, origin(x0, y0));
     });
-    paintShared(ctx, sx, sy);
+    paintShared(ctx, (last % cols) * cellW, Math.floor(last / cols) * cellH);
     PX = 1;
   };
-  paint();
-  const texture = new THREE.CanvasTexture(c);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const scale = [(ATLAS.cellW - 2 * ATLAS.pad) / (cols * ATLAS.cellW), (ATLAS.cellH - 2 * ATLAS.pad) / (rows * ATLAS.cellH)];
+  const shared = origin(last % cols, Math.floor(last / cols)), [wx, wy, ww, wh] = REGIONS.white;
+  const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
+  const atlas = {
+    offsets, scale, white, shared, texture: null, px: 0,
+    // Paints the atlas at px times the cell size into a new texture; the old
+    // one is the caller's to dispose.
+    repaint(scaleTo) {
+      px = scaleTo;
+      const c = canvas(cols * ATLAS.cellW * px, rows * ATLAS.cellH * px);
+      ctx = c.getContext('2d');
+      paint();
+      const texture = new THREE.CanvasTexture(c);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 8;
+      atlas.texture = texture; atlas.px = px;
+      return texture;
+    },
+  };
+  atlas.repaint(px);
   // The nameplates are set in the interface's condensed face; if it was not
   // loaded yet they were painted in a fallback, so paint again once it is.
   const face = '700 20px "Barlow Condensed"';
   if (typeof document !== 'undefined' && document.fonts?.load && !document.fonts.check(face)) {
-    document.fonts.load(face).then(found => { if (found.length) { paint(); texture.needsUpdate = true; } }).catch(() => {});
+    document.fonts.load(face).then(found => { if (found.length) { paint(); atlas.texture.needsUpdate = true; } }).catch(() => {});
   }
-  const scale = [(cellW - 2 * pad) / c.width, (cellH - 2 * pad) / c.height], shared = origin(sx, sy);
-  const [wx, wy, ww, wh] = REGIONS.white;
-  const white = [shared[0] + (wx + ww / 2) * scale[0], shared[1] + (wy + wh / 2) * scale[1]];
-  return { texture, offsets, scale, white, shared };
+  return atlas;
 }
 
 // ---------------------------------------------------------------------------
