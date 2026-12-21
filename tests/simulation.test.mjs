@@ -367,7 +367,7 @@ test('after the whistle players pull up, blocks release and the tackled carrier 
   const s=practice(7);s.snap();advance(s,12);assert.equal(s.result.kind,'sack');
   const tackler=s.byId[s.tackler];advance(s,1.5);
   assert.equal(s.byId.QB.action,'down');assert.equal(tackler.action,'tackle');
-  assert.ok(s.players.every(p=>p.engaged===null));assert.ok(s.players.every(p=>Math.hypot(p.vx,p.vz)<.05),'everyone has stopped');
+  assert.ok(s.players.every(p=>p.engaged===null));assert.ok(s.players.every(p=>Math.hypot(p.vx,p.vz)<3),'nobody faster than a jog');
   assert.ok(s.players.every(p=>!['cut','juke','throw','catch','block','stumble'].includes(p.action)));
 });
 
@@ -434,7 +434,7 @@ test('after a tackle the other defenders pull up beside the pile instead of lini
       const file = Math.abs(a.x - b.x) < 0.9 && Math.abs(a.z - b.z) > 0.6 && Math.abs(a.x - c.x) < 1.2 && Math.abs(b.x - c.x) < 1.2;
       assert.ok(!file, `${play}/${seed}: ${a.id} and ${b.id} in single file behind the carrier`);
     }
-    assert.ok(s.players.every(p => Math.hypot(p.vx, p.vz) < 0.05), `${play}/${seed}: everyone has stopped`);
+    assert.ok(s.players.every(p => Math.hypot(p.vx, p.vz) < 3), `${play}/${seed}: nobody faster than a jog`);
   }
   assert.ok(reps > 50, 'enough tackled reps: ' + reps);
 });
@@ -586,4 +586,26 @@ test('a beaten blocker stumbles for a moment, then can pick up a rusher again', 
   while (s.time < o.beatenUntil - 2 * STEP) { hold();s.step(STEP);assert.equal(o.lock, null, 'no block while beaten');assert.equal(o.action, 'stumble'); }
   for (let i = 0; i < 12 && !o.lock; i++) { hold();s.step(STEP); }
   assert.equal(o.lock, d.id, 'recovered, he picks the rusher up again');assert.equal(d.engaged, o.id);
+});
+
+test('after a tackle everyone gets up, walks to his side and the offense huddles, with nobody inside anybody', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    const s = new Simulation(seed, { offense: ['zone', 'mesh', 'stretch'][seed % 3], coverage: 'cover3', difficulty: 'pro', mode: 'reps', fumbles: false });
+    s.snap();
+    for (let i = 0; i < 3600 && s.phase !== 'dead'; i++) s.step(STEP, { z: 1, sprint: true });
+    const result = JSON.stringify(s.result);
+    for (let i = 0; i < 12 / STEP; i++) {
+      s.step(STEP);
+      const up = s.players.filter(p => !['down', 'tackle'].includes(p.action) || s.backUp(p));
+      if (s.deadTime < 5) continue;
+      for (const p of up) assert.ok(Math.hypot(p.vx, p.vz) < 3.6, `${seed}: ${p.id} walks`);
+      for (const a of up) for (const b of up) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 0.4, `${seed}: ${a.id} stands clear of ${b.id} at ${s.deadTime.toFixed(1)}`);
+    }
+    assert.equal(JSON.stringify(s.result), result);
+    if (s.result.kind !== 'tackle') continue;
+    const men = s.offense, x = men.reduce((n, p) => n + p.x, 0) / men.length, z = men.reduce((n, p) => n + p.z, 0) / men.length;
+    const near = men.filter(p => Math.hypot(p.x - x, p.z - z) < 3.2);
+    assert.ok(near.length >= 8, `${seed}: ${near.length} men in the huddle`);
+    assert.ok(near.filter(p => Math.sin(p.facing) * (x - p.x) + Math.cos(p.facing) * (z - p.z) > 0).length >= near.length - 2, `${seed}: they face in`);
+  }
 });

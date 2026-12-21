@@ -296,6 +296,25 @@ export class Animator {
     this.cycle += advance;
   }
 
+  // Standing about: nobody stands to attention. The weight goes from one leg
+  // to the other every few seconds, the free foot set forward and turned out,
+  // the back a little slumped under the pads, which hold the arms off the
+  // body; each man on his own side and clock.
+  standing(pose, ctx, w) {
+    if (w <= 0) return;
+    const side = this.seed < 0.5 ? 1 : -1, free = side > 0 ? 1 : 0, turn = Math.sin(ctx.time * (0.42 + 0.2 * this.seed) + this.seed * 11);
+    const over = w * (0.6 + 0.4 * turn) * side;
+    pose.pelvis.x += 0.045 * over; pose.pelvis.y -= 0.014 * w;
+    pose.hips.z -= 0.075 * over; pose.hips.y += 0.1 * side * w; pose.spine.z += 0.085 * over; pose.spine.y -= 0.07 * side * w;
+    pose.spine.x += 0.075 * w; pose.head.x -= 0.03 * w;
+    pose.head.y += 0.35 * w * Math.sin(ctx.time * 0.31 + this.seed * 23); pose.head.z -= 0.03 * over;
+    for (let i = 0; i < 2; i++) {
+      pose.feet[i].x += SIDES[i] * 0.045 * w;
+      if (i === free) { pose.feet[i].z += 0.1 * w; pose.footRot[i].y += SIDES[i] * 0.22 * w; pose.knees[i].x += SIDES[i] * 0.2 * w; }
+      armAngles(pose, i, this.dims, 0.1 + (i === free ? 0.1 : 0), 0.45 + (i === free ? 0.15 : 0), 0.2, 0.12, w);
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Locomotion base pose: walk, jog, sprint, backpedal and shuffle from one
   // parametric gait, with stance feet pinned to the ground in world space.
@@ -416,6 +435,7 @@ export class Animator {
       // The shoulder comes forward with the arm.
       pose.aim[i] = 0; pose.toes[i] = 0; pose.shoulders[i].set(0.03 * run, 0.14 * w * run * (1 - bp));
     }
+    this.standing(pose, ctx, (1 - smoothstep(0.05, 0.7, v)) * (ctx.dead ? 1 : 0.4));
   }
 
   // Keeps a falling or lying body on top of the turf: raises the tilt pivot

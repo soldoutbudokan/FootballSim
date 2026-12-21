@@ -359,10 +359,11 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // edge and belt sit clearly outside it, so the two never intersect.
     belt: loft([{ y: 0.122, w: 0.197, d: 0.134 }, { y: 0.158, w: 0.192, d: 0.132 }], { ...L(28, 1, 20), capTop: false, capBottom: false }),
     // The jersey below the pads: pulled into the belt, blousing a little over
-    // it, with soft folds where it bunches at the waist.
+    // it, with soft folds where it bunches at the waist. It ends inside the
+    // chest piece, so the numbers' lower edge is the chest's own.
     abdomen: loft([
       { y: -0.04, w: 0.156, d: 0.104 }, { y: 0.024, w: 0.174, d: 0.12 }, { y: 0.05, w: 0.2, d: 0.142 }, { y: 0.085, w: 0.21, d: 0.151 },
-      { y: 0.15, w: 0.206, d: 0.147 }, { y: 0.27, w: 0.211, d: 0.148 },
+      { y: 0.14, w: 0.208, d: 0.149 }, { y: 0.19, w: 0.192, d: 0.134 }, { y: 0.27, w: 0.172, d: 0.114 },
     ], {
       ...L(28, 2, 20), capTop: false, capBottom: false, ao: AO.abdomen,
       sculpt: (y, t) => (0.0045 * Math.sin(t * 5 + y * 30 + 1.3) + 0.003 * Math.sin(t * 3 - y * 55)) * smoothstep(0.0, 0.05, y) * (1 - smoothstep(0.09, 0.2, y)),
@@ -370,7 +371,7 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // The jersey over the shoulder pads: a wide, squared yoke whose edge shows
     // through the cloth front and back, split down the sternum and the spine.
     chest: loft([
-      { y: -0.06, w: 0.2, d: 0.139, n: 2.1 }, { y: 0.03, w: 0.221, d: 0.156, n: 2.15 },
+      { y: -0.06, w: 0.207, d: 0.147, n: 2.05 }, { y: 0.03, w: 0.221, d: 0.156, n: 2.15 },
       { y: 0.11, w: 0.239, d: 0.163, n: 2.35 }, { y: 0.17, w: 0.256, d: 0.168, n: 2.55 },
       { y: 0.23, w: 0.274, d: 0.163, n: 2.7 }, { y: 0.28, w: 0.281, d: 0.153, n: 2.7 },
       { y: 0.312, w: 0.268, d: 0.141, n: 2.6 }, { y: 0.334, w: 0.232, d: 0.127, n: 2.4 },
@@ -792,7 +793,11 @@ export class Rig {
     const bellyFit = v => {
       v.z += (paunch * front(v.z) * bump(-0.16, 0.32, v.y) + 0.012 * smoothstep(0.03, -0.07, v.z) * bump(-0.06, 0.26, v.y)) / belly[2];
     };
-    const chestFit = v => { v.z += 0.5 * paunch * front(v.z) * (1 - smoothstep(-0.06, 0.1, v.y)) / depth; };
+    const chestFit = v => {
+      const low = 1 - smoothstep(-0.06, 0.1, v.y);
+      v.x *= lerp(1, d.belly ** 0.2, low); v.z *= lerp(1, d.belly ** 0.5, low);
+      v.z += 0.6 * paunch * front(v.z) * low / depth;
+    };
     body('pelvis', geometry.belt, { scale: hips, color: TEAM.belt, surface: SURFACE.belt, grain: grain(GRAIN.leather, 1, 0.04, 0.6), uv: plain, blend: [['abdomen', 0.06]], warp: beltFit, detail: true });
     // The lower jersey takes the bottom row of the torso panel (its side
     // panels and the folds at the belt) all the way down.

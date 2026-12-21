@@ -146,16 +146,13 @@ export function celebration(anim, p, ctx) {
   return null;
 }
 
-// Standing around after the whistle: weight on one leg, eyes on the ball,
+// Standing around after the whistle: eyes on the ball,
 // and a word about the play from the men near it (celebration).
 function afterWhistle(anim, pose, p, ctx) {
   const still = 1 - smoothstep(0.3, 1.2, anim.speed), t = ctx.deadTime, d = anim.dims;
   if (still <= 0) return;
-  const rest = smoothstep(0.5, 1.6, t + 0.6 * anim.seed) * still, side = anim.seed < 0.5 ? 1 : -1, off = side > 0 ? 1 : 0;
-  pose.pelvis.x += side * 0.035 * rest; pose.pelvis.y -= 0.012 * rest;
-  pose.hips.z += -side * 0.06 * rest; pose.spine.z += side * 0.04 * rest;
-  pose.feet[off].z += 0.07 * rest; pose.feet[off].x += SIDES[off] * 0.03 * rest;
-  if (ctx.ballScene) anim.lookAt(pose, ctx.ballScene, 0.55 * rest);
+  // (Eyes on the ball at first; then wherever they like.)
+  if (ctx.ballScene) anim.lookAt(pose, ctx.ballScene, 0.55 * smoothstep(0.5, 1.6, t + 0.6 * anim.seed) * (1 - smoothstep(2.5, 3.5, t + anim.seed)) * still);
   const kind = celebration(anim, p, ctx);
   if (kind === 'wave-off') {
     // "No good": the arms cross low in front and sweep out, twice.
@@ -200,6 +197,52 @@ function afterWhistle(anim, pose, p, ctx) {
       anim.lookAt(pose, _c, 0.6 * w);
     }
   }
+}
+
+// What a man does with his hands once the play is over and he has stopped,
+// each in his own time: on his hips (both, or one), on his knees while he
+// gets his breath back (linemen above all), or at his gloves. The rest let
+// them hang.
+function rest(anim, pose, p, ctx) {
+  const seed = anim.seed, big = anim.spec.role === 'ol' || anim.spec.role === 'dl', d = anim.dims, k = d.k;
+  const habit = seed < 0.34 ? 'hips' : seed < 0.5 ? 'hip' : seed < (big ? 0.82 : 0.62) ? 'knees' : seed < 0.86 ? 'gloves' : 'hang';
+  const start = 0.6 + 1.1 * ((seed * 7) % 1), w = smoothstep(start, start + 0.9, ctx.deadTime) * (1 - smoothstep(0.25, 0.8, anim.speed));
+  if (w <= 0 || habit === 'hang') return;
+  const breath = Math.sin(ctx.time * 3.4 + seed * 9);
+  if (habit === 'knees') {
+    pose.pelvis.y = lerp(pose.pelvis.y, 0.9 * k, w); pose.pelvis.z -= 0.13 * w;
+    pose.hips.x = lerp(pose.hips.x, 0.62, w); pose.spine.x = lerp(pose.spine.x, 0.3 + 0.025 * breath, w); pose.head.x = lerp(pose.head.x, 0.1, w);
+    for (let i = 0; i < 2; i++) { pose.feet[i].x = lerp(pose.feet[i].x, SIDES[i] * 0.21, w); pose.knees[i].x = lerp(pose.knees[i].x, SIDES[i] * 0.3, w); }
+    anim.prepareChest(pose);
+    for (let i = 0; i < 2; i++) {
+      const kneeZ = 0.5 * (pose.feet[i].z + pose.pelvis.z) + 0.17;
+      pose.hands[i].lerp(anim.chestPoint(SIDES[i] * 0.2, 0.62 * k, kneeZ, _a), w);
+      pose.elbows[i].lerp(_b.set(SIDES[i] * 0.9, -0.3, -0.5), w);
+      pose.wrists[i].lerp(_b.set(0, 0, -0.5), w);
+      setHand(pose, i, HAND.FLAT, 0.6 * w);
+    }
+    return;
+  }
+  anim.prepareChest(pose);
+  if (habit === 'gloves') {
+    // Pulling the straps of his gloves tight, one, then the other.
+    const pull = Math.sin(ctx.time * 1.7 + seed * 5), at = Math.sign(pull) * Math.sqrt(Math.abs(pull));
+    for (let i = 0; i < 2; i++) {
+      pose.hands[i].lerp(_a.set(SIDES[i] * (0.055 + 0.02 * Math.abs(at)), -0.02 + 0.035 * SIDES[i] * at, 0.31), w);
+      pose.elbows[i].lerp(_b.set(SIDES[i], -0.75, -0.2), w);
+      pose.wrists[i].lerp(_b.set(0, SIDES[i] * -0.4, SIDES[i] * -0.5), w);
+      setHand(pose, i, HAND.GRIP, 0.6 * w);
+    }
+    pose.head.x += 0.3 * w; pose.head.y *= 1 - 0.8 * w; pose.spine.x += 0.03 * w;
+    return;
+  }
+  for (let i = 0; i < 2; i++) {
+    if (habit === 'hip' && i !== (seed < 0.42 ? 0 : 1)) continue;
+    pose.hands[i].lerp(anim.chestPoint(SIDES[i] * 0.215 * d.torso, pose.pelvis.y + 0.13, 0.03, _a), w);
+    pose.elbows[i].lerp(_b.set(SIDES[i], -0.15, -0.25), w);
+    pose.wrists[i].lerp(_b.set(0.3, 0, SIDES[i] * -1.2), w);
+  }
+  pose.spine.x -= 0.05 * w;
 }
 
 // Each posture moves the locomotion pose toward itself by weight w.
@@ -336,21 +379,7 @@ export const ACTIONS = {
     if (ctx.mesh) { giveBall(anim, pose, p, ctx); takeBall(anim, pose, p, ctx); }
     // A man with nothing left to do watches the ball carrier.
     if ((ctx.phase === 'run' || ctx.phase === 'tackle') && anim.speed < 1.6 && p.engaged == null) anim.lookAt(pose, ctx.ballScene, 0.6 * (1 - smoothstep(0.6, 1.6, anim.speed)));
-    // After the whistle, most players who are standing around put their
-    // hands on their hips, each in his own time rather than all at once.
-    if (ctx.dead && anim.seed < 0.7) {
-      const start = 0.7 + 0.9 * anim.seed;
-      const w = smoothstep(start, start + 0.9, ctx.deadTime) * (1 - smoothstep(0.4, 1.2, anim.speed));
-      if (w > 0) {
-        anim.prepareChest(pose);
-        for (let i = 0; i < 2; i++) {
-          pose.hands[i].lerp(anim.chestPoint(SIDES[i] * 0.21 * anim.dims.torso, pose.pelvis.y + 0.13, 0.03, _a), w);
-          pose.elbows[i].lerp(_b.set(SIDES[i], -0.15, -0.25), w);
-          pose.wrists[i].lerp(_b.set(0.3, 0, SIDES[i] * -1.2), w);
-        }
-        pose.spine.x -= 0.06 * w;
-      }
-    }
+    if (ctx.dead) rest(anim, pose, p, ctx);
     if (ctx.dead) afterWhistle(anim, pose, p, ctx);
   },
 

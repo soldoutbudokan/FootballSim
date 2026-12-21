@@ -202,11 +202,11 @@ class Trail {
 // wide (radius v²/agility) unless he slows first. A sharp change of direction
 // at speed becomes a plant: brake in proportion to the angle, turn while slow,
 // then accelerate out. Returns true when this step starts such a cut.
-function moveBody(p, wx, wz, dt, { brakeScale = 1 } = {}) {
+function moveBody(p, wx, wz, dt, { brakeScale = 1, accelScale = 1 } = {}) {
   p.sinceCut += dt;
   if (p.juke) return jukeBody(p, dt);
   const fatigue = fatigueOf(p);
-  const top = p.top * (1 - 0.12 * fatigue), a0 = p.a0 * (1 - 0.2 * fatigue);
+  const top = p.top * (1 - 0.12 * fatigue), a0 = p.a0 * (1 - 0.2 * fatigue) * accelScale;
   const speed = Math.hypot(p.vx, p.vz), want = Math.hypot(wx, wz);
   let fx, fz;
   if (speed > 0.3) { fx = p.vx / speed; fz = p.vz / speed; }
@@ -217,7 +217,7 @@ function moveBody(p, wx, wz, dt, { brakeScale = 1 } = {}) {
   let dAlong = wx * fx + wz * fz - vAlong, dAcross = wx * rx + wz * rz - vAcross;
   // Sideways grip is the agility figure at top speed; slower, a player can
   // plant wider and harder, so his grip grows (up to 2.2x from a standstill).
-  let lateral = p.agility * (p.flip > 0 ? 0.5 : 1) * (1 + PLANT_GRIP * Math.max(0, 1 - speed / top));
+  let lateral = p.agility * accelScale * (p.flip > 0 ? 0.5 : 1) * (1 + PLANT_GRIP * Math.max(0, 1 - speed / top));
   const brake = p.brake * brakeScale;
 
   const angle = want > 1 && speed > 0.3 ? Math.acos(clamp((p.vx * wx + p.vz * wz) / (speed * want), -1, 1)) : 0;
@@ -1561,7 +1561,7 @@ export class Simulation {
   facingTarget(p, speed) {
     const toward = q => Math.atan2(q.x - p.x, q.z - p.z);
     const qb = this.byId.QB, live = this.phase === 'live' || this.phase === 'air';
-    if (this.phase === 'dead') return speed > 0.5 ? Math.atan2(p.vx, p.vz) : p.facing;
+    if (this.phase === 'dead') return p.huddle && speed < 0.7 ? Math.atan2(p.huddle.x - p.x, p.huddle.z - p.z) : speed > 0.5 ? Math.atan2(p.vx, p.vz) : p.facing;
     if (this.phase === 'loose') {
       if (this.tackle && p.id === this.tackle.tackler) return toward(this.byId[this.loose.from]);
       return speed > 0.5 ? Math.atan2(p.vx, p.vz) : toward(this.ball);
@@ -2052,9 +2052,12 @@ export class Simulation {
       p.actionTime = Math.max(0, p.actionTime - dt);
       if (!p.actionTime && p.action !== 'down' && p.action !== 'tackle') p.action = this.restingAction(p);
       if (this.deadTime > 0.4) p.engaged = null;
-      const grounded = p.action === 'down' || p.action === 'tackle';
-      // After a tackle the other defenders pull up beside the pile.
-      if (this.tackle && p.team === 'defense' && !grounded) {
+      const grounded = (p.action === 'down' || p.action === 'tackle') && !this.backUp(p);
+      // A little later they stroll off; before that, after a tackle, the other
+      // defenders pull up beside the pile.
+      const stroll = !grounded && this.strollWant(p);
+      if (stroll) moveBody(p, stroll.x, stroll.z, dt, { brakeScale: 0.35, accelScale: 0.35 });
+      else if (this.tackle && p.team === 'defense' && !grounded) {
         const want = this.pullUpWant(p);
         moveBody(p, want.x, want.z, dt, { brakeScale: p.ease });
       } else moveBody(p, 0, 0, dt, { brakeScale: grounded ? 1.6 : 0.6 });
@@ -2065,10 +2068,66 @@ export class Simulation {
     if (holder) this.holdBall(holder); else this.dropBall(dt);
   }
 
+  // A man who went down on a tackle keeps that action until the next snap
+  // (it says how he fell); this is when he is on his feet again and can walk
+  // off. The times are those the figures take to get up (athletes/tackle.js);
+  // after a fumble the pile sorts itself out by its own clock.
+  backUp(p) {
+    const t = this.tackle;
+    if (!t || this.loose || this.phase !== 'dead') return false;
+    const since = this.time - t.at + this.deadTime, joined = t.joined?.find(h => h.id === p.id);
+    return since > (p.id === this.carrier ? 3.3 : p.id === t.tackler ? 2.3 : joined ? Math.max(0.6, joined.at - t.at + 0.5) + 1 : 2.3);
+  }
+
+  // Nobody stands where the whistle caught him. Each man, in his own time,
+  // walks back to his side of the ball: the offense into a huddle, in a ring
+  // round its spot, the defense into a loose bunch across from it; after a
+  // touchdown the offense gathers round the scorer. Nobody stands in anybody,
+  // or on the men on the ground. Nothing here touches the result.
+  strollWant(p) {
+    const index = this.players.indexOf(p), lag = (index * 0.618034 + 0.3) % 1, holder = this.byId[this.carrier || this.holder], t = this.deadTime;
+    p.huddle = null;
+    if (t < 0.5) return null;
+    const scored = this.result?.kind === 'touchdown' && p.team === 'offense' && holder;
+    if (p === holder && (scored || !this.backUp(p))) return null;
+    let x = 0, z = 0, close = false;
+    if (t > (scored ? 0.5 + 0.5 * lag : 1.1 + 1.5 * lag)) {
+      const line = clamp(holder ? this.deadLine ??= holder.z : this.spot, 9, 111), offense = p.team === 'offense', across = clamp(0.3 * (holder ? this.deadSide ??= holder.x : 0), -6, 6);
+      const turn = this.huddleTurn(p), spot = { x: across, z: line - 7.5 };
+      const to = scored ? holder : offense ? { x: spot.x + Math.sin(turn) * 2.15, z: spot.z + Math.cos(turn) * 1.85 }
+        : { x: 0.35 * p.x + across + (lag - 0.5) * 7, z: line + 4 + 4 * ((lag * 7) % 1) };
+      const dx = to.x - p.x, dz = to.z - p.z, gap = Math.hypot(dx, dz), stop = scored ? 1.15 + 1.2 * lag : offense ? 0.15 : 0.4;
+      if (offense && !scored && gap < 1) p.huddle = spot;
+      if (gap > stop && gap < (scored ? 30 : 60)) {
+        const pace = Math.min(scored ? 3.4 : 1.25 + 0.4 * lag + 1.2 * clamp((gap - 8) / 8, 0, 1), 1.2 * (gap - stop) + 0.25);
+        x = dx / gap * pace; z = dz / gap * pace; close = true;
+      }
+    }
+    for (const o of this.players) {
+      if (o === p) continue;
+      const room = (o.action === 'down' || o.action === 'tackle') && !this.backUp(o) ? 1.2 : 1.1, dx = p.x - o.x, dz = p.z - o.z, gap = Math.hypot(dx, dz);
+      if (gap >= room) continue;
+      const push = 3.4 * (room - gap) / room, a = gap > 0.02 ? Math.atan2(dx, dz) : index;
+      x += Math.sin(a) * push; z += Math.cos(a) * push; close = true;
+    }
+    return close ? { x, z } : null;
+  }
+
+  // His place in the huddle's ring: eleven places, handed out by where each
+  // man comes from, so that nobody crosses it to reach his own.
+  huddleTurn(p) {
+    if (!this.huddleRing) {
+      const line = this.deadLine ?? this.spot, bearing = q => Math.atan2(q.x, q.z - (line - 7.5));
+      const men = this.players.filter(q => q.team === 'offense').sort((a, b) => bearing(a) - bearing(b));
+      this.huddleRing = new Map(men.map((q, i) => [q.id, bearing(men[0]) + i * Math.PI * 2 / men.length]));
+    }
+    return this.huddleRing.get(p.id) ?? 0;
+  }
+
   finish(label, yards, kind) {
     if (this.phase === 'dead') return;
     const gain = Math.round(yards);
-    this.phase = 'dead'; this.deadTime = 0; this.throwIntent = null;
+    this.phase = 'dead'; this.deadTime = 0; this.throwIntent = null; this.deadLine = this.deadSide = this.huddleRing = undefined;
     this.result = { label, yards: gain, kind, time: this.time, completed: this.completed, firstDown: gain >= this.toGo };
     this.stats.yards += gain;
     if (this.completed) this.stats.passing += gain;
