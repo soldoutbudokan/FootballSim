@@ -204,17 +204,20 @@ float fieldPaint(vec2 p, vec2 fw) {
   float inside = step(0.0, cell.x) * step(cell.x, 1.0) * step(0.0, cell.y) * step(cell.y, 1.0);
   float value = 5.0 - abs(5.0 - kn);      // 1..5 -> 10..50
   vec2 atlas = vec2((value - 1.0 + (17.0 + cell.x * 266.0) / 300.0) / 5.0, (16.0 + cell.y * 168.0) / 200.0);
-#ifdef TURF_ANISO
-  paint = max(paint, texture2D(turfNumbers, atlas).a * inside);
-#else
+  // The numbers cover a few per cent of the field, so the atlas is read only
+  // inside a block. The derivatives are taken first, where every pixel of a
+  // quad still runs the same code.
+  vec2 atlasDx = dFdx(atlas), atlasDy = dFdy(atlas);
+#ifndef TURF_ANISO
   // Without anisotropic filtering: the mip level follows the footprint's
   // short axis (at most 4x sharper than its long one), which keeps distant
   // numbers legible for a little aliasing along the long axis.
-  vec2 atlasDx = dFdx(atlas), atlasDy = dFdy(atlas);
   float major = max(length(atlasDx), length(atlasDy)), minor = min(length(atlasDx), length(atlasDy));
   float sharpen = max(major * 0.25, minor) / max(major, 1e-6);
-  paint = max(paint, textureGrad(turfNumbers, atlas, atlasDx * sharpen, atlasDy * sharpen).a * inside);
+  atlasDx *= sharpen;
+  atlasDy *= sharpen;
 #endif
+  if (inside > 0.0) paint = max(paint, textureGrad(turfNumbers, atlas, atlasDx, atlasDy).a);
 
   // Directional arrows beside every number except the 50, toward the nearer goal.
   float goalward = kn < 5.0 ? -1.0 : 1.0;
@@ -302,7 +305,10 @@ float wear = wearSample.r * (second ? 0.55 : 1.0) * onField;
 #ifdef TURF_STADIUM
 wear *= step(abs(fp.x), 31.9) * step(-5.9, fp.y) * step(fp.y, 125.9);
 #endif
-vec3 dirt = texture2D(turfDirt, wp / 2.4).rgb * turfDirtTint;
+// Soil shows only where the wear passes 0.45: elsewhere it is not read.
+vec2 dirtUv = wp / 2.4, dirtDx = dFdx(dirtUv), dirtDy = dFdy(dirtUv);
+vec3 dirt = vec3(0.0);
+if (wear > 0.44) dirt = textureGrad(turfDirt, dirtUv, dirtDx, dirtDy).rgb * turfDirtTint;
 // Worn turf first goes thin and straw-coloured, then shows soil in the worst spots.
 grass = mix(grass, grass * vec3(1.1, 1.0, 0.7) * 0.94, smoothstep(0.05, 0.6, wear) * 0.7);
 grass = mix(grass, dirt, smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b));
@@ -312,7 +318,8 @@ grass = mix(grass, dirt, smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearS
 // blades stay green, and traffic wears it thin.
 float nearPaint = 1.0 - smoothstep(0.006, 0.03, turfFoot);
 #ifdef TURF_HQ
-vec2 spray = (vec2(texture2D(turfNoise, wp * 0.9).r, texture2D(turfNoise, wp.yx * 1.1 + 0.43).r) - 0.5) * 0.05 * nearPaint;
+vec2 wpDx = dFdx(wp), wpDy = dFdy(wp), spray = vec2(0.0);
+if (nearPaint > 0.0) spray = (vec2(textureGrad(turfNoise, wp * 0.9, wpDx * 0.9, wpDy * 0.9).r, textureGrad(turfNoise, wp.yx * 1.1 + 0.43, wpDx.yx * 1.1, wpDy.yx * 1.1).r) - 0.5) * 0.05 * nearPaint;
 float paint = fieldPaint(fp + spray, wfw) * step(0.001, onField);
 #else
 float paint = fieldPaint(fp, wfw) * step(0.001, onField);
@@ -327,10 +334,15 @@ paint *= clamp(paintWear, 0.0, 1.0) * paintCover;
   const float HW = 26.666667;
   vec2 ez = fp.y > 60.0 ? vec2((fp.x + HW) / (2.0 * HW), (fp.y - 110.0) / 10.0) : vec2((HW - fp.x) / (2.0 * HW), (10.0 - fp.y) / 10.0);
   float inZone = span(ez.x, 0.0, 1.0, wfw.x / (2.0 * HW)) * span(ez.y, 0.0, 1.0, wfw.y / 10.0);
-  vec4 art = texture2D(turfArt, vec2(clamp(ez.x, 0.002, 0.998), 0.625 + 0.375 * clamp(ez.y, 0.006, 0.994))) * inZone;
   vec2 lg = vec2(fp.x + 7.5, fp.y - 52.5) / 15.0;
   float inMark = step(0.0, lg.x) * step(lg.x, 1.0) * step(0.0, lg.y) * step(lg.y, 1.0);
-  art += texture2D(turfArt, vec2(0.25 * clamp(lg.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(lg.y, 0.004, 0.996))) * inMark;
+  // The art covers the end zones and the mark, a sixth of the field: it is
+  // read only there, with the derivatives taken before the branch.
+  vec2 ezUv = vec2(clamp(ez.x, 0.002, 0.998), 0.625 + 0.375 * clamp(ez.y, 0.006, 0.994)), ezDx = dFdx(ezUv), ezDy = dFdy(ezUv);
+  vec2 lgUv = vec2(0.25 * clamp(lg.x, 0.004, 0.996), 0.0625 + 0.5 * clamp(lg.y, 0.004, 0.996)), lgDx = dFdx(lgUv), lgDy = dFdy(lgUv);
+  vec4 art = vec4(0.0);
+  if (inZone > 0.0) art = textureGrad(turfArt, ezUv, ezDx, ezDy) * inZone;
+  if (inMark > 0.0) art += textureGrad(turfArt, lgUv, lgDx, lgDy);
   float artCover = clamp(paintWear, 0.0, 1.0) * paintCover;
   grass = grass * (1.0 - art.a * artCover) + art.rgb * artCover * (0.8 + 0.2 * clamp(detail, 0.0, 1.4));
 }
@@ -395,7 +407,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v4-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v5-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 
