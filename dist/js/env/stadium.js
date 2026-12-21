@@ -236,6 +236,11 @@ vec3 crowdShirt(float h, float kind) {
   vec3 any = 0.03 + 0.24 * (0.5 + 0.5 * cos(6.2831853 * (fract(h * 37.0) + vec3(0.0, 0.33, 0.67))));
   return mix(vec3(dot(any, vec3(0.3333))), any, 0.5);
 }
+// What a block's shirts average to: navy-blue for the home crowd, deeper for
+// the season tickets, red for the visitors.
+vec3 crowdTone(float kind) {
+  return kind > 1.5 ? vec3(0.3, 0.16, 0.15) : kind > 0.5 ? vec3(0.07, 0.087, 0.135) : vec3(0.11, 0.125, 0.16);
+}
 // What a block averages to: its shirts with the dark between the people.
 vec3 crowdHouse(float kind) {
   return kind > 1.5 ? vec3(0.19, 0.1, 0.095) : kind > 0.5 ? vec3(0.062, 0.066, 0.088) : vec3(0.088, 0.09, 0.105);
@@ -313,9 +318,19 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 aa) {
 // Premultiplied: rgb is colour times coverage, a the coverage.
 vec4 crowdRow(float u, float k, float y, float fill, vec2 aa, bool shirts) {
   vec2 block = crowdHere;
-  float kind = block.x, g = u / 5.0, gi = floor(g + 0.5);
-  vec3 shirt = crowdHouse(kind) * 1.6;
+  float kind = block.x, g = u / 5.0, gi = floor(g + 0.5), apart = 1.0;
+  vec3 shirt = crowdTone(kind);
   if (shirts) shirt = mix(crowdShirt(crowdHash(vec2(gi, k + 0.5)), kind), shirt, 0.5 + 0.4 * smoothstep(0.3, 0.5, abs(g - gi)));
+#ifdef CROWD_LITE
+  else {
+    // Performance's row behind the first: where its seats are wider than a
+    // pixel, each person's own shirt and the dark between people, without
+    // their outlines.
+    float c = u + 0.5 * mod(k, 2.0), ci = floor(c), sharp = 1.0 - smoothstep(0.2, 0.45, aa.x);
+    shirt = mix(shirt, crowdShirt(crowdHash(vec2(ci, k) + 17.3), kind), sharp);
+    apart = 1.0 - sharp * smoothstep(0.3, 0.45, abs(c - ci - 0.5));
+  }
+#endif
   float up = max(clamp(crowdCheer * (kind > 1.5 ? 0.25 : 1.0), 0.0, 1.0), crowdWaveHere);
   y -= 0.4 * up;
   float torso = (0.7 + 0.14 * clamp(y / 0.8, 0.0, 1.0)) * smoothstep(-0.05 - aa.y, -0.05 + aa.y, y) * (1.0 - smoothstep(0.66 - aa.y, 0.82 + aa.y, y));
@@ -325,7 +340,7 @@ vec4 crowdRow(float u, float k, float y, float fill, vec2 aa, bool shirts) {
   // Towels over the heads after a big play, averaged too.
   float towels = crowdLife.z * step(0.6, up) * step(kind, 1.5) * 0.2 * (1.0 - smoothstep(0.1, 0.25, abs(y - 1.55)));
   vec3 rgb = shirt * (0.72 + 0.4 * clamp(y / 0.8, 0.0, 1.0)) * 0.85 * torso + vec3(0.2, 0.13, 0.09) * head + vec3(0.3, 0.22, 0.17) * arms + vec3(0.58) * towels;
-  return vec4(rgb, torso + head + arms + towels) * taken;
+  return vec4(rgb, torso + head + arms + towels) * taken * apart;
 }
 // Row k, upright: the ray met the stand at uv and crossed the plane the
 // people of row k sit in \`dv\` rows before that. Footprints come from the
@@ -399,7 +414,7 @@ if (crowdA.a < 0.995) {
   crowdB.rgb *= 0.55 + 0.45 * smoothstep(0.05, 0.75, dv * CROWD_ROW * crowdClimb / CROWD_UNIT);
   // and the rows behind that, as the block's average.
   float h = (dv - 1.0) * CROWD_ROW * crowdClimb / CROWD_UNIT;
-  crowdC = (dv >= 1.0 ? 0.85 * vCrowdInfo.y * (1.0 - smoothstep(0.75, 1.2, h)) : 0.0) * vec4(crowdHouse(crowdHere.x) * 1.2, 1.0);
+  crowdC = (dv >= 1.0 ? 0.85 * vCrowdInfo.y * (1.0 - smoothstep(0.75, 1.2, h)) : 0.0) * vec4(crowdTone(crowdHere.x) * 0.6, 1.0);
 }
 #else
 vec4 crowdB = crowdA.a > 0.995 ? vec4(0.0) : crowdCard(crowdK + 1.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdAtB);
@@ -480,7 +495,7 @@ function crowdMaterial() {
     applyBowlShade(shader);
     applyFieldBounce(shader, LIT_FIELD);
   };
-  material.customProgramCacheKey = () => 'crowd-v6' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v7' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }
 
@@ -764,11 +779,12 @@ function shadowCaster() {
 }
 
 // A mesh that casts a shadow and is otherwise never seen: in every other
-// pass (the camera's, the environment map's) it asks three for no triangles.
+// pass (the camera's, the environment map's) its draw range is negative, so
+// three skips the draw call itself.
 function shadowOnly(mesh) {
   mesh.castShadow = true;
   mesh.receiveShadow = false;
-  mesh.onBeforeRender = (renderer, scene, camera, geometry) => { geometry.drawRange.count = 0; };
+  mesh.onBeforeRender = (renderer, scene, camera, geometry) => { geometry.drawRange.count = -1; };
   mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.drawRange.count = Infinity; };
   return mesh;
 }
@@ -955,10 +971,6 @@ function lampFace() {
   return new THREE.MeshStandardMaterial({ name: 'lamp-face', map: texture, emissive: '#f4f7ff', emissiveMap: texture, emissiveIntensity: 0, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide });
 }
 
-function gantrySteel() {
-  return lofted(new THREE.MeshStandardMaterial({ color: '#25292e', roughness: 0.55, metalness: 0.6 }));
-}
-
 // The glare of the lamps, one sprite a lamp in one draw: a hot core, a halo
 // and a faint star, strongest for the lamps aimed back at the camera (their
 // beams point at it). Additive, tested against depth so the roof and the
@@ -1076,7 +1088,11 @@ export function buildStadium(lens) {
   // The leading edge: a truss three and a half yards deep and a yard and a
   // half thick above the roof's edge, its two chords solid and its webs a
   // lattice the sky shows through. The lamps hang under the bottom chord.
-  const trim = lofted(new THREE.MeshStandardMaterial({ color: '#dfe2e6', roughness: 0.55, metalness: 0.3 }));
+  // The chords, the rafters, the catwalk and the lamps' housings are one
+  // mesh, each part painted its colour.
+  const crown = lofted(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.4 }));
+  const steel = new StaticBatch('stadium:steelwork'), whole = new THREE.Matrix4();
+  const paint = { trim: new THREE.Color('#dfe2e6'), steel: new THREE.Color('#8b9299'), housing: new THREE.Color('#25292e') };
   const T = { inner: C.inner, outer: C.inner + 1.5, y0: C.y, y1: C.y + 3.5, chord: 0.4 };
   const box = (y0, y1) => [[T.inner, y0], [T.inner, y1], [T.outer, y1], [T.outer, y0], [T.inner, y0]];
   const chords = new Loft(samples);
@@ -1084,7 +1100,7 @@ export function buildStadium(lens) {
     const ring = box(y0, y1);
     for (let i = 0; i < 4; i++) chords.strip(ring[i], ring[i + 1]);
   }
-  group.add(chords.mesh(trim, 'stadium:roof-edge'));
+  steel.add(crown, chords.mesh(crown).geometry, whole, paint.trim);
   const web = lofted(new THREE.MeshStandardMaterial({ color: '#d4d8dc', map: latticeTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.3 }));
   const webs = new Loft(samples);
   for (const d of [T.inner, T.outer]) webs.strip([d, T.y0 + T.chord], [d, T.y1 - T.chord], { uScale: 4, dRef: d });
@@ -1093,7 +1109,6 @@ export function buildStadium(lens) {
 
   // Under the roof, a rafter every eight yards from the edge to the back, and
   // a catwalk along the middle with its toe plate and rail.
-  const steelwork = lofted(new THREE.MeshStandardMaterial({ color: '#8b9299', roughness: 0.6, metalness: 0.4 })), rafters = new StaticBatch('stadium:rafters');
   const fall = 0.8 / (C.outer - C.inner), near = C.inner + 1.6, far = C.outer - 0.2, mid = (near + far) / 2;
   for (let i = 0; i < samples.length - 1; i++) {
     const a = samples[i], b = samples[i + 1];
@@ -1102,20 +1117,19 @@ export function buildStadium(lens) {
     const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 8));
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n, nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
-      rafters.place(steelwork, UNIT_BOX, ax + (bx - ax) * t, C.y - fall * (mid - C.inner) - 0.6, az + (bz - az) * t, { yaw: Math.atan2(nx, nz), pitch: fall, scale: [0.18, 1.2, far - near] });
+      steel.place(crown, UNIT_BOX, ax + (bx - ax) * t, C.y - fall * (mid - C.inner) - 0.6, az + (bz - az) * t, { yaw: Math.atan2(nx, nz), pitch: fall, scale: [0.18, 1.2, far - near], color: paint.steel });
     }
   }
-  rafters.build(group, { castShadow: false, receiveShadow: false });
   const walk = 45, floor = C.y - fall * (walk - C.inner) - 1.7;
-  group.add(new Loft(samples)
+  steel.add(crown, new Loft(samples)
     .strip([walk + 1.3, floor], [walk, floor], { dRef: walk })
     .strip([walk, floor], [walk, floor + 0.2], { dRef: walk })
     .strip([walk, floor + 1.0], [walk, floor + 1.1], { dRef: walk })
-    .mesh(steelwork, 'stadium:catwalk'));
+    .mesh(crown).geometry, whole, paint.steel);
 
   // Lamps under the roof's edge, a gantry every few yards all the way round:
   // a dark housing, and a face of LED heads turned down at the field.
-  const lamps = new StaticBatch('stadium:lamps'), leds = lampFace(), housing = gantrySteel(), at = [], aims = [];
+  const lamps = new StaticBatch('stadium:lamps'), leds = lampFace(), at = [], aims = [];
   const unitFace = new THREE.PlaneGeometry(1, 1), basis = new THREE.Matrix4(), along = new THREE.Vector3(), up = new THREE.Vector3(), aim = new THREE.Vector3();
   for (let i = 0; i < samples.length - 1; i++) {
     const a = samples[i], b = samples[i + 1];
@@ -1125,7 +1139,7 @@ export function buildStadium(lens) {
     const w = Math.min(3.4, length / n * 0.6);
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = C.y - 0.5;
-      lamps.box(housing, x, y, z, w + 0.24, 0.7, 0.8, yaw);
+      steel.box(crown, x, y, z, w + 0.24, 0.7, 0.8, yaw, paint.housing);
       // Aimed at a point on the field in front, as the real ones are; the
       // rows of heads run along the roof edge.
       aim.set(x * 0.25 - x, -y, THREE.MathUtils.clamp(z, -112, -8) - z).normalize();
@@ -1139,6 +1153,7 @@ export function buildStadium(lens) {
     }
   }
   lamps.build(group, { castShadow: false, receiveShadow: false });
+  steel.build(group, { castShadow: false, receiveShadow: false, vertexColors: true });
   const glare = lampGlare(at, aims);
   group.add(glare);
 

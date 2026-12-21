@@ -51,7 +51,7 @@ stadiumTest('the people cast their shadows from stand-ins that no camera sees', 
   // no triangles in any other pass.
   const g = stand.geometry;
   stand.onBeforeRender(null, null, null, g);
-  assert.equal(g.drawRange.count, 0);
+  assert.ok(g.drawRange.count < 0, 'not even an empty draw call');
   stand.onAfterRender(null, null, null, g);
   assert.equal(g.drawRange.count, Infinity);
   // The chain crew the same: each man and his stand-in.
@@ -147,7 +147,7 @@ stadiumTest('the lit field glows on the bowl: what faces it most, most', () => {
   const front = fieldShare(new THREE.Vector3(edge, canopy.y, cz), down, rect), rear = fieldShare(new THREE.Vector3(back, canopy.y - 0.8, cz), down, rect);
   assert.ok(front > 0.08 && front < 0.3 && rear < 0.7 * front, `the roof's underside: ${front.toFixed(2)} at the edge, ${rear.toFixed(2)} at the back`);
   // The shader is that sum, over 2 pi, on every surface of the bowl.
-  for (const name of ['stadium:stands', 'stadium:concrete', 'stadium:roof', 'stadium:back', 'stadium:wall', 'stadium:truss', 'stadium:rafters']) {
+  for (const name of ['stadium:stands', 'stadium:concrete', 'stadium:roof', 'stadium:back', 'stadium:wall', 'stadium:truss', 'stadium:steelwork']) {
     const [mesh] = meshes(name), shader = compiled(mesh.material);
     assert.ok(shader.vertexShader.includes('acos(clamp(dot(a, b), -1.0, 1.0)) * dot(n, c) / max(length(c), 1e-6)') && shader.vertexShader.includes('* 0.1591549'), name);
     assert.ok(shader.fragmentShader.includes('bowlField * vBowlField') && 'bowlField' in shader.uniforms, name);
@@ -209,7 +209,10 @@ stadiumTest('the roof crown: a cut-out truss over the roof edge and a colonnade 
     assert.equal(truss.material.alphaToCoverage, full);
     assert.equal(back.material.alphaToCoverage, full);
   }
-  assert.ok(meshes('stadium:rafters').length === 1 && meshes('stadium:catwalk').length === 1);
+  // The chords, the rafters, the catwalk and the lamps' housings: one draw, painted per vertex.
+  const steel = meshes('stadium:steelwork');
+  assert.ok(steel.length === 1 && steel[0].material.vertexColors && steel[0].geometry.attributes.color);
+  assert.ok(triangles(steel[0]) > 3000 && triangles(steel[0]) < 5000, `${triangles(steel[0])} triangles of steel`);
 });
 
 stadiumTest('the suites have rooms behind the glass from Balanced up', () => {
