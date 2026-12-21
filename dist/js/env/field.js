@@ -480,6 +480,12 @@ export function buildGround(parent, material, radius) {
   const ground = new THREE.Mesh(geometry, material);
   ground.position.set(18, 0, sceneZ(60));
   ground.receiveShadow = true;
+  // The turf is the dearest shader in the frame and lies under nearly
+  // everything else: drawn after the other opaque meshes (renderOrder 0), the
+  // depth test rejects the grass behind the stands, the sideline and the
+  // players instead of shading it and painting over it. The tufts (4) and
+  // everything transparent still come after it.
+  ground.renderOrder = 1;
   ground.name = 'turf';
   parent.add(ground);
   return ground;
