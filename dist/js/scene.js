@@ -74,6 +74,7 @@ export class FieldScene {
   }
 
   get firstDown() { return this.environment.firstDown; }
+  get downMarker() { return this.environment.downMarker; }
 
   // 'facility' or 'stadium'.
   setVenue(venue) {
@@ -163,9 +164,9 @@ export class FieldScene {
     this.camera.updateProjectionMatrix();
   }
 
-  setPlay(play, spot, flip, toGo = null) {
+  setPlay(play, spot, flip, toGo = null, down = null) {
     this.currentSpot = spot;
-    this.environment.setPlay(play, spot, flip, toGo);
+    this.environment.setPlay(play, spot, flip, toGo, down);
   }
 
   // Pixel position of a simulation-space point (receiver badges).
@@ -192,7 +193,7 @@ export class FieldScene {
     this.director.update(state, dt, { menu, replay, aspect: this.camera.aspect });
     // Grass tufts only matter for the low cameras.
     const low = menu || replay || this.director.mode === 'game';
-    this.environment.update(state, dt, { menu, focus: this.tuftFocus(), grass: low, camera: this.camera });
+    this.environment.update(state, dt, { menu, replay, mode: this.director.mode, focus: this.tuftFocus(), grass: low, camera: this.camera });
     this.athletes.update(state, dt, { menu });
     this.contacts(state, dt, menu, replay);
     this.renderer.info.reset();

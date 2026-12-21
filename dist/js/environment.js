@@ -10,6 +10,8 @@ import { buildStadium } from './env/stadium.js';
 import { GrassTufts } from './env/grass.js';
 import { rebuildPlayArt } from './env/playart.js';
 import { installHeightFog } from './env/atmosphere.js';
+import { DownMarker } from './env/downmarker.js';
+import { lineToGain } from './broadcast.js';
 
 // The two venues round the main field, plus sky, lighting, fog, exposure and
 // pre-snap overlays. The practice facility: two natural-grass NFL fields, the
@@ -74,6 +76,8 @@ export class Environment {
     this.firstDown = lineOverlay('#f2c230', 0.18, 0.85);
     this.firstDown.visible = false;
     this.root.add(this.los, this.firstDown);
+    // The broadcast's down and distance, on the turf before the snap.
+    this.downMarker = new DownMarker(this.root, this.maxAnisotropy);
 
     this.art = new THREE.Group();
     this.art.name = 'play-art';
@@ -178,11 +182,15 @@ export class Environment {
     this.grass.setCount(profile.grass || 0);
   }
 
-  setPlay(play, spot, flip, toGo = null) {
+  // `toGo` null: no downs to play (no line to gain). `down`: the
+  // down-and-distance text for the plate on the turf, or null for none.
+  setPlay(play, spot, flip, toGo = null, down = null) {
     rebuildPlayArt(this.art, play, spot, flip);
     this.los.position.z = sceneZ(spot);
-    this.firstDown.visible = toGo !== null;
-    this.firstDown.position.z = sceneZ(Math.min(110, spot + (toGo ?? 0)));
+    const line = lineToGain(spot, toGo);
+    this.firstDown.visible = line !== null;
+    if (line !== null) this.firstDown.position.z = sceneZ(line);
+    this.downMarker.set(toGo === null ? null : down, spot, toGo);
     this.spot = spot;
     this.toGo = toGo;
     if (this.venue === 'stadium') this.stadium.setChains(spot, toGo);
@@ -193,8 +201,9 @@ export class Environment {
   // Once per rendered frame: wind, clouds, the shadow frustum that follows the
   // ball, and the grass tile that follows the camera. `focus` (scene
   // coordinates) is where the camera looks; it defaults to the ball.
-  update(state, dt, { menu = false, focus = null, grass = true, camera = null } = {}) {
+  update(state, dt, { menu = false, focus = null, grass = true, camera = null, replay = false, mode = 'game' } = {}) {
     this.time += dt;
+    this.downMarker.update(!menu && !replay && state.phase === 'presnap', mode, dt);
     const stadium = this.venue === 'stadium';
     if (camera && !stadium) this.clearView(camera);
     if (stadium) this.stadium.update(state, dt, menu);
