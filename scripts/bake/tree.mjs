@@ -135,42 +135,92 @@ export function growBroadleaf(seed, s) {
   return { twigs, leaves };
 }
 
-// A spruce: whorls of boughs from the ground up, each drooping and lifting at
-// its tip, side shoots along it, and tufts of needles on all of them.
-export function growSpruce(seed, s) {
-  const random = makeRandom(seed), twigs = [], leaves = [];
-  const tuft = (p, dir, tone) => {
-    for (let k = 0; k < s.leaves; k++) {
-      const q = [p[0] + random.normal() * 0.05, p[1] + random.normal() * 0.05 - 0.03, p[2] + random.normal() * 0.05];
-      const d = normalize([dir[0] + random.normal() * 0.55, dir[1] - 0.25 + random.normal() * 0.4, dir[2] + random.normal() * 0.55]);
+// Tufts of needles: fine blades fanned round a twig's direction.
+function needles(random, leaves, s) {
+  return (p, dir, tone, many = s.leaves, loose = 0.05) => {
+    for (let k = 0; k < many; k++) {
+      const q = [p[0] + random.normal() * loose, p[1] + random.normal() * loose - 0.03, p[2] + random.normal() * loose];
+      const d = normalize([dir[0] + random.normal() * 0.55, dir[1] - 0.2 + random.normal() * 0.4, dir[2] + random.normal() * 0.55]);
       const n = normalize([random.normal() * 0.6, 0.8 + random.normal() * 0.4, random.normal() * 0.6]);
       leaves.push({ p: q, n, d, len: s.leaf * random.range(0.8, 1.35), wide: s.leaf * random.range(0.16, 0.26), tone: tone * random.range(0.75, 1.2) });
     }
   };
-  const H = s.height;
-  twigs.push({ a: [0, 0, 0], b: [0, H * 0.985, 0], ra: H * 0.016, rb: 0.02 });
-  for (let y = s.base; y < H * 0.985; y += random.range(0.8, 1.2) * (0.16 + 0.22 * (1 - y / H))) {
-    const t = (y - s.base) / (H - s.base), profile = s.width / 2 * Math.pow(1 - t, s.taper ?? 0.85) * (0.9 + 0.1 * Math.sin(t * 40)) + 0.05;
-    const boughs = 5 + Math.floor(random() * 3), turn = random() * TAU;
-    for (let b = 0; b < boughs; b++) {
-      const a = turn + (b + random() * 0.5) * TAU / boughs, long = profile * random.range(0.72, 1.12), tone = random.range(0.85, 1.15);
-      const c = Math.cos(a), z = Math.sin(a), sag = random.range(0.16, 0.34) * (1.1 - t), steps = Math.max(2, Math.ceil(long / 0.17));
-      let was = [0, y, 0];
+}
+
+// A spruce: boughs up the whole trunk, each hanging from it at its own angle,
+// sweeping down and lifting at the tip, with side shoots and tufts of needles
+// that hang under them. No two are as long, some are missing, one side is
+// thinner than the other: seen from the side it is a ragged cone with the sky
+// showing through the edges, not a stack of plates.
+export function growSpruce(seed, s) {
+  const random = makeRandom(seed), twigs = [], leaves = [], tuft = needles(random, leaves, s);
+  const H = s.height, thin = random() * TAU, lean = random.range(-0.012, 0.012);
+  twigs.push({ a: [0, 0, 0], b: [lean * H, H * 0.985, 0], ra: H * 0.015, rb: 0.02 });
+  let a = random() * TAU;
+  for (let y = s.base; y < H * 0.985; y += random.range(0.35, 1.65) * (0.028 + 0.052 * (1 - y / H))) {
+    a += 2.4 + random.normal() * 0.5;
+    const t = (y - s.base) / (H - s.base), c = Math.cos(a), z = Math.sin(a);
+    // Longer and shorter stretches up the trunk, and the thin side.
+    const waves = 1 + 0.13 * Math.sin(t * 23 + 2 * Math.cos(a - thin)) + 0.09 * Math.sin(t * 61 + a);
+    const profile = s.width / 2 * (Math.pow(1 - t, s.taper ?? 0.95) * (1 - 0.35 * smooth(0.12, 0, t)) + 0.02) * waves * (1 - 0.2 * Math.max(0, Math.cos(a - thin)));
+    const long = Math.max(0.12, profile * (random() < 0.16 ? random.range(0.35, 0.7) : random.range(0.78, 1.16))), tone = random.range(0.8, 1.18);
+    const drop = (0.42 - 0.75 * t) * random.range(0.7, 1.3), lift = random.range(0.2, 0.42), steps = Math.max(2, Math.ceil(long / 0.17));
+    let was = [lean * y, y, 0];
+    for (let k = 1; k <= steps; k++) {
+      const u = k / steps, r = u * long, bend = 0.12 * Math.sin(u * 5 + a * 3) * long * 0.2;
+      const p = [lean * y + c * r - z * bend, y - drop * long * u + lift * long * u * u * u, z * r + c * bend];
+      twigs.push({ a: was, b: p, ra: 0.028 * (1.2 - u), rb: 0.028 * (1.05 - u) });
+      const dir = normalize([p[0] - was[0], p[1] - was[1], p[2] - was[2]]);
+      if (u > 0.2) tuft(p, dir, tone);
+      const shoot = 0.34 * long * Math.sin(Math.PI * Math.min(1, u * 0.8 + 0.16)) * random.range(0.5, 1.15);
+      for (const side of [-1, 1]) for (let m = 0.13; m < shoot; m += 0.15) {
+        // The shoots hang: the farther out, the lower.
+        const q = [p[0] + (-z * side * 0.8 + c * 0.6) * m, p[1] - 0.34 * m - 0.25 * m * m, p[2] + (c * side * 0.8 + z * 0.6) * m];
+        tuft(q, normalize([-z * side * 0.8 + c * 0.6, -0.45, c * side * 0.8 + z * 0.6]), tone * (1 - 0.15 * m));
+      }
+      was = p;
+    }
+  }
+  return { twigs, leaves };
+}
+
+// A white pine: a straight trunk that shows between the limbs, limbs in loose
+// tiers that reach out nearly level, each forking into sprays that carry flat
+// plumes of needles on their ends; the upper limbs climb, the crown is broad
+// and broken, and the lowest limbs are bare or gone.
+export function growPine(seed, s) {
+  const random = makeRandom(seed), twigs = [], leaves = [], tuft = needles(random, leaves, s);
+  const H = s.height, sway = y => 0.16 * Math.sin(y * 0.42 + seed);
+  let low = [0, 0, 0];
+  for (let k = 1; k <= 12; k++) { const y = H * 0.97 * k / 12, p = [sway(y), y, 0.5 * sway(y + 3)]; twigs.push({ a: low, b: p, ra: H * 0.0175 * (1.03 - (k - 1) / 12), rb: H * 0.0175 * (1.03 - k / 12) }); low = p; }
+  const plume = (p, dir, size, tone) => {
+    const many = Math.round(36 * size);
+    for (let k = 0; k < many; k++) {
+      const a = random() * TAU, r = Math.sqrt(random()) * size, up = (1 - (r / size) ** 2) * 0.24 * size;
+      tuft([p[0] + Math.cos(a) * r + dir[0] * 0.3 * size, p[1] + up + random.normal() * 0.05, p[2] + Math.sin(a) * r + dir[2] * 0.3 * size], normalize([Math.cos(a) + dir[0], 0.35, Math.sin(a) + dir[2]]), tone, s.leaves, 0.07);
+    }
+  };
+  for (let y = s.base; y < H * 0.99; y += random.range(0.6, 1.4) * (0.54 - 0.2 * y / H)) {
+    const t = (y - s.base) / (H - s.base), limbs = 3 + Math.floor(random() * 2.4), turn = random() * TAU;
+    for (let b = 0; b < limbs; b++) {
+      const a = turn + (b + random.range(-0.25, 0.25)) * TAU / limbs, c = Math.cos(a), z = Math.sin(a);
+      const wide = s.width / 2 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + 0.8 * (1 - t) ** 0.8)), 0.55) * Math.min(1, 1.15 - 0.62 * t);
+      const long = Math.max(0.35, wide * random.range(0.55, 1.12)), climb = 0.06 + 0.75 * t * t + random.normal() * 0.05, tone = random.range(0.85, 1.15);
+      let was = [sway(y), y, 0.5 * sway(y + 3)];
+      const root = was, steps = Math.max(2, Math.ceil(long / 0.4));
       for (let k = 1; k <= steps; k++) {
-        const u = k / steps, r = u * long, p = [c * r, y - sag * long * Math.sin(u * 2.2) * 0.9 + 0.12 * long * u * u, z * r];
-        twigs.push({ a: was, b: p, ra: 0.03 * (1.2 - u), rb: 0.03 * (1.05 - u) });
-        const dir = normalize([p[0] - was[0], p[1] - was[1], p[2] - was[2]]);
-        if (u > 0.12) tuft(p, dir, tone);
-        // Side shoots, longest a third of the way out.
-        const shoot = 0.42 * long * Math.sin(Math.PI * Math.min(1, u * 0.85 + 0.12)) * random.range(0.6, 1.1);
-        for (const side of [-1, 1]) for (let m = 0.14; m < shoot; m += 0.14) {
-          const q = [p[0] + (-z * side * 0.8 + c * 0.6) * m, p[1] - 0.22 * m, p[2] + (c * side * 0.8 + z * 0.6) * m];
-          tuft(q, normalize([-z * side * 0.8 + c * 0.6, -0.2, c * side * 0.8 + z * 0.6]), tone);
+        const u = k / steps, r = u * long, p = [root[0] + c * r, y + climb * r - 0.05 * long * Math.sin(u * 3), root[2] + z * r];
+        twigs.push({ a: was, b: p, ra: 0.055 * (1.25 - u), rb: 0.055 * (1.02 - u) });
+        if (u > 0.38 || t > 0.8) for (const side of u === 1 ? [0] : [-1, 1]) {
+          const out = side ? random.range(0.25, 0.62) * (0.35 + 0.3 * long) : 0.12, q = [p[0] + (c * 0.75 - z * side) * out, p[1] + 0.12 * out + random.normal() * 0.05, p[2] + (z * 0.75 + c * side) * out];
+          twigs.push({ a: p, b: q, ra: 0.022, rb: 0.012 });
+          if (random() < 0.86) plume(q, [c, 0, z], random.range(0.34, 0.62) * (1.05 - 0.35 * t), tone * random.range(0.88, 1.1));
         }
         was = p;
       }
     }
   }
+  plume([low[0], H * 0.975, low[2]], [0, 0, 0], 0.34, 1);
   return { twigs, leaves };
 }
 

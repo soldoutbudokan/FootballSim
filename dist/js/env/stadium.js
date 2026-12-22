@@ -45,7 +45,7 @@ const LIT_FIELD = { x0: -FX, x1: FX, z0: STADIUM.centreZ - FZ, z1: STADIUM.centr
 // The bowl's own surfaces: in the roof's shadow by day, and lit by the field.
 function lofted(material) {
   material.onBeforeCompile = shader => { applyBowlShade(shader); applyFieldBounce(shader, LIT_FIELD); };
-  material.customProgramCacheKey = () => 'bowl-field-' + material.type;
+  material.customProgramCacheKey = () => 'bowl-field-2-' + material.type;
   return material;
 }
 
@@ -252,59 +252,78 @@ function suiteTexture() {
 }
 
 // The rooms behind the glass, from Balanced up (interior mapping). The view
-// ray goes on through the glass into the bay's room, 1.5 yd wide and 2.4
-// deep, and stops at the first of its back wall, side walls, ceiling or
-// floor: so the rooms shift with parallax as the camera moves. A panel of
-// light in each ceiling, a screen on some back walls, and up to two people
-// standing at the glass, dark against the room. What comes through the glass
-// is what the glass does not reflect (Fresnel). Its light is the suites'
-// intensity of the lighting preset. Performance keeps the flat picture.
+// ray goes on through the glass into the suite, 6 yd wide (four panes) and
+// 3.4 deep, and stops at the first of its back wall, side walls, ceiling or
+// floor: so the rooms shift with parallax as the camera moves. Two strips of
+// light in each ceiling, a counter and a couple of screens along the back,
+// and up to five people standing at the glass or behind it, dark against the
+// room. What comes through the glass is what the glass does not reflect
+// (Fresnel). Its light is the suites' intensity of the lighting preset.
+// Performance keeps the flat picture.
 const SUITE_PARS = /* glsl */`
 #ifdef SUITE_ROOMS
+#define SUITE_WIDE 6.0
+#define SUITE_DEEP 3.4
 float suiteHash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
 // 1 where x < edge, softened over aa.
 float suiteBelow(float x, float edge, float aa) { return 1.0 - smoothstep(edge - aa, edge + aa, x); }
 // g: where on the glass (yards along the strip, up from its foot); s: yards
 // across and up the ray moves per yard into the room; aa: yards per pixel.
 vec3 suiteRoom(vec2 g, vec2 s, float aa) {
-  float bay = floor(g.x / 1.5), h = suiteHash(bay);
-  vec2 q = vec2(g.x - bay * 1.5, g.y);
-  // The frames: a mullion between bays, a sill and a head.
-  float pane = (1.0 - suiteBelow(q.x, 0.05, aa)) * suiteBelow(q.x, 1.45, aa) * (1.0 - suiteBelow(q.y, 0.4, aa)) * suiteBelow(q.y, 3.4, aa);
+  float room = floor(g.x / SUITE_WIDE), h = suiteHash(room);
+  vec2 q = vec2(g.x - room * SUITE_WIDE, g.y);
+  // The frames: a slim mullion between panes, the wall between suites, a
+  // sill and a head.
+  float bar = abs(q.x - 1.5 * floor(q.x / 1.5 + 0.5)), wide = min(q.x, SUITE_WIDE - q.x) < 0.5 ? 0.13 : 0.035;
+  float pane = (1.0 - suiteBelow(bar, wide, aa)) * (1.0 - suiteBelow(q.y, 0.4, aa)) * suiteBelow(q.y, 3.4, aa);
   if (pane <= 0.0) return vec3(0.0);
-  float tx = s.x > 0.0 ? (1.45 - q.x) / s.x : (0.05 - q.x) / min(s.x, -1e-4);
+  float tx = s.x > 0.0 ? (SUITE_WIDE - 0.1 - q.x) / s.x : (0.1 - q.x) / min(s.x, -1e-4);
   float ty = s.y > 0.0 ? (3.45 - q.y) / s.y : (0.3 - q.y) / min(s.y, -1e-4);
-  float t = min(2.4, min(tx, ty));
+  float t = min(SUITE_DEEP, min(tx, ty));
   vec2 p = q + s * t;
   // Each room its own walls, and its lights up, down, or (one in ten) off.
-  vec3 wall = h < 0.3 ? vec3(0.13, 0.16, 0.24) : mix(vec3(0.4, 0.33, 0.25), vec3(0.37, 0.36, 0.35), fract(h * 7.0));
-  float on = fract(h * 31.0) < 0.1 ? 0.06 : 0.5 + 0.5 * fract(h * 17.0);
-  float lit = 0.25 + 0.75 * smoothstep(0.3, 3.4, p.y);
+  vec3 wall = h < 0.3 ? vec3(0.13, 0.16, 0.24) : mix(vec3(0.36, 0.29, 0.21), vec3(0.33, 0.32, 0.31), fract(h * 7.0));
+  float on = fract(h * 31.0) < 0.1 ? 0.06 : 0.55 + 0.45 * fract(h * 17.0);
+  float lit = 0.2 + 0.8 * smoothstep(0.3, 3.4, p.y);
   vec3 color;
   if (t == ty && s.y > 0.0) {
-    float panel = suiteBelow(abs(p.x - 0.75), 0.4, aa) * suiteBelow(abs(t - 1.2), 0.65, aa * 2.0);
-    color = mix(vec3(0.3, 0.28, 0.25), vec3(2.4, 2.1, 1.6), panel);
+    // Two long strips, and a row of small lamps over the back counter.
+    float strip = suiteBelow(abs(t - 1.1), 0.09, aa * 2.0) * suiteBelow(abs(p.x - 3.0), 2.3, aa) + suiteBelow(length(vec2(abs(fract(p.x) - 0.5), t - 2.7)), 0.12, aa * 2.0);
+    color = mix(vec3(0.26, 0.245, 0.225), vec3(3.2, 2.8, 2.1), min(strip, 1.0));
   } else if (t == ty) {
-    color = vec3(0.13, 0.11, 0.1) * (1.0 - 0.3 * t / 2.4);
+    color = vec3(0.13, 0.1, 0.085) * (1.0 - 0.3 * t / SUITE_DEEP);
   } else if (t == tx) {
-    color = wall * 0.75 * lit;
+    color = wall * 0.7 * lit;
   } else {
-    float screen = step(0.55, fract(h * 13.0)) * suiteBelow(abs(p.x - 0.75), 0.32, aa) * suiteBelow(abs(p.y - 2.1), 0.2, aa);
-    color = mix(wall * lit, vec3(0.3, 0.5, 0.85), screen);
+    // The back wall: a counter with a pale top, screens above it.
+    float tv = fract(h * 13.0), at = 1.2 + 1.2 * tv;
+    float screen = suiteBelow(min(abs(p.x - at), abs(p.x - at - 2.3) + (tv < 0.5 ? 9.0 : 0.0)), 0.52, aa) * suiteBelow(abs(p.y - 2.25), 0.3, aa);
+    color = mix(wall * lit, mix(vec3(0.06, 0.13, 0.055), vec3(0.17, 0.19, 0.25), smoothstep(2.28, 2.34, p.y)) * (0.85 + 0.5 * tv), screen);
+    color = mix(color, vec3(0.07, 0.045, 0.03), suiteBelow(p.y, 1.12, aa) * suiteBelow(abs(p.x - 3.0), 2.4, aa));
+    color = mix(color, vec3(0.5, 0.45, 0.38), suiteBelow(abs(p.y - 1.14), 0.025, aa) * suiteBelow(abs(p.x - 3.0), 2.45, aa));
   }
-  for (int k = 0; k < 2; k++) {
-    float hk = suiteHash(bay * 3.1 + float(k) * 7.7 + 1.0);
-    float d = 0.45 + 0.9 * fract(hk * 11.0);
-    if (hk > 0.6 || d > t) continue;
+  for (int k = 0; k < 5; k++) {
+    float hk = suiteHash(room * 5.1 + float(k) * 7.7 + 1.0);
+    float d = 0.4 + 2.0 * fract(hk * 11.0) * fract(hk * 11.0);
+    if (hk > 0.68 || d > t) continue;
     vec2 r = q + s * d;
-    float cx = 0.35 + 0.8 * fract(hk * 5.3);
-    // Legs, a trunk with its shoulders, a head; a shirt lit from above.
-    float body = suiteBelow(abs(r.x - cx), r.y < 0.95 ? 0.15 : 0.24, aa) * suiteBelow(r.y, 1.56, aa);
-    float head = suiteBelow(length((r - vec2(cx, 1.72)) / vec2(0.11, 0.13)), 1.0, aa * 8.0);
+    // One outline from the feet through the hips, waist and shoulders to the
+    // neck, the weight on one leg, one elbow out (a drink, a phone), a head
+    // tipped a little; mostly dark against the room, the shoulders and the
+    // hair catching the ceiling light.
+    float y = r.y / (0.93 + 0.11 * fract(hk * 41.0)), way = fract(hk * 61.0) < 0.5 ? -1.0 : 1.0, soft = max(aa, 0.018);
+    float cx = 0.45 + 1.12 * float(k) + 0.55 * fract(hk * 5.3) + way * 0.035 * sin(1.9 * y), off = r.x - cx;
+    if (abs(off) > 0.5) continue;
+    float wide = 0.115 + 0.05 * smoothstep(0.1, 0.85, y) - 0.025 * smoothstep(0.9, 1.1, y) + 0.085 * smoothstep(1.08, 1.36, y);
+    wide = mix(wide, 0.05, smoothstep(1.4, 1.55, y));
+    float elbow = 0.13 * smoothstep(0.98, 1.1, y) * (1.0 - smoothstep(1.12, 1.36, y));
+    float body = suiteBelow(off * way, wide + elbow, soft) * suiteBelow(-off * way, wide, soft) * suiteBelow(y, 1.6, soft);
+    vec2 skull = (vec2(off - way * 0.015, y - 1.68)) / vec2(0.088, 0.125);
+    float head = suiteBelow(length(skull), 1.0, soft * 8.0), hair = smoothstep(-0.1, 0.5, skull.y + 0.5 * way * skull.x);
     float who = max(body, head);
-    vec3 shirt = fract(hk * 23.0) < 0.5 ? vec3(0.03, 0.05, 0.11) : fract(hk * 23.0) < 0.8 ? vec3(0.3) : vec3(0.06);
-    vec3 dress = r.y < 0.95 ? vec3(0.03) : shirt;
-    color = mix(color, mix(dress, vec3(0.3, 0.2, 0.14), head) * (0.45 + 0.8 * smoothstep(0.4, 1.9, r.y)), who);
+    vec3 shirt = fract(hk * 23.0) < 0.5 ? vec3(0.02, 0.035, 0.08) : fract(hk * 23.0) < 0.72 ? vec3(0.17, 0.16, 0.15) : vec3(0.05);
+    vec3 dress = mix(vec3(0.02), shirt, smoothstep(0.9, 1.0, y));
+    color = mix(color, mix(dress * (0.35 + 1.3 * smoothstep(1.1, 1.5, y)), mix(vec3(0.17, 0.11, 0.075), vec3(0.035, 0.025, 0.02), hair), head), who);
     t = mix(t, d, step(0.5, who));
   }
   return color * pane * on * vec3(1.0, 0.92, 0.8);
@@ -337,7 +356,7 @@ function suiteGlass() {
       '#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.045));');
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'suites' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
+  material.customProgramCacheKey = () => 'suites-2' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
   return material;
 }
 

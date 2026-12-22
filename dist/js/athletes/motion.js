@@ -209,6 +209,8 @@ export class Animator {
     // back on his feet after the whistle.
     const role = tackleRole(this, p, ctx.tackle);
     if (role) return role;
+    // Up off the pile: what he makes of the play starts from here.
+    if (ctx.dead && (this.action === 'tackle' || this.action === 'tackled')) this.upAt = ctx.deadTime;
     const holder = ctx.holderId === p.id;
     let a = SIM_ACTIONS.has(p.action) ? p.action : 'run';
     if (a === 'ready' || a === 'wrapped' || a === 'down' || a === 'tackle') a = 'run';
@@ -337,7 +339,7 @@ export class Animator {
     const drive = clamp(this.accel / 9, 0, 0.6) * smoothstep(0.5, 3, v) * (1 - smoothstep(5.5, 8, v));
     const behind = (lerp(0.1, 0.2, run) - 0.04 * sprint + 0.3 * drive) * (1 - bp);
     // Pass set: a base about shoulder width and low, sliding steps.
-    const width = lerp(lerp(0.115, 0.07, run) + 0.13 * lateral + 0.04 * bp + style.width + 0.03 * brake, 0.27, this.postures.set);
+    const width = lerp(lerp(0.115, 0.07, run) + 0.13 * lateral * smoothstep(0.3, 1.2, v) + 0.04 * bp + style.width + 0.03 * brake, 0.27, this.postures.set);
     const dx = this.local.x, dz = this.local.y;
 
     pose.yaw = 0; pose.tiltPitch = 0; pose.tiltRoll = 0; pose.tiltLift = 0; pose.tiltFwd = 0; pose.tiltSide = 0;
@@ -394,13 +396,14 @@ export class Animator {
       pose.knees[i].set(side * 0.2, 0, 1);
     }
 
-    // Pelvis: two bobs per cycle (lowest mid-stance), counter-rotating hips and
+    // Pelvis: two bobs per cycle (running he is lowest over the planted foot,
+    // walking he rides up over a nearly straight leg), counter-rotating hips and
     // shoulders, forward lean from speed and acceleration, bank into turns.
-    const bob = -Math.cos(TAU * 2 * (s - duty / 2)) * (lerp(0.012, 0.034, run) + 0.012 * sprint) * moving * style.bounce;
+    const bob = -Math.cos(TAU * 2 * (s - duty / 2)) * (lerp(-0.015, 0.034, run) + 0.012 * sprint) * moving * style.bounce;
     const bank = this.lean * smoothstep(1.5, 5, v);
     const accelLean = clamp(this.accel / 9, -0.3, 0.6) * smoothstep(0.5, 3, v);
     // Low and leaning when exploding out of a stance or a cut.
-    const crouch = 0.025 + 0.04 * run + 0.02 * sprint + 0.15 * bp + 0.09 * Math.max(0, accelLean) + style.crouch * moving + 0.07 * brake;
+    const crouch = 0.005 + 0.02 * moving + 0.04 * run + 0.02 * sprint + 0.15 * bp + 0.09 * Math.max(0, accelLean) + style.crouch * run + 0.07 * brake;
     const swing = Math.cos(TAU * s) * moving;
     pose.pelvis.set(-bank * 0.1, d.hipY - crouch + bob, -0.05 * brake);
     pose.hips.set(0.03 + 0.05 * run + 0.03 * sprint + 0.12 * accelLean + 0.32 * drive + 0.22 * bp, -0.1 * run * swing, 0.035 * moving * Math.sin(TAU * s) + bank * 0.26);

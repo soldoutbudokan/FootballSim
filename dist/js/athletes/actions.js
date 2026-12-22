@@ -142,6 +142,8 @@ export function celebration(anim, p, ctx) {
   const b = ctx.ball, near = Math.hypot(p.x - b.x, p.z - b.z);
   if (kind === 'touchdown' && !defense) return holder ? 'score' : near < 16 && anim.seed > 0.35 ? 'arms-up' : null;
   if ((kind === 'interception' || kind === 'fumble') && defense) return holder ? 'ball-up' : near < 15 && anim.seed > 0.3 ? 'our-ball' : null;
+  // A sack: the man who got him flexes once he is up, the men near him pump a fist.
+  if (kind === 'sack' && defense) return ctx.tackle?.tackler === p.id ? 'flex' : near < 14 && anim.seed > 0.3 ? 'pump' : null;
   if (kind === 'incomplete' && defense && !holder && near < 7 && anim.seed < 0.62) return 'wave-off';
   return null;
 }
@@ -150,7 +152,9 @@ export function celebration(anim, p, ctx) {
 // and a word about the play from the men near it (celebration).
 function afterWhistle(anim, pose, p, ctx) {
   const still = 1 - smoothstep(0.3, 1.2, anim.speed), t = ctx.deadTime, d = anim.dims;
-  if (still <= 0) return;
+  // (He can flex, or pump a fist, on the walk.)
+  const strolling = 1 - smoothstep(2, 3.5, anim.speed);
+  if (strolling <= 0) return;
   // (Eyes on the ball at first; then wherever they like.)
   if (ctx.ballScene) anim.lookAt(pose, ctx.ballScene, 0.55 * smoothstep(0.5, 1.6, t + 0.6 * anim.seed) * (1 - smoothstep(2.5, 3.5, t + anim.seed)) * still);
   const kind = celebration(anim, p, ctx);
@@ -177,6 +181,31 @@ function afterWhistle(anim, pose, p, ctx) {
       }
       pose.spine.x -= 0.06 * w; pose.head.x -= 0.12 * w;
     }
+  } else if (kind === 'flex') {
+    // Both arms out and bent, fists by his helmet, leaning back into it.
+    const u = (t - (anim.upAt || 0) - 0.15) / 1.7, w = smoothstep(0, 0.16, u) * (1 - smoothstep(0.78, 1, u)) * strolling;
+    if (w > 0) {
+      const squeeze = 0.03 * Math.sin(TAU * 2.2 * t) * smoothstep(0.2, 0.35, u);
+      for (let i = 0; i < 2; i++) {
+        pose.hands[i].lerp(_a.set(SIDES[i] * (0.4 * d.torso - squeeze), 0.5 * d.k + squeeze, 0.12), w);
+        pose.elbows[i].lerp(_b.set(SIDES[i], -0.28, -0.1), w);
+        pose.wrists[i].lerp(_b.set(0.45, 0, 0), w);
+        setHand(pose, i, HAND.FIST, w);
+      }
+      pose.pelvis.y -= 0.05 * w;
+      pose.spine.x -= 0.1 * w; pose.head.x -= 0.2 * w;
+      for (let i = 0; i < 2; i++) pose.feet[i].x += SIDES[i] * 0.06 * w;
+    }
+  } else if (kind === 'pump') {
+    // One fist driven down from beside the helmet, two or three times.
+    const from = 0.2 + 0.9 * (anim.seed - 0.3), u = (t - from) / 1.25, w = smoothstep(0, 0.14, u) * (1 - smoothstep(0.84, 1, u)) * strolling;
+    if (w > 0) {
+      const i = (anim.seed * 13) % 1 < 0.6 ? 1 : 0, punch = (0.5 - 0.5 * Math.cos(TAU * 2.5 * clamp(u, 0, 1))) ** 1.6;
+      pose.hands[i].lerp(_a.set(SIDES[i] * 0.3, lerp(0.42, 0.08, punch) * d.k, lerp(0.16, 0.34, punch)), w);
+      pose.elbows[i].lerp(_b.set(SIDES[i], lerp(-0.4, -0.8, punch), -0.3), w);
+      setHand(pose, i, HAND.FIST, w);
+      pose.pelvis.y -= 0.05 * punch * w; pose.spine.x += 0.12 * punch * w;
+    }
   } else if (kind === 'our-ball') {
     // "Our ball": one arm straight out the way the defense now goes (toward
     // the offense's own goal line, simulation -z), held a moment; the man
@@ -196,6 +225,26 @@ function afterWhistle(anim, pose, p, ctx) {
       setHand(pose, i, HAND.FLAT, w);
       anim.lookAt(pose, _c, 0.6 * w);
     }
+  }
+}
+
+// Standing about: the weight on one leg, its hip out and up, the other knee
+// soft with the foot forward and turned out, the shoulders level against it;
+// every so often he shifts to the other leg.
+function relax(anim, pose, ctx) {
+  const w = 1 - smoothstep(0.12, 0.6, anim.speed), k = anim.dims.k;
+  if (w <= 0) return;
+  const side = Math.tanh(3.5 * Math.sin(ctx.time * (0.2 + 0.15 * anim.seed) + anim.seed * 17));      // + his left leg
+  pose.pelvis.x += 0.045 * k * side * w; pose.pelvis.y -= 0.005 * k * w;
+  pose.hips.z += 0.06 * side * w; pose.hips.y += 0.08 * side * w;
+  pose.spine.z -= 0.075 * side * w; pose.spine.y -= 0.1 * side * w;
+  pose.head.z += 0.02 * side * w;
+  for (let i = 0; i < 2; i++) {
+    const free = Math.max(0, -SIDES[i] * side) * w;
+    pose.feet[i].x = lerp(pose.feet[i].x, SIDES[i] * (0.115 + 0.03 * free) * anim.dims.limb, w);
+    pose.feet[i].z += lerp(-0.02 * w, 0.1 * k, free);
+    pose.footRot[i].y += SIDES[i] * (0.1 * w + 0.22 * free);
+    pose.knees[i].x += SIDES[i] * (0.1 * w + 0.2 * free);
   }
 }
 
@@ -369,7 +418,7 @@ const _styleA = {}, _styleB = {};
 // through, and the arm finishes across the body at the far hip.
 const THROW_RIGHT = [[0, -0.075, 0.15, 0.25], [0.06, -0.2, 0.3, 0.1], [0.12, -0.3, 0.4, -0.16], [0.17, -0.32, 0.42, -0.2], [0.2, -0.27, 0.52, 0.05], [0.23, -0.2, 0.6, 0.42], [0.29, -0.02, 0.3, 0.5], [0.4, 0.2, -0.14, 0.3]];
 const THROW_LEFT = [[0, 0.075, 0.15, 0.25], [0.08, 0.36, 0.18, 0.3], [0.15, 0.44, 0.14, 0.2], [0.21, 0.3, 0.02, 0.22], [0.27, 0.17, -0.02, 0.16], [0.4, 0.15, -0.05, 0.14]];
-const THROW_HIPS = [[0, 0.15, -0.12, 0], [0.1, 0.12, -0.5, 0], [0.16, 0.14, -0.3, 0], [0.22, 0.2, 0.25, 0], [0.3, 0.25, 0.4, 0], [0.4, 0.25, 0.42, 0]];
+const THROW_HIPS = [[0, 0.15, -0.5, 0], [0.1, 0.12, -0.6, 0], [0.16, 0.14, -0.3, 0], [0.22, 0.2, 0.25, 0], [0.3, 0.25, 0.4, 0], [0.4, 0.25, 0.42, 0]];
 const THROW_SPINE = [[0, 0.06, 0.1, 0], [0.1, -0.04, -0.5, 0.1], [0.17, -0.04, -0.55, 0.12], [0.23, 0.15, 0.1, -0.05], [0.31, 0.38, 0.45, -0.12], [0.4, 0.4, 0.5, -0.15]];
 
 export const ACTIONS = {
@@ -379,7 +428,7 @@ export const ACTIONS = {
     if (ctx.mesh) { giveBall(anim, pose, p, ctx); takeBall(anim, pose, p, ctx); }
     // A man with nothing left to do watches the ball carrier.
     if ((ctx.phase === 'run' || ctx.phase === 'tackle') && anim.speed < 1.6 && p.engaged == null) anim.lookAt(pose, ctx.ballScene, 0.6 * (1 - smoothstep(0.6, 1.6, anim.speed)));
-    if (ctx.dead) rest(anim, pose, p, ctx);
+    if (ctx.dead) { relax(anim, pose, ctx); rest(anim, pose, p, ctx); }
     if (ctx.dead) afterWhistle(anim, pose, p, ctx);
   },
 
@@ -418,9 +467,9 @@ export const ACTIONS = {
   },
 
   // Ball in both hands at the numbers. Dropping (or shuffling) he stays
-  // tall with the ball up; set in the pocket he flexes his knees, staggers
-  // his feet a third of a yard (left foot forward), keeps his shoulders
-  // square downfield and bounces lightly while his eyes scan the field.
+  // tall with the ball up; set in the pocket he stands side-on, his left
+  // shoulder toward the defense, knees flexed, on quick feet: the weight goes
+  // from one ball of the foot to the other while his eyes scan the field.
   pocket(anim, pose, age, data, p, ctx) {
     const d = anim.dims, t = ctx.time;
     pose.hands[0].set(0.075, 0.14, 0.25); pose.hands[1].set(-0.075, 0.15, 0.25);
@@ -433,17 +482,22 @@ export const ACTIONS = {
     pose.pelvis.y = Math.max(pose.pelvis.y, d.hipY - 0.12);
     const set = 1 - smoothstep(0.5, 1.8, anim.speed);
     if (set > 0) {
-      const bounce = Math.sin(TAU * 1.7 * t + anim.seed * 5);
-      pose.pelvis.set(lerp(pose.pelvis.x, 0.015 * Math.sin(TAU * 0.6 * t + anim.seed * 3), set), lerp(pose.pelvis.y, d.hipY - 0.085 + 0.008 * bounce, set), lerp(pose.pelvis.z, 0, set));
-      pose.hips.set(lerp(pose.hips.x, 0.16, set), lerp(pose.hips.y, -0.12, set), pose.hips.z * (1 - set));
-      pose.spine.set(lerp(pose.spine.x, 0.05, set), lerp(pose.spine.y, 0.12, set), pose.spine.z * (1 - set));
-      pose.feet[0].lerp(_a.set(0.15, d.ankle, 0.17), set);
-      pose.feet[1].lerp(_a.set(-0.17, d.ankle, -0.16), set);
-      pose.footRot[0].lerp(_a.set(0, 0.1, 0), set);
-      pose.footRot[1].lerp(_a.set(0, -0.4, 0), set);
-      for (let i = 0; i < 2; i++) pose.knees[i].lerp(_a.set(SIDES[i] * 0.3, 0, 1), set);
+      // One step from foot to foot about every quarter second, slower when he
+      // has just hit the top of his drop and faster now and then.
+      const beat = TAU * 1.9 * t + 0.8 * Math.sin(t * 1.3 + anim.seed * 9) + anim.seed * 5, sway = Math.sin(beat);
+      pose.pelvis.set(lerp(pose.pelvis.x, 0.028 * sway, set), lerp(pose.pelvis.y, d.hipY - 0.085 + 0.012 * sway * sway, set), lerp(pose.pelvis.z, 0.022 * sway, set));
+      pose.hips.set(lerp(pose.hips.x, 0.14, set), lerp(pose.hips.y, -0.62, set), lerp(pose.hips.z, 0.03 * sway, set));
+      pose.spine.set(lerp(pose.spine.x, 0.07, set), lerp(pose.spine.y, 0.14 + 0.03 * sway, set), lerp(pose.spine.z, -0.03 * sway, set));
+      const lift = i => 0.075 * smoothstep(0.35, 1, i ? sway : -sway);
+      pose.feet[0].lerp(_a.set(0.1, d.ankle + lift(0), 0.23), set);
+      pose.feet[1].lerp(_a.set(-0.13, d.ankle + lift(1), -0.2), set);
+      pose.footRot[0].lerp(_a.set(0.14 + 3 * lift(0), -0.45, 0), set);
+      pose.footRot[1].lerp(_a.set(0.2 + 3 * lift(1), -0.95, 0), set);
+      pose.knees[0].lerp(_a.set(0.1, 0, 1), set);
+      pose.knees[1].lerp(_a.set(-0.75, 0, 0.8), set);
     }
-    pose.head.set(0, 0.45 * Math.sin(t * 0.8 + anim.seed * 3), 0);
+    // The eyes stay downfield whichever way his hips are turned.
+    pose.head.set(0, 0.45 * Math.sin(t * 0.8 + anim.seed * 3) + 0.42 * set, 0);
     if (ctx.mesh) giveBall(anim, pose, p, ctx);
   },
 
@@ -578,6 +632,10 @@ export const ACTIONS = {
       return;
     }
     const d = anim.dims, u = age / 0.55, side = data.side, deep = data.deep ? 1 : 0;
+    // He comes out of it into whatever he was doing (a lineman back into his
+    // set), not into a man standing about.
+    const up = smoothstep(0.35, 0.9, u);
+    if (up > 0) for (const kind in POSTURES) if (anim.postures[kind] > 0.005) POSTURES[kind](anim, pose, anim.postures[kind] * up, p, ctx);
     const lurch = bump(0, 0.95, u) ** 0.8, reach = bump(0.1, 0.8, u);
     pose.pelvis.y -= (0.22 + 0.14 * deep) * lurch;
     pose.spine.x += 0.2 * deep * lurch;

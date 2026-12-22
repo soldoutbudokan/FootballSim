@@ -176,7 +176,10 @@ float crowdAisleAt(float u) {
 float crowdTaken(vec2 cell, float fill, float h, float thin, out float steps) {
   float seats = crowdSeats(cell.y), section = floor(cell.x / 32.0), m = cell.x - 32.0 * section + 0.5 - 0.5 * mod(cell.y, 2.0);
   steps = step(abs(m - 1.0), 0.6);
-  float there = step(h, fill - thin) * step(2.25, m) * step(m, seats + 1.7) + steps * step(h, 0.034);
+  float there = step(h, fill - thin) * step(2.25, m) * step(m, seats + 1.7);
+#ifndef CROWD_LITE
+  there += steps * step(h, 0.034);
+#endif
   return there * (1.0 - crowdPortalAt(26.0 * section + (m < 2.0 ? m : 2.0 + (m - 2.0) * 24.0 / seats), cell.y + 0.5).y);
 }
 // The spectator of seat \`cell\` at p: metres across from the middle of the
@@ -368,9 +371,14 @@ if (crowdLife.x > 0.0) {
 }
 // The first row whose people the ray can meet: the tallest of them, seated or
 // on their feet with their arms up, reach this many yards. (Somebody on the
-// steps stands even in a quiet house.)
+// steps stands even in a quiet house: where the ray passes over an aisle on
+// its way to the stand, not only where it lands on one.)
 float crowdStand = max(step(0.17, crowdCheer), step(0.05, crowdWaveHere));
-float crowdTop = mix(1.13, 2.2, max(crowdStand, crowdAisleAt(crowdUV.x)));
+#ifndef CROWD_LITE
+float crowdOver = crowdUV.x - 2.2 / crowdClimb * crowdRatio / CROWD_SEAT;
+crowdStand = max(crowdStand, step(min(crowdUV.x, crowdOver) - 0.8, floor((max(crowdUV.x, crowdOver) + 0.8) / 26.0) * 26.0 + 2.0));
+#endif
+float crowdTop = mix(1.13, 2.2, crowdStand);
 float crowdK = max(0.0, ceil(vCrowd.y - CROWD_BACK - crowdTop / (CROWD_ROW * crowdClimb)));
 vec4 crowdAtA, crowdAtB = vec4(0.0, 0.0, 9.0, 9.0);
 float crowdSide = 0.0, crowdSideB = 0.0;
@@ -494,6 +502,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v12' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v13' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

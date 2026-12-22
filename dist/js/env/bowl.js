@@ -104,7 +104,8 @@ export function setBowlSun(direction, on, bounce = 0.12) {
 // rectangle fills, weighted by how squarely it faces it (the form factor of
 // a polygon, Lambert's closed form: an angle per edge), and the fragment
 // adds that share of the grass's light. So the soffit over the field picks
-// up a soft green-white glow that fades toward the back of the roof, and
+// up a soft glow, only a little green (the eye and the camera balance most of
+// that away, and what comes back up is mixed with the lamps' own spill), that fades toward the back of the roof, and
 // what faces away from the field gets none. `bowlField` is the light the
 // grass gives off, set per lighting preset. Per vertex: no texture, no pass.
 export const FIELD_GLOW = { bowlField: { value: new THREE.Color(0, 0, 0) } };
@@ -129,7 +130,11 @@ export function applyFieldBounce(shader, { x0, x1, z0, z1 }) {
     vBowlField = max(0.0, (bowlFieldEdge(a, b, bowlN) + bowlFieldEdge(b, c, bowlN) + bowlFieldEdge(c, d, bowlN) + bowlFieldEdge(d, a, bowlN)) * 0.1591549);
   }`);
   shader.fragmentShader = 'uniform vec3 bowlField;\nvarying float vBowlField;\n' + replaceOrThrow(shader.fragmentShader, '#include <emissivemap_fragment>',
-    '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * bowlField * vBowlField;');
+    '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * mix(vec3(dot(bowlField, vec3(0.2126, 0.7152, 0.0722))), bowlField, 0.4) * vBowlField;');
+  // The reflections of the scene are lit from below by the same grass.
+  shader.fragmentShader = replaceOrThrow(shader.fragmentShader, '#include <lights_fragment_end>', `#include <lights_fragment_end>
+  reflectedLight.indirectDiffuse = mix(vec3(dot(reflectedLight.indirectDiffuse, vec3(0.2126, 0.7152, 0.0722))), reflectedLight.indirectDiffuse, 0.4);
+  reflectedLight.indirectSpecular = mix(vec3(dot(reflectedLight.indirectSpecular, vec3(0.2126, 0.7152, 0.0722))), reflectedLight.indirectSpecular, 0.4);`);
 }
 
 function replaceOrThrow(source, search, replacement) {

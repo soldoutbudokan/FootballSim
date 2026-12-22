@@ -8,7 +8,7 @@
 // node scripts/bake-trees.mjs preview oak …  writes lit previews to test-results/
 import { mkdir, writeFile } from 'node:fs/promises';
 import { ATLAS, SPECIES } from '../dist/js/env/treeatlas.js';
-import { drawTree, growBroadleaf, growSpruce } from './bake/tree.mjs';
+import { drawTree, growBroadleaf, growPine, growSpruce } from './bake/tree.mjs';
 import { encodePng } from './bake/png.mjs';
 
 const RECIPES = {
@@ -19,8 +19,8 @@ const RECIPES = {
   ash: { seed: 59, grow: growBroadleaf, height: 15.4, base: 4.2, width: 10.4, masses: 15, lump: 0.42, wants: 2300, leaves: 66, leaf: 0.11, vase: 0.2 },
 edge2: { seed: 73, grow: growBroadleaf, height: 9.4, base: 0.1, width: 7.4, masses: 15, lump: 0.5, wants: 2600, leaves: 66, leaf: 0.095, floor: 0.1, fork: 0.8, vase: -0.22, spread: 0.24 },
   edge: { seed: 71, grow: growBroadleaf, height: 9, base: 0.2, width: 9.4, masses: 17, lump: 0.44, wants: 3000, leaves: 66, leaf: 0.095, floor: 0.1, fork: 0.9, vase: -0.14, spread: 0.24 },
-  spruce: { seed: 83, grow: growSpruce, height: 15.4, base: 0.5, width: 6, leaves: 6, leaf: 0.16 },
-  spruce2: { seed: 97, grow: growSpruce, height: 15.4, base: 1.4, width: 5, leaves: 6, leaf: 0.16, taper: 0.7 },
+  spruce: { seed: 83, grow: growSpruce, height: 15.4, base: 0.45, width: 7.2, leaves: 6, leaf: 0.16 },
+  pine: { seed: 97, grow: growPine, height: 15.2, base: 2.6, width: 7.6, leaves: 5, leaf: 0.19 },
   poplar: { seed: 101, grow: growBroadleaf, height: 15.6, base: 1.2, width: 5.6, masses: 24, lump: 0.7, wants: 2600, leaves: 92, leaf: 0.105, trunk: 0.2 },
   brush: { seed: 113, grow: growBroadleaf, height: 3.7, base: -0.9, width: 7.4, masses: 13, lump: 0.7, wants: 2200, leaves: 44, leaf: 0.075, floor: 0.05, fork: 0.2, stems: 7, step: 0.2, kill: 0.26, spread: 0.17, trunk: 0.05 },
   brush2: { seed: 127, grow: growBroadleaf, height: 3.6, base: -1.1, width: 7.2, masses: 10, lump: 0.64, wants: 2000, leaves: 46, leaf: 0.08, floor: 0.05, fork: 0.2, stems: 6, step: 0.2, kill: 0.26, spread: 0.17, trunk: 0.05 },

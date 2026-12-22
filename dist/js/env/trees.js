@@ -19,11 +19,11 @@ import { ATLAS, SPECIES } from './treeatlas.js';
 // Props levels (Environment.setQuality), each with more trees than the last.
 export const TREE_LEVELS = 3;
 
-const WOODS = ['oak', 'oak2', 'maple', 'linden', 'ash', 'ash', 'oak', 'maple', 'linden', 'oak2', 'poplar', 'spruce', 'spruce2'];
-const DEEP = ['oak', 'oak2', 'maple', 'linden', 'ash', 'spruce', 'maple', 'linden', 'oak', 'oak2', 'spruce2'];
+const WOODS = ['oak', 'oak2', 'maple', 'linden', 'ash', 'ash', 'oak', 'maple', 'linden', 'oak2', 'poplar', 'spruce', 'pine'];
+const DEEP = ['oak', 'oak2', 'maple', 'linden', 'ash', 'spruce', 'maple', 'linden', 'oak', 'oak2', 'pine'];
 // Along the edges: low crowns mostly, among them young trees of the wood.
 const EDGES = ['edge', 'edge2', 'edge2', 'edge', 'maple', 'linden', 'oak2', 'spruce'];
-const CONIFERS = new Set(['spruce', 'spruce2']);
+const CONIFERS = new Set(['spruce', 'pine']);
 
 const inFieldhouse = site => {
   const H = LAYOUT.fieldhouse;
