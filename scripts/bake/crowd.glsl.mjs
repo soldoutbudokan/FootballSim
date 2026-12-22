@@ -240,7 +240,7 @@ void main() {
         else shade *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.012, abs(q.x) - open));
       }
       if (cloth == 2 && front > 0.5) {
-        for (float s = -1.0; s < 2.0; s += 2.0) if (abs(q.x - s * 0.026) < 0.004 && q.y > 0.30 && q.y < 0.40) m = 5;
+        if (hair == 2 || hair == 6) for (float s = -1.0; s < 2.0; s += 2.0) if (abs(q.x - s * 0.024) < 0.0032 && q.y > 0.30 && q.y < 0.40) m = 5;
         float pocket = max(abs(q.x) - 0.115 + 0.35 * max(q.y - 0.06, 0.0), abs(q.y - 0.075) - 0.062);
         shade *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.010, abs(pocket)));
       }

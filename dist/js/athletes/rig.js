@@ -35,7 +35,7 @@ export const BONE_STRIDE = 72;
 // The whole squad's meshes: one skinned body mesh (cloth, skin, rubber) and
 // one skinned helmet mesh (clear-coated shells, facemasks, visors), sharing a
 // bone texture, plus a reduced pair (level of detail 1) for distant athletes
-// on the same bones. Parts flagged `detail` (belts, towels, tape, chin
+// on the same bones. Parts flagged `detail` (towels, tape, chin
 // straps) are stored after every athlete's base parts; the lowest tier drops
 // them and the reduced meshes never have them.
 //
@@ -470,12 +470,18 @@ export function createGeometries({ low = false, hero = false } = {}) {
     faceDetails: faceDetails(),
     // A bare head's (the officials').
     cap: mergeGeometries(capGeometry(low)), ears: mergeGeometries(earGeometry(low)), hair: hairGeometry(low),
-    // A hand towel, curved around the front of the thigh.
+    // A hand towel tucked into the belt: gathered where it goes in, opening
+    // out below into three or four soft folds, one corner lower than the
+    // other, hanging over the front of the thigh.
     towel: (() => {
-      const g = new THREE.BoxGeometry(0.085, 0.2, 0.006, 3, 6, 1);
-      g.translate(0, -0.1, 0);
-      const p = g.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) - 2.2 * p.getX(i) ** 2 + 0.04 * Math.max(0, -p.getY(i) - 0.05) + 0.004 * Math.sin(p.getX(i) * 150) * -p.getY(i) * 5);
+      const g = new THREE.BoxGeometry(1, 1, 1, low ? 4 : 7, low ? 3 : 4, 1), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const u = p.getX(i) * 2, v = 0.5 - p.getY(i), back = p.getZ(i) < 0 ? -1 : 1;      // u -1..1 across, v 0 at the belt to 1 at the hem
+        const open = smoothstep(0, 0.45, v), wide = 0.024 + 0.022 * open + 0.01 * v;
+        const fold = (0.0075 * Math.sin(u * 5.2 + 0.7 + 0.5 * v) + 0.004 * Math.sin(u * 10.5 + 2.1 - v)) * (0.65 + 0.5 * v);
+        const y = -v * (0.262 + 0.024 * u + 0.008 * Math.sin(u * 5.2 + 0.7));
+        p.setXYZ(i, u * wide + 0.004 * Math.sin(v * 5), y, back * 0.0028 + fold + 0.014 * bumpAt(v, 0.16, 0.12) + 0.016 * v - 0.005 * u * u);
+      }
       g.computeVertexNormals();
       return g;
     })(),
@@ -801,7 +807,7 @@ export class Rig {
       v.z += 0.6 * paunch * front(v.z) * low / depth;
       lean(v);
     };
-    body('pelvis', geometry.belt, { scale: hips, color: TEAM.belt, surface: SURFACE.belt, grain: grain(GRAIN.leather, 1, 0.04, 0.6), uv: plain, blend: [['abdomen', 0.06]], warp: beltFit, detail: true });
+    body('pelvis', geometry.belt, { scale: hips, color: TEAM.belt, surface: SURFACE.belt, grain: grain(GRAIN.leather, 1, 0.04, 0.6), uv: plain, blend: [['abdomen', 0.06]], warp: beltFit });
     // The lower jersey takes the bottom row of the torso panel (its side
     // panels and the folds at the belt) all the way down.
     const hem = region('torso', { flipU: true });
@@ -820,7 +826,7 @@ export class Rig {
     body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [slim * torso ** 0.6, k, slim * depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
     // The towel tucked into the front of the pants hangs over the right thigh
     // and swings with it.
-    if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.125 * k, 0.128 * depth * d.belly ** 0.3], rot: [-0.1, 0.25, 0.04], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, blend: [['thigh1', 0.1]], detail: true });
+    if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.122 * k, 0.121 * depth * d.belly ** 0.3], rot: [-0.06, -0.42, 0.02], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, blend: [['thigh1', 0.1]], detail: true });
 
     // Head: face under the helmet; shell, facemask, strap and visor.
     const shell = [0, HELMET_CENTRE, 0], headSize = this.headSize, helmetScale = [headSize, headSize, headSize];
@@ -847,7 +853,7 @@ export class Rig {
       if (look.visor) helmet('head', geometry.visor, { pos: shell, scale: helmetScale, color: '#0b0f15', surface: SURFACE.visor, uv: whiteTexel });
     }
 
-    const armColor = look.armSleeve || look.skin, armSurface = look.armSleeve ? SURFACE.sleeve : SURFACE.skin, armGrain = look.armSleeve ? GRAIN.rib : GRAIN.skin;
+    const armColor = look.armSleeve || look.skin, armSurface = look.armSleeve ? SURFACE.sleeve : SURFACE.skin, armGrain = look.armSleeve ? GRAIN.knit : GRAIN.skin;
     const gs = this.gloveScale;
     SIDES.forEach((s, i) => {
       const thigh = 'thigh' + i, shin = 'shin' + i, foot = 'foot' + i, upper = 'upper' + i, fore = 'fore' + i, hand = 'hand' + i;
@@ -896,14 +902,14 @@ export class Rig {
       const arm = { from: upper, to: fore, bones: [['pad' + i, 0.09], ['swing' + i, 0.3], ['upMid' + i, 0.6], [upper, 0.95]] };
       const fit = 1.05 * arms / cap;
       const sleeveFit = fit > 1 ? v => { const w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)); v.x *= w; v.z *= w; } : null;
-      const above = body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.5 : 0.3), blend: [elbow(fore)], chain: arm });
+      const above = body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.35 : 0.3), blend: [elbow(fore)], chain: arm });
       const sleeve = body(upper, geometry.sleeve, { scale: capScale, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 0.62 * limb ** 0.7, 0.29, 0.55), uv: region(i === 0 ? 'sleeveL' : 'sleeveR', { flipU: i === 0, flipV: true }), chain: arm, warp: sleeveFit, ...dress('shirt') });
       if (!staff) knit(jersey, sleeve, 0.055);
       // Elbow to wrist the forearm turns over with the hand, a little at the
       // elbow and all the way at the wrist; tape and gloves follow the same
       // weights as the arm they wrap.
       const turn = { from: fore, to: hand, bones: [[fore, 0.2], ['foreMid' + i, 0.6], ['foreTwist' + i, 1]] };
-      const below = body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * arms, 0.4, look.armSleeve ? 0.5 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
+      const below = body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * arms, 0.4, look.armSleeve ? 0.35 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
       knit(above, below, 0.045);
       if (look.band && !look.armSleeve) body(upper, geometry.band, { scale: armScale, ...paint(look.band), surface: SURFACE.tape, grain: grain(GRAIN.rib, 0.46, 0.03, 0.7), chain: arm, detail: true });
       if (look.tape) body(fore, geometry.tape, { scale: armScale, color: '#ebe9e2', surface: SURFACE.tape, grain: grain(GRAIN.weave, 0.22, 0.09), uv: plain, blend: [[hand, 0.03]], chain: turn, warp: wristFit, detail: true });

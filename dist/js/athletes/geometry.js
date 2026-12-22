@@ -179,9 +179,9 @@ export function pants({ low = false, hero = false } = {}) {
     ao: (v, t) => {
       const y = PANTS.top - v * span, leg = (PANTS.legTop - y) / legSpan, front = smoothstep(-0.2, 0.6, Math.sin(t)), back = smoothstep(-0.2, 0.6, -Math.sin(t));
       const inside = smoothstep(0.2, 1, -Math.cos(t));
-      return (1 - 0.34 * (1 - smoothstep(0.05, 0.3, leg)) * inside * smoothstep(0.03, -0.02, y))
+      return (1 - 0.2 * (1 - smoothstep(0.05, 0.3, leg)) * inside * smoothstep(0.03, -0.02, y))
         * (1 - 0.2 * (1 - smoothstep(0.1, 0.45, leg)) * inside * smoothstep(-0.02, -0.06, y))
-        * (1 - 0.3 * smoothstep(0.12, PANTS.top, y)) * (1 - 0.36 * smoothstep(0.95, 1, leg))
+        * (1 - 0.18 * smoothstep(0.12, PANTS.top, y)) * (1 - 0.36 * smoothstep(0.95, 1, leg))
         * (1 - 0.3 * Math.exp(-(((leg - 0.22) / 0.05) ** 2)) * back) * (1 - 0.28 * Math.exp(-(((leg - 0.84) / 0.04) ** 2)) * back)
         * (1 - 0.25 * Math.exp(-(((leg - 0.74) / 0.03) ** 2)) * front) * (1 - 0.18 * Math.exp(-(((leg - 0.92) / 0.025) ** 2)) * front);
     },
@@ -206,7 +206,7 @@ export function pants({ low = false, hero = false } = {}) {
   for (let i = 0; i < p.count; i++) {
     // The cleft of the seat and the crotch lie in shade.
     const deep = (1 - smoothstep(0, 0.03, p.getX(i) + H)) * smoothstep(0.12, 0.05, p.getY(i)) * (p.getZ(i) < 0.02 ? 1 : 0.5);
-    if (deep > 0) occ.setX(i, occ.getX(i) * (1 - 0.36 * deep));
+    if (deep > 0) occ.setX(i, occ.getX(i) * (1 - 0.24 * deep));
     if (p.getX(i) > -H) continue;
     flat[i] = 1;
     p.setX(i, -H);
@@ -942,7 +942,7 @@ export function cleatStuds() {
 
 export const BALL = { length: 0.305, radius: 0.093 };
 
-function ballRadiusAt(z) {
+export function ballRadiusAt(z) {
   const t = Math.min(1, Math.abs(2 * z / BALL.length));
   return BALL.radius * Math.max(0, 1 - t ** 2.05) ** 0.72;
 }
@@ -951,7 +951,7 @@ export function football() {
   const points = [];
   for (let i = 0; i <= 32; i++) {
     const y = -BALL.length / 2 + BALL.length * i / 32;
-    points.push(new THREE.Vector2(Math.max(ballRadiusAt(y), 0.0015), y));
+    points.push(new THREE.Vector2(ballRadiusAt(y), y));
   }
   const g = new THREE.LatheGeometry(points, 32);
   // Lathe axis Y -> ball axis Z; the lathe's phi = PI seam ends up on top.

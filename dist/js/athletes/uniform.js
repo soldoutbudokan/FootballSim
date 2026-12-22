@@ -4,6 +4,7 @@ import { foldTexture } from './folds.js';
 import { stainTexture } from './wear.js';
 import { drawVisitorMark } from '../env/club.js';
 import { FACES, FACE_LOOKS, paintFace } from './face.js';
+import { BALL, ballRadiusAt } from './geometry.js';
 
 // Team identity: a fictional navy and silver club, and in the stadium its
 // visitors, in white over crimson with a crown on the helmet. On the practice
@@ -634,19 +635,24 @@ export function detailTexture() {
 // The ball: tanned leather with a white stripe near each tip, four panel
 // seams, and a pebble-grain normal map computed like the detail layers.
 
+// How far round the ball is at v (0..1 tip to tip), as a share of its middle.
+const girth = v => ballRadiusAt((v - 0.5) * BALL.length) / BALL.radius;
+
 function leatherTexture() {
   const W = 512, H = 256, c = canvas(W, H), ctx = c.getContext('2d');
   ctx.fillStyle = '#6f3a1f'; ctx.fillRect(0, 0, W, H);
   let s = 7;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  // The panels narrow to the tips, so marks there are drawn wider to come out round.
+  const mark = (x, y, a, b, turn) => { ctx.beginPath(); ctx.ellipse(x, y, a / Math.max(0.06, girth(y / H)), b, turn, 0, Math.PI * 2); ctx.fill(); };
   // Wear: darker scuffs and lighter rubbed patches, then the pebble speckle.
   for (let i = 0; i < 90; i++) {
     ctx.fillStyle = rnd() < 0.5 ? 'rgba(38,16,6,0.10)' : 'rgba(150,92,54,0.08)';
-    ctx.beginPath(); ctx.ellipse(rnd() * W, rnd() * H, 10 + rnd() * 40, 6 + rnd() * 18, rnd() * 3, 0, Math.PI * 2); ctx.fill();
+    mark(rnd() * W, rnd() * H, 8 + rnd() * 26, 6 + rnd() * 18, 0);
   }
   for (let i = 0; i < 9000; i++) {
     ctx.fillStyle = rnd() < 0.5 ? 'rgba(40,18,6,0.22)' : 'rgba(160,98,58,0.16)';
-    ctx.beginPath(); ctx.arc(rnd() * W, rnd() * H, 0.7 + rnd() * 0.9, 0, Math.PI * 2); ctx.fill();
+    const size = 0.7 + rnd() * 0.9, y = rnd() * H; if (rnd() < girth(y / H) + 0.05) mark(rnd() * W, y, size, size, 0);
   }
   // Practice-ball stripes near both tips, on the two panels either side of
   // the laces (u = 0.5 is the lace seam).
@@ -669,10 +675,14 @@ function leatherNormal() {
   const W = 1024, H = 512;
   if (!leatherNormalData) {
     const h = new Float32Array(W * H), data = new Uint8Array(W * H * 4);
+    // Pebbles, and the grooves of the four seams. Fewer pebbles go round
+    // toward the tips (halving, one count blended into the next), so they
+    // keep their size and shape there.
+    const pebbles = (u, v, k) => 1 - smoothstep(0.1, 0.62, cellular(u, v * 0.56 * 132 / k, k, 0.9));
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const u = (x + 0.5) / W, v = (y + 0.5) / H;
-      // Pebbles, and the grooves of the four seams.
-      const pebble = 1 - smoothstep(0.1, 0.62, cellular(u, v * 0.56, 132, 0.9));
+      const step = Math.min(3.999, Math.log2(1 / Math.max(0.03, girth(v)))), k = 132 >> Math.floor(step), t = smoothstep(0.35, 0.65, step % 1);
+      const pebble = (t < 1 ? (1 - t) * pebbles(u, v, k) : 0) + (t > 0 ? t * pebbles(u, v, k >> 1) : 0);
       const seam = Math.abs(((u * 4 + 0.5) % 1) - 0.5) / 4;
       h[y * W + x] = 0.5 * pebble - 1.6 * (1 - smoothstep(0, 0.004, seam));
     }

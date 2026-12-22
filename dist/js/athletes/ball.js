@@ -2,12 +2,13 @@ import * as THREE from '../../vendor/three.module.js';
 import { football, footballLaces, BALL } from './geometry.js';
 import { smoothstep } from './math.js';
 import { markMoving } from './skin.js';
+import { PASSER } from './hands.js';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const SNAP_TIME = 0.3;       // shotgun snap flight, seconds after the snap
 const SPIN_RATE = 36;        // rad/s, a tight spiral
 const _v = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
-const _m = new THREE.Matrix4();
+const _m = new THREE.Matrix4(), _w = new THREE.Vector3();
 
 // The practice ball. It is never instanced: one mesh pair, placed each frame
 // from the snapshot (in flight, at rest) or from the holder's hands.
@@ -132,6 +133,14 @@ export class Football {
       this.target.copy(W.palms[1]).addScaledVector(W.palmNormals[1], 0.078).addScaledVector(W.fingerDirs[1], 0.02);
       _e.set(-0.35, yaw, 0, 'YXZ');
       this.targetQuat.setFromEuler(_e);
+    } else if (together && action === 'pocket') {
+      // Between the palms, lying in the chest frame as he holds it.
+      _u.copy(PASSER.axis).transformDirection(rig.chest.matrixWorld);
+      _v.copy(PASSER.laces).transformDirection(rig.chest.matrixWorld);
+      this.target.set(0, 0, 0);
+      for (let i = 0; i < 2; i++) this.target.addScaledVector(W.palms[i], 0.5).addScaledVector(W.palmNormals[i], 0.5 * (PASSER.radius + 0.004)).addScaledVector(_u, -0.5 * PASSER.hands[i].along);
+      _w.crossVectors(_v, _u);
+      this.targetQuat.setFromRotationMatrix(_m.makeBasis(_w, _v, _u));
     } else if (twoHands) {
       this.target.addVectors(W.hands[0], W.hands[1]).multiplyScalar(0.5);
       this.target.x += Math.sin(yaw) * 0.06; this.target.z += Math.cos(yaw) * 0.06;

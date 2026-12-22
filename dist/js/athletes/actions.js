@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { TAU, SIDES, clamp, lerp, smoothstep, bump, sampleTrack, wrapAngle, damp } from './math.js';
 import { armAngles } from './pose.js';
-import { HAND, setHand, aimHand } from './hands.js';
+import { HAND, setHand, aimHand, holdBall } from './hands.js';
 import { carryArm, tuck, cover, legsOut } from './carry.js';
 import { tackled, tackle, tackleYaw, shrugOff, stiffArm, missFor, knockedDown } from './tackle.js';
 import { reachForBall, catchBall, giveBall, takeBall } from './ballskills.js';
@@ -472,10 +472,8 @@ export const ACTIONS = {
   // from one ball of the foot to the other while his eyes scan the field.
   pocket(anim, pose, age, data, p, ctx) {
     const d = anim.dims, t = ctx.time;
-    pose.hands[0].set(0.075, 0.14, 0.25); pose.hands[1].set(-0.075, 0.15, 0.25);
+    holdBall(pose);
     pose.elbows[0].set(0.9, -1, -0.1); pose.elbows[1].set(-0.9, -1, -0.1);
-    pose.wrists[0].set(-0.2, 0, -0.9); pose.wrists[1].set(-0.2, 0, 0.9);
-    setHand(pose, 0, HAND.GRIP); setHand(pose, 1, HAND.GRIP);
     // Quarterbacks drop back tall, even when shuffling backwards.
     pose.spine.x = Math.min(pose.spine.x, 0.12);
     pose.hips.x = Math.min(pose.hips.x, 0.16);

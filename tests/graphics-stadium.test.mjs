@@ -217,7 +217,7 @@ stadiumTest('the lit field glows on the bowl: what faces it most, most', () => {
   for (const name of ['stadium:stands', 'stadium:concrete', 'stadium:roof', 'stadium:back', 'stadium:wall', 'stadium:truss', 'stadium:steelwork']) {
     const [mesh] = meshes(name), shader = compiled(mesh.material);
     assert.ok(shader.vertexShader.includes('acos(clamp(dot(a, b), -1.0, 1.0)) * dot(n, c) / max(length(c), 1e-6)') && shader.vertexShader.includes('* 0.1591549'), name);
-    assert.ok(shader.fragmentShader.includes('bowlField * vBowlField') && 'bowlField' in shader.uniforms, name);
+    assert.ok(shader.fragmentShader.includes('bowlField, 0.4) * vBowlField') && 'bowlField' in shader.uniforms, name);
   }
 });
 
