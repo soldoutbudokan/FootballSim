@@ -62,7 +62,13 @@ vec3 glassRoom(vec2 g, vec2 s, float aa) {
     color = wall * 0.7 * fall;
   } else {
     float screen = step(0.45, fract(id * 13.0)) * glassBelow(abs(p.x - 3.2), 1.15, aa) * glassBelow(abs(p.y - 2.2), 0.62, aa);
-    color = mix(wall * fall, vec3(0.35, 0.6, 1.0), screen);
+    // On it, a game seen from the stand: grass with its yard lines under a dark
+    // crowd, or a coach's board, white with a few marks.
+    vec2 tv = vec2((p.x - 3.2) / 1.15, (p.y - 2.2) / 0.62);
+    float yard = 1.0 - smoothstep(0.06, 0.06 + 3.0 * aa, abs(fract(tv.x * 2.0 * (1.0 - 0.3 * tv.y) + id * 7.0) - 0.5));
+    vec3 match = tv.y > 0.45 ? vec3(0.16, 0.17, 0.24) : mix(vec3(0.12, 0.3, 0.08), vec3(0.5, 0.56, 0.48), 0.6 * yard);
+    vec3 board = vec3(0.62, 0.68, 0.76) * (1.0 - 0.5 * step(abs(tv.y - 0.5 * sin(tv.x * 4.0 + id * 9.0)), 0.08) * step(abs(tv.x), 0.7));
+    color = mix(wall * fall, fract(id * 31.0) < 0.65 ? match * 1.5 : board, screen);
   }
   // Two rows of things on the floor: weights racks below, desks above.
   for (int k = 1; k >= 0; k--) {
@@ -77,10 +83,24 @@ vec3 glassRoom(vec2 g, vec2 s, float aa) {
     // Now and then somebody.
     float who = glassHash(n * 1.7 + 3.0 * room + 71.0 * float(k) + 29.0 * upper);
     if (who < 0.16) {
-      float cx = (who / 0.16 - 0.5) * 0.7, dx = abs((fract(r.x / step_) - 0.5) * step_ - cx);
-      float body = max(glassBelow(dx, r.y < 0.95 ? 0.14 : 0.23, aa) * glassBelow(r.y, 1.58, aa), glassBelow(length(vec2(dx, r.y - 1.74) / vec2(0.1, 0.13)), 1.0, aa * 8.0));
-      vec3 dress = r.y > 1.6 ? vec3(0.3, 0.2, 0.14) : r.y > 0.95 ? (who < 0.08 ? vec3(0.03, 0.05, 0.11) : vec3(0.34)) : vec3(0.05);
-      color = mix(color, dress * (0.5 + 0.5 * r.y), body * step(0.0, r.y));
+      // Feet apart, the weight on one leg; hips, waist, shoulders and neck in
+      // one outline; the arms hang, or one elbow is out; short hair.
+      float way = fract(who * 97.0) < 0.5 ? -1.0 : 1.0, soft = max(aa, 0.02), tall = r.y / (0.95 + 0.1 * fract(who * 53.0));
+      float off = ((fract(r.x / step_) - 0.5) * step_ - (who / 0.16 - 0.5) * 0.7 - way * 0.03 * sin(1.9 * tall)) * way, dx = abs(off);
+      float wide = mix(0.15 + 0.03 * smoothstep(0.95, 0.7, tall), 0.13, smoothstep(0.9, 1.1, tall)) + 0.075 * smoothstep(1.08, 1.4, tall);
+      wide = mix(wide, 0.05, smoothstep(1.43, 1.57, tall));
+      float body = glassBelow(dx, wide, soft) * glassBelow(tall, 1.62, soft) * (1.0 - glassBelow(dx, 0.045 * smoothstep(0.8, 0.0, tall), soft) * step(tall, 0.8));
+      // Arms: each a band from the shoulder to the hand.
+      float bent = fract(who * 211.0) < 0.6 && off > 0.0 ? 0.12 : 0.0, down = clamp((1.42 - tall) / 0.62, 0.0, 1.0);
+      float arm = glassBelow(abs(dx - 0.2 - 0.035 * down - bent * sin(3.14 * down)), 0.042 - 0.012 * down, soft) * step(0.8, tall) * glassBelow(tall, 1.45, soft);
+      vec2 skull = vec2(off, tall - 1.72) / vec2(0.088, 0.125);
+      float head = glassBelow(length(skull), 1.0, soft * 8.0), hair = smoothstep(0.0, 0.35, skull.y + 0.4 * abs(skull.x));
+      vec3 shirt = who < 0.08 ? vec3(0.03, 0.05, 0.11) : fract(who * 71.0) < 0.5 ? vec3(0.3) : vec3(0.1, 0.105, 0.115), skin = fract(who * 37.0) < 0.5 ? vec3(0.27, 0.18, 0.125) : vec3(0.12, 0.075, 0.05);
+      vec3 dress = mix(vec3(0.045), shirt, smoothstep(0.93, 0.97, tall));
+      dress = mix(dress, tall < 1.2 ? skin : shirt * 0.8, arm * (1.0 - glassBelow(dx, wide - 0.02, soft)));
+      dress *= 0.45 + 0.55 * smoothstep(0.6, 1.5, tall);
+      dress = mix(dress, mix(skin, vec3(0.03, 0.022, 0.018), hair), head);
+      color = mix(color, dress, max(max(body, arm), head) * step(0.0, r.y));
     }
   }
   return color * on * vec3(1.0, 0.94, 0.84);
@@ -119,7 +139,7 @@ export function curtainWall(sky) {
       ['#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.8));'],
     ]);
   };
-  material.customProgramCacheKey = () => 'curtain-wall-v1';
+  material.customProgramCacheKey = () => 'curtain-wall-v3';
   material.userData.light = light;
   return material;
 }
