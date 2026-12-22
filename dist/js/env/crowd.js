@@ -213,7 +213,7 @@ vec4 crowdFolded(vec2 p, vec2 pixel) {
 // the atlas's small picture instead of two at the large ones.
 vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 pixel, float lod, bool small, inout float side) {
   // Before the first of a section: the last of the one before.
-  if (mod(cell.x, 32.0) > 31.5) cell.x -= 30.0 - crowdSeats(cell.y);
+  if (mod(cell.x, 32.0) > 30.5) cell.x -= 30.0 - crowdSeats(cell.y);
   float steps, seat, h0 = crowdHash(cell + crowdTier);
   if (crowdTaken(cell, fill, h0, crowdHere.y, steps, seat) < 0.5) {
 #ifndef CROWD_LITE
@@ -468,17 +468,26 @@ if (crowdOpen > 0.002) {
   vec3 seat = vec3(0.012, 0.012, 0.015);
   float far = smoothstep(0.3, 0.8, dot(crowdDU, crowdDU));
   // The steps: worn concrete, dark in the angle of each, a yellow nosing.
-  float step1 = fract(vCrowd.y * 2.0), aisle = crowdAisleAt(crowdUV.x), fineRow = 1.0 - smoothstep(0.12, 0.4, abs(crowdDV.x) + abs(crowdDV.y));
+  float step1 = fract(vCrowd.y * 2.0), aisle = crowdAisleAt(crowdUV.x), rowPixel = abs(crowdDV.x) + abs(crowdDV.y), fineRow = 1.0 - smoothstep(0.08, 0.25, rowPixel);
   vec3 concrete = vec3(0.125, 0.13, 0.135) * (0.82 + 0.3 * crowdHash(floor(vec2(crowdUV.x * 2.0, vCrowd.y * 2.0))) * fineRow);
   concrete *= mix(0.82, 0.55 + 0.6 * smoothstep(0.0, 0.5, step1), fineRow);
-  concrete = mix(concrete, vec3(0.42, 0.33, 0.06), 0.8 * fineRow * step(0.86, step1) * aisle);
+  // (The nosings as the share of the pixel they cover, at any distance: a
+  // line that is there or not at the pixel's centre crawls.)
+  vec2 ends = vCrowd.y * 2.0 + max(rowPixel * 2.0, 0.02) * vec2(-0.5, 0.5), nosed = floor(ends) * 0.14 + clamp(fract(ends) - 0.86, 0.0, 0.14);
+  float nosing = (nosed.y - nosed.x) / (ends.y - ends.x), seatPixel = abs(crowdDU.x) + abs(crowdDU.y);
+  concrete = mix(concrete, vec3(0.42, 0.33, 0.06), 0.8 * nosing);
   // Its handrail, down the middle.
-  float rail = aisle * (1.0 - smoothstep(0.04, 0.04 + 1.5 * (abs(crowdDU.x) + abs(crowdDU.y)), abs(mod(crowdUV.x, 26.0) - 1.0)));
+  float rail = aisle * (1.0 - smoothstep(0.04, 0.04 + 1.5 * seatPixel, abs(mod(crowdUV.x, 26.0) - 1.0)));
   concrete = mix(concrete, vec3(0.3, 0.31, 0.32), 0.8 * rail * (1.0 - far));
+  // The ends of the rows: a tread to each, in the shade of the seats, and
+  // the side of the last seat's stanchion.
+  float end = abs(mod(crowdUV.x - 1.0 + 13.0, 26.0) - 13.0) - 1.0;
+  seat = mix(vec3(0.062, 0.065, 0.07) * mix(0.7, 0.35 + 0.8 * smoothstep(0.02, 0.2, step1 * 0.5 + 0.5 * step(0.5, fract(vCrowd.y))), fineRow), seat, smoothstep(0.35, 1.1, end));
+  aisle = clamp(0.5 - end / max(seatPixel, 0.01), 0.0, 1.0);
   seat = mix(seat, concrete, max(aisle, step(vCrowd.y, 0.3)));
   // The way in: its concrete surround, and the lit passage behind.
   vec2 portal = crowdPortalAt(crowdUV.x, vCrowd.y);
-  if (portal.y > 0.5) seat = mix(vec3(0.21, 0.215, 0.22), vec3(0.075, 0.062, 0.045) * smoothstep(3.2, 6.2, vCrowd.y) * (0.6 + 0.6 * step(abs(mod(crowdUV.x + 25.0, 52.0) - 26.0), 1.6)), portal.x);
+  if (portal.y > 0.5) seat = mix(vec3(0.21, 0.215, 0.22), vec3(0.05, 0.04, 0.028) * smoothstep(3.2, 6.2, vCrowd.y) * (0.6 + 0.6 * step(abs(mod(crowdUV.x + 25.0, 52.0) - 26.0), 1.6)), portal.x);
   crowdColor += crowdOpen * seat;
 }
 float crowdMask = 1.0 - crowdOpen;
@@ -548,6 +557,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v19' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v21' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

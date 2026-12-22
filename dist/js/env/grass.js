@@ -26,23 +26,30 @@ export const FEET = 16;
 // shade, a pale vein down its middle), which way the blade is turned to the
 // light (g, 0.5: to the card's front), how yellow it is (b), and its coverage
 // (a). The colour under transparent texels is that of the roots, so filtering
-// draws no dark outline round a blade.
+// draws no dark outline round a blade. The blades are as fine as those in the
+// turf's photograph, a millimetre or two across; they arch, some right over,
+// and leave the ground at different heights, so that a card has no foot.
 function tuftTexture() {
-  const random = makeRandom(902), W = 256, H = 128, data = new Uint8Array(W * H * 4);
-  for (let i = 0; i < W * H; i++) data.set([96, 128, 90, 0], i * 4);
-  const BLADES = 70;
+  const random = makeRandom(902), W = 512, H = 128, data = new Uint8Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) data.set([88, 128, 96, 0], i * 4);
+  const BLADES = 190;
   for (let n = 0; n < BLADES; n++) {
-    const x = 14 + random() * (W - 28), tall = H * (0.42 + random() * 0.56) * (0.8 + 0.2 * n / BLADES), lean = (random() - 0.5) * 58;
-    const width = 3.8 + random() * 3.6, shade = 0.5 + 0.5 * random() * (0.5 + 0.5 * n / BLADES) + 0.12 * n / BLADES, turn = random(), hue = random();
-    for (let y = 0; y < tall; y++) {
-      const t = y / tall, middle = x + lean * t * t, half = 0.5 * width * (1 - t ** 1.7) + 0.25;
-      for (let i = Math.max(0, Math.floor(middle - half - 1)); i <= Math.min(W - 1, Math.ceil(middle + half + 1)); i++) {
-        const d = (i + 0.5 - middle) / half, cover = Math.min(1, Math.max(0, (half - Math.abs(i + 0.5 - middle)) + 0.5));
+    const front = n / BLADES, root = 24 + random() * (W - 48), foot = H * 0.3 * random() * random() * (1 - 0.5 * front);
+    const tall = (H - 3 - foot) * (0.34 + 0.66 * random()) * (0.82 + 0.18 * front), lean = (random() - 0.5) * 120 * (0.35 + random()), droop = random() * random() * 0.75;
+    const width = 2.1 + random() * 2.6, shade = 0.36 + 0.64 * random() * (0.45 + 0.55 * front) + 0.1 * front, turn = random(), hue = random();
+    const steps = Math.ceil((tall + Math.abs(lean)) * 1.6);
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps, x = root + lean * t ** 1.7, y = foot + tall * (t - droop * t ** 2.4) / Math.max(1 - droop * 0.4, 0.7), half = 0.5 * width * (1 - 0.92 * t ** 2.2) * Math.min(1, 0.55 + 2 * t) + 0.12;
+      // Across the blade, from its slope here.
+      let ax = tall * (1 - 2.4 * droop * t ** 1.4), ay = -1.7 * lean * t ** 0.7;
+      const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l;
+      for (let py = Math.max(0, Math.floor(y - half - 1)); py <= Math.min(H - 1, Math.ceil(y + half + 1)); py++) for (let px = Math.max(0, Math.floor(x - half - 1)); px <= Math.min(W - 1, Math.ceil(x + half + 1)); px++) {
+        const dx = px + 0.5 - x, dy = py + 0.5 - y, cover = Math.min(1, Math.max(0, half - Math.hypot(dx, dy) + 0.5));
         if (cover <= 0) continue;
-        const o = (y * W + i) * 4, k = cover;
-        const light = Math.min(1, shade * (0.42 + 0.68 * t ** 0.7) * (1 + 0.16 * Math.exp(-d * d * 12)));
-        const turned = Math.min(1, Math.max(0, 0.5 + 0.55 * (turn - 0.5) + 0.22 * d));
-        data[o] += (255 * light - data[o]) * k; data[o + 1] += (255 * turned - data[o + 1]) * k; data[o + 2] += (255 * hue - data[o + 2]) * k;
+        const o = (py * W + px) * 4, d = Math.max(-1, Math.min(1, (dx * ax + dy * ay) / half));
+        const light = Math.min(1, shade * (0.4 + 0.72 * t ** 0.6) * (1 + 0.18 * Math.exp(-d * d * 10)));
+        const turned = Math.min(1, Math.max(0, 0.5 + 0.6 * (turn - 0.5) + 0.2 * d));
+        data[o] += (255 * light - data[o]) * cover; data[o + 1] += (255 * turned - data[o + 1]) * cover; data[o + 2] += (255 * hue - data[o + 2]) * cover;
         data[o + 3] = Math.max(data[o + 3], 255 * cover);
       }
     }
@@ -149,6 +156,9 @@ float fade = 1.0 - smoothstep(0.7, 1.0, tuftAway / tuftReach);
 vTuftFar = clamp((tuftAway - 4.0) / 8.0 + 0.24 * (fract(tuftShade * 53.9) - 0.5), 0.0, 1.0);
 fade *= 1.0 - smoothstep(0.75, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile) + 0.3 * fract(tuftShade * 37.3));
 fade *= smoothstep(1.5, 3.0, tuftOffset.z * tuftFocal / max(distance(vec3(site.x, 0.0, site.y), cameraPosition), 0.1));
+// Looked down on, a card is a strip on the ground, and the turf's photograph
+// has better blades: there they are gone.
+fade *= smoothstep(1.3, 3.4, tuftAway / max(cameraPosition.y, 0.05) + 0.8 * (fract(tuftShade * 71.3) - 0.5));
 vec2 sim = vec2(site.x, -site.y);
 vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, sim.y) : sim;
 // Paint weighs the blades down, and the lines are cut short before they are
@@ -291,9 +301,9 @@ export class GrassTufts {
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
-        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.92 + 0.14 * vTuftShade) * mix(0.36 + 1.36 * tuft.r, 1.16, 0.7 * vTuftFar);
+        vec3 tuftAlbedo = tuftColor * vec3(0.95, 0.96, 0.84) * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.92 + 0.14 * vTuftShade) * mix(0.36 + 1.36 * tuft.r, 1.16, 0.7 * vTuftFar);
         // Blade by blade from blue-green to straw; the thatch at the roots is brown.
-        tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.26, 1.07, 0.78), tuft.b * tuft.b + 0.12 * vTuftShade);
+        tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.24, 1.07, 0.78), 0.85 * smoothstep(0.35, 1.0, tuft.b) + 0.1 * vTuftShade);
         tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), max(vTuftFar, smoothstep(0.0, 0.4, vTuftHeight)));
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
@@ -314,7 +324,7 @@ export class GrassTufts {
       shader.fragmentShader = replaceOnce(shader.fragmentShader, '#include <alphatest_fragment>', '#include <alphatest_fragment>\n diffuseColor.a *= 1.0 - 0.9 * vTuftFar;');
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v17';
+    material.customProgramCacheKey = () => 'grass-tufts-v19';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

@@ -86,15 +86,18 @@ export function mounds(list) {
 // `capBottom` always mean the upper and lower end, and faces always point
 // outwards; keys that climb and then turn down inside themselves (a collar)
 // are `turned`: they start at the outside, and v runs along them. `shape(y, t, point)` may move the finished point itself. A partial arc builds a fitted cloth panel; unlike a full tube,
-// its two edges are not welded.
-export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, shape = null, turned = false, arcStart = 0, arcLength = TAU } = {}) {
+// its two edges are not welded. `swing(y, t)` turns the points of a ring
+// round it (radians) and leaves their u: the surface stays, its map slides.
+export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, shape = null, turned = false, arcStart = 0, arcLength = TAU, swing = null } = {}) {
   const rings = interpolateRings(keys, subdiv);
   const positions = [], uvs = [], indices = [], colors = [], occlusion = [];
   const cols = radial + 1, y0 = rings[0].y, y1 = rings[rings.length - 1].y, span = (y1 - y0) || 1;
   const shade = (v, t) => { colors.push(1, 1, 1); occlusion.push(ao ? ao(v, t) : 1); };
   for (const [row, r] of rings.entries()) {
     for (let j = 0; j <= radial; j++) {
-      const t = arcStart + (j === radial && arcLength === TAU ? 0 : j / radial * arcLength), v = turned ? row / (rings.length - 1) : (r.y - y0) / span;
+      let t = arcStart + (j === radial && arcLength === TAU ? 0 : j / radial * arcLength);
+      if (swing) t += swing(r.y, t);
+      const v = turned ? row / (rings.length - 1) : (r.y - y0) / span;
       let [px, pz] = superellipse(t, r.w, r.d, r.n);
       if (sculpt) {
         const h = sculpt(r.y, t), len = Math.hypot(px, pz) || 1;
@@ -173,6 +176,13 @@ export function pants({ low = false, hero = false } = {}) {
   const FRONT = Math.PI / 2, BACK = -Math.PI / 2, OUT = 0, IN = Math.PI, span = PANTS.top - PANTS.cuff, legSpan = PANTS.legTop - PANTS.cuff;
   const g = loft(rows.map(([y, outer, inner, d, z]) => ({ y, w: (outer - inner) / 2, d, x: (outer + inner) / 2 - H, z })), {
     radial, subdiv, capTop: false,
+    // The outside seam, and with it the stripe, passes behind the hip joint:
+    // through it, a raised thigh would fold the stripe in half at one point;
+    // behind it, the bend is spread over an arc round the seat.
+    swing: (y, t) => {
+      const from = Math.min(t, 2 * Math.PI - t) / 1.45;
+      return from < 1 ? -0.42 * (1 - from * from) ** 2 * Math.exp(-(((y - 0.005) / 0.125) ** 2)) : 0;
+    },
     // Shaded in the crotch and down the inside of the thigh, under the
     // jersey at the waist, in the fold under the seat, behind the knee,
     // above the knee pad and at the tucked cuff.
@@ -227,7 +237,15 @@ export function pants({ low = false, hero = false } = {}) {
       // and 1 where it ends, and never crosses over.)
       // Measured round the split ring's own middle, so that the side stripe
       // runs on from one panel to the other without a jog.
-      const turn = Math.atan2(z + 0.013, x + H) / (2 * Math.PI), ahead = uv.getX(from) < 0.5;
+      // (Its place in the ring counts from the seam, wherever that lies.)
+      const at = i => Math.atan2(p.getZ(i) + 0.013, p.getX(i) + H) / (2 * Math.PI), seam = at(from - from % cols), ahead = uv.getX(from) < 0.5;
+      let turn = at(from);
+      // (True to size beside the seam, for the stripe; the difference is made
+      // up toward the fly and the seat.)
+      if (Math.abs(turn) < 0.25) {
+        const off = Math.abs(turn - seam), reach = turn > seam ? 0.25 - seam : 0.25 + seam;
+        turn = Math.sign(turn - seam) * (off + (0.25 - reach) * smoothstep(0.06, reach, off));
+      }
       const around = ahead ? Math.max(0, turn < -0.25 ? turn + 1 : turn) : Math.min(1, turn < 0.25 ? turn + 1 : turn);
       seat.set([around, (y - PANTS.crotch) / (PANTS.waist - PANTS.crotch)], to * 2);
     }

@@ -1,7 +1,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, clustered, sceneZ } from './common.js';
 import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
-import { crowdMaterial, SEGMENT } from './crowd.js';
+import { CROWD_ATLAS, crowdMaterial, SEGMENT } from './crowd.js';
+import { buildBarriers } from './barriers.js';
 import { bakeFigure, BENCH_SEAT, FIGURE_BUILDS, FIGURE_POSES } from '../athletes/figures.js';
 import { buildSubstitutes } from './substitutes.js';
 import { figures, fitText, letteredTexture } from './club.js';
@@ -255,13 +256,16 @@ function suiteTexture() {
 // ray goes on through the glass into the suite, 6 yd wide (four panes) and
 // 3.4 deep, and stops at the first of its back wall, side walls, ceiling or
 // floor: so the rooms shift with parallax as the camera moves. Two strips of
-// light in each ceiling, a counter and a couple of screens along the back,
-// and up to five people standing at the glass or behind it, dark against the
-// room. What comes through the glass is what the glass does not reflect
+// light in each ceiling, a counter and a couple of televisions along the
+// back, and up to five people, on stools at the bar by the glass or on their
+// feet behind it. What comes through the glass is what the glass does not reflect
 // (Fresnel). Its light is the suites' intensity of the lighting preset.
 // Performance keeps the flat picture.
 const SUITE_PARS = /* glsl */`
 #ifdef SUITE_ROOMS
+uniform sampler2D suiteWeights;
+uniform sampler2D suiteForm;
+#define ATLAS_SCALE ${(CROWD_ATLAS.cell / CROWD_ATLAS.metres).toFixed(2)}
 #define SUITE_WIDE 6.0
 #define SUITE_DEEP 3.4
 float suiteHash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
@@ -297,35 +301,54 @@ vec3 suiteRoom(vec2 g, vec2 s, float aa) {
   } else {
     // The back wall: a counter with a pale top, screens above it.
     float tv = fract(h * 13.0), at = 1.2 + 1.2 * tv;
-    float screen = suiteBelow(min(abs(p.x - at), abs(p.x - at - 2.3) + (tv < 0.5 ? 9.0 : 0.0)), 0.52, aa) * suiteBelow(abs(p.y - 2.25), 0.3, aa);
-    color = mix(wall * lit, mix(vec3(0.055, 0.085, 0.052), vec3(0.15, 0.17, 0.22), smoothstep(2.28, 2.34, p.y)) * (0.85 + 0.5 * tv), screen);
+    // The game on television, from the sideline: the stands, the grass with
+    // its yard lines, the players' dots about the ball, the score along the foot.
+    vec2 c = vec2(min(abs(p.x - at), tv < 0.5 ? 9.0 : abs(p.x - at - 2.3)), abs(p.y - 2.25));
+    float screen = suiteBelow(c.x, 0.56, aa) * suiteBelow(c.y, 0.33, aa), picture = suiteBelow(c.x, 0.53, aa) * suiteBelow(c.y, 0.3, aa);
+    vec2 v = vec2(p.x - at - (p.x - at > 1.2 ? 2.3 : 0.0), p.y - 2.25) / vec2(0.53, 0.3), va = vec2(aa / 0.53, aa / 0.3);
+    float deep = 1.0 / max(1.15 - v.y, 0.2), yard = abs(fract(v.x * deep * 1.9 + 0.2 * h) - 0.5), sharp = 1.0 - smoothstep(0.1, 0.4, va.x * deep * 1.9);
+    vec3 show = mix(vec3(0.05, 0.13, 0.035), vec3(0.3, 0.36, 0.28), smoothstep(0.44, 0.48, yard) * sharp * 0.8);
+    vec2 man = floor(v * vec2(9.0, 7.0)), spot = fract(v * vec2(9.0, 7.0)) - 0.5;
+    float mh = suiteHash(man.x * 3.1 + man.y * 17.7 + room);
+    show = mix(show, mh < 0.2 ? vec3(0.03, 0.045, 0.12) : vec3(0.45, 0.4, 0.4), step(mh, 0.42) * step(abs(v.x), 0.62) * step(abs(v.y + 0.1), 0.38) * suiteBelow(length(spot * vec2(1.3, 0.9)), 0.3, va.y * 5.0));
+    show = mix(show, vec3(0.13, 0.14, 0.18) * (0.7 + 0.6 * suiteHash(floor(v.x * 14.0) + floor(v.y * 14.0) * 3.0)), smoothstep(0.42, 0.42 + 2.0 * va.y, v.y));
+    show = mix(show, vec3(0.02, 0.035, 0.09), suiteBelow(v.y, -0.74, va.y));
+    show = mix(show, vec3(0.5), suiteBelow(abs(abs(v.x) - 0.3), 0.1, va.x) * suiteBelow(abs(v.y + 0.87), 0.05, va.y));
+    color = mix(wall * lit, vec3(0.012), screen);
+    color = mix(color, show * 2.1, picture);
     color = mix(color, vec3(0.07, 0.045, 0.03), suiteBelow(p.y, 1.12, aa) * suiteBelow(abs(p.x - 3.0), 2.4, aa));
     color = mix(color, vec3(0.5, 0.45, 0.38), suiteBelow(abs(p.y - 1.14), 0.025, aa) * suiteBelow(abs(p.x - 3.0), 2.45, aa));
   }
+  // Two on their feet at the back, then three on stools at the bar along the
+  // glass: people of the crowd's atlas (env/crowd.js), its relaxed ones.
+  float lod = max(log2(aa * 0.9144 * ATLAS_SCALE), 0.0);
   for (int k = 0; k < 5; k++) {
-    float hk = suiteHash(room * 5.1 + float(k) * 7.7 + 1.0);
-    float d = 0.4 + 2.0 * fract(hk * 11.0) * fract(hk * 11.0);
-    if (hk > 0.68 || d > t) continue;
+    bool sits = k > 1;
+    float hk = suiteHash(room * 5.1 + float(k) * 7.7 + 1.0), hs = fract(hk * 23.0), d = sits ? 0.62 + 0.12 * fract(hk * 11.0) : 1.25 + 1.1 * fract(hk * 11.0);
+    if (hk > (sits ? 0.78 : 0.75) || d > t) continue;
     vec2 r = q + s * d;
-    // One outline from the feet through the hips, waist and shoulders to the
-    // neck, the weight on one leg, one elbow out (a drink, a phone), a head
-    // tipped a little; mostly dark against the room, the shoulders and the
-    // hair catching the ceiling light.
-    float y = r.y / (0.93 + 0.11 * fract(hk * 41.0)), way = fract(hk * 61.0) < 0.5 ? -1.0 : 1.0, soft = max(aa, 0.018);
-    float cx = 0.45 + 1.12 * float(k) + 0.55 * fract(hk * 5.3) + way * 0.035 * sin(1.9 * y), off = r.x - cx;
-    if (abs(off) > 0.5) continue;
-    float wide = 0.115 + 0.05 * smoothstep(0.1, 0.85, y) - 0.025 * smoothstep(0.9, 1.1, y) + 0.085 * smoothstep(1.08, 1.36, y);
-    wide = mix(wide, 0.05, smoothstep(1.4, 1.55, y));
-    float elbow = 0.13 * smoothstep(0.98, 1.1, y) * (1.0 - smoothstep(1.12, 1.36, y));
-    float body = suiteBelow(off * way, wide + elbow, soft) * suiteBelow(-off * way, wide, soft) * suiteBelow(y, 1.6, soft);
-    vec2 skull = (vec2(off - way * 0.015, y - 1.68)) / vec2(0.088, 0.125);
-    float head = suiteBelow(length(skull), 1.0, soft * 8.0), hair = smoothstep(-0.1, 0.5, skull.y + 0.5 * way * skull.x);
-    float who = max(body, head);
-    vec3 shirt = fract(hk * 23.0) < 0.5 ? vec3(0.02, 0.035, 0.08) : fract(hk * 23.0) < 0.72 ? vec3(0.17, 0.16, 0.15) : vec3(0.05);
-    vec3 dress = mix(vec3(0.02), shirt, smoothstep(0.9, 1.0, y));
-    color = mix(color, mix(dress * (0.35 + 1.3 * smoothstep(1.1, 1.5, y)), mix(vec3(0.17, 0.11, 0.075), vec3(0.035, 0.025, 0.02), hair), head), who);
+    float cx = sits ? 1.05 + 1.5 * float(k - 2) + 0.7 * fract(hk * 5.3) : 1.4 + 2.5 * float(k) + 0.9 * (fract(hk * 5.3) - 0.5);
+    float x = (r.x - cx) * (fract(hk * 61.0) < 0.5 ? -0.9144 : 0.9144) / 1.1 + 0.5, tall = sits ? 160.0 : 256.0;
+    float y = ((r.y - 0.3) * 0.9144 / (0.94 + 0.1 * fract(hk * 41.0)) - 0.41) * ATLAS_SCALE;
+    if (x < 0.01 || x > 0.99 || y < 0.5 || y > tall - 1.0) continue;
+    float pick = sits ? 16.0 + floor(fract(hk * 97.0) * 32.0) : floor(fract(hk * 97.0) * 5.0);
+    if (sits) pick += pick == 24.0 || pick == 25.0 || pick == 40.0 || pick == 41.0 ? 4.0 : 0.0;
+    else pick = pick < 0.5 ? 10.0 : pick < 1.5 ? 24.0 : 25.0 + pick + step(3.5, pick) * -11.0;
+    vec2 at = vec2((mod(pick, 16.0) + x) / 16.0, ((sits ? 0.0 : 480.0) + floor(pick / 16.0) * tall + y) / 1024.0);
+    vec3 cloth = textureLod(suiteWeights, at, lod).rgb, form = textureLod(suiteForm, at, lod).rgb;
+    float who = min(dot(cloth, vec3(1.0)) + form.z, 1.0);
+    if (who < 0.02) continue;
+    vec3 shirt = hs < 0.3 ? vec3(0.03, 0.05, 0.12) : hs < 0.5 ? vec3(0.42, 0.42, 0.41) : hs < 0.68 ? vec3(0.05, 0.05, 0.055) : hs < 0.82 ? vec3(0.17, 0.2, 0.26) : hs < 0.92 ? vec3(0.3, 0.25, 0.18) : vec3(0.3, 0.05, 0.06);
+    vec3 skin = mix(vec3(0.6, 0.37, 0.26), vec3(0.14, 0.07, 0.045), smoothstep(0.3, 0.9, fract(hk * 131.0)));
+    vec3 hair = fract(hk * 71.0) < 0.6 ? vec3(0.03, 0.02, 0.016) : fract(hk * 71.0) < 0.85 ? vec3(0.12, 0.065, 0.035) : vec3(0.36, 0.26, 0.13);
+    vec3 third = mix(vec3(0.045, 0.05, 0.065), hair, step(tall == 160.0 ? 79.0 : 127.0, y));
+    vec3 dress = (shirt * cloth.r + skin * cloth.g + third * cloth.b + vec3(0.4) * form.z) * form.x / (who * who) * 1.9;
+    color = mix(color, dress * 0.85 * lit / max(lit, 0.6), who);
     t = mix(t, d, step(0.5, who));
   }
+  // The bar: a dark front under a pale top, across the panes.
+  float bar2 = q.y + s.y * 0.3;
+  color = mix(color, bar2 > 1.02 ? vec3(0.5, 0.42, 0.32) : vec3(0.06, 0.05, 0.045), suiteBelow(bar2, 1.09, aa));
   return color * pane * on * vec3(1.0, 0.92, 0.8);
 }
 #endif
@@ -348,15 +371,16 @@ const SUITE_EMISSIVE = /* glsl */`
 `;
 
 // The suite level's glass in front of its rooms.
-function suiteGlass() {
+function suiteGlass(people) {
   const material = new THREE.MeshStandardMaterial({ name: 'suites', color: '#1a222c', roughness: 0.1, metalness: 0.6, emissive: '#ffffff', emissiveMap: suiteTexture(), emissiveIntensity: 0.25 });
   material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { suiteWeights: people.crowdWeights, suiteForm: people.crowdForm });
     shader.fragmentShader = SUITE_PARS + inject(inject(shader.fragmentShader, '#include <emissivemap_fragment>', SUITE_EMISSIVE),
       // A bank of lamps mirrored in the glass is a glint, not a second bank.
       '#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.045));');
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'suites-2' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
+  material.customProgramCacheKey = () => 'suites-3' + (material.defines?.SUITE_ROOMS !== undefined ? '-rooms' : '');
   return material;
 }
 
@@ -751,6 +775,13 @@ export function buildStadium(lens, manager) {
     .profile([[22.6, 18.9], [B[2].d, 18.9]])
     .profile([e2, [B[3].d, e2[1]], [B[3].d, B[3].y]]);
   group.add(structure.mesh(concrete, 'stadium:concrete'));
+  // A barrier before the first row of each tier (the ribbon board's top is the third one's).
+  const middle = b => b.d + b.rows * ROW / 2;
+  group.add(buildBarriers(samples, S.inner.r, [
+    { offset: 0.34, bottom: S.wall, top: B[0].y + 0.56, along: middle(B[0]), open: false, sheets: 16 },
+    { offset: B[1].d - 0.3, bottom: e0[1], top: B[1].y + 0.56, along: middle(B[1]), open: true, sheets: 7 },
+    { offset: B[3].d - 0.3, bottom: e2[1], top: B[3].y + 0.62, along: middle(B[3]), open: true, sheets: 12 },
+  ], { seat: SEAT, count: 26, aisle: 2 }, lofted));
   // Above the top row, a colonnade with the sky between its columns.
   const colonnade = lofted(new THREE.MeshStandardMaterial({ color: '#3a3f45', map: colonnadeTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }));
   group.add(new Loft(samples).strip(e3, [e3[0], S.canopy.y - 0.4], { uScale: 8, dRef: e3[0] }).mesh(colonnade, 'stadium:back'));
@@ -760,7 +791,7 @@ export function buildStadium(lens, manager) {
   group.add(new Loft(samples).strip([0, 0], [0, S.wall], { wrap: WALL, dRef: 0 }).mesh(wall, 'stadium:wall'));
   // Smooth enough that a lamp bank or the low sun shows in the glass as a
   // glint; any rougher and each one spreads into a patch of glow.
-  const suites = suiteGlass();
+  const suites = suiteGlass(crowd.userData.uniforms);
   group.add(new Loft(samples).strip([e1[0], e1[1]], [e1[0], 17], { uScale: 24, v0: 0, v1: 1 }).mesh(suites, 'stadium:suites'));
   const ribbon = new Ribbon();
   group.add(new Loft(samples).strip([22.6, 17], [22.6, 18.9], { wrap: { repeat: RIBBON.repeat } }).mesh(ribbon.material, 'stadium:ribbon'));
