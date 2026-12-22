@@ -838,9 +838,14 @@ export class Rig {
     // The neck is modelled from the chest joint up; it rides the neck bone.
     const slim = look.cap ? 0.92 : 1;
     body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [slim * torso ** 0.6, k, slim * depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
-    // The towel tucked into the front of the pants hangs over the right thigh
-    // and swings with it.
-    if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.122 * k, 0.121 * depth * d.belly ** 0.3], rot: [-0.06, -0.42, 0.02], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, blend: [['thigh1', 0.1]], detail: true });
+    // The towel tucked into the front of the pants lies over the right thigh.
+    // It follows the same bones as the cloth under it, so a knee that comes
+    // up lifts the towel and does not come through it.
+    const overThigh = p => {
+      const share = thighShare(p, -1), up = smoothstep(-0.06, 0.06, p.y - waistY);
+      return [[index('thigh1'), share], [index('pelvis'), (1 - share) * (1 - up)], [index('abdomen'), (1 - share) * up]];
+    };
+    if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.122 * k, 0.121 * depth * d.belly ** 0.3], rot: [-0.06, -0.42, 0.02], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, weights: overThigh, detail: true });
 
     // Head: face under the helmet; shell, facemask, strap and visor.
     const shell = [0, HELMET_CENTRE, 0], headSize = this.headSize, helmetScale = [headSize, headSize, headSize];

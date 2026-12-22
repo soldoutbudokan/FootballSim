@@ -60,7 +60,7 @@ export const PRESETS = {
       elevation: 4, haze: 2.2, gain: 9, clouds: ['low', 0.95], cloudSun: ['#ffa568', 1.05], cloudSky: ['#747ba3', 0.42], cloudFar: 0.03, cloudDeep: 2,
       hazeHeight: 0.045, night: false,
     },
-    leaves: ['#a9a7c4', 1.1], air: { sun: 0.0003 },
+    leaves: ['#a9a7c4', 1.1], walls: '#f5e3c0', air: { sun: 0.0003 },
     poles: 0, windows: 0.7, lamps: 0.3,
   },
   night: {
@@ -146,7 +146,7 @@ const STADIUM_LIGHT = {
     grade: { ...PRESETS.night.grade, contrast: 1.27, saturation: 1.03, vibrance: 0.16, local: 0.1, key: 0.13 },
     // The players are lit from below by the bright grass and hardly at all
     // by the black sky; the banks behind them outline them.
-    athletes: { fill: ['#5b6f96', 0.2], bounce: ['#55764a', 0.6], rim: ['#e8eeff', 0.35], backRim: 0.35 },
+    athletes: { fill: ['#5b6f96', 0.2], bounce: ['#66735c', 0.55], rim: ['#e8eeff', 0.35], backRim: 0.35 },
     air: { lamp: 0.0014 },
     stadium: { spill: '#646b7a', flashes: 1, signs: 1.35, suites: 0.9, falloff: 1, field: '#8fa88a' },
   },
@@ -171,7 +171,9 @@ function dropShadowMap(light) {
 }
 
 const SHADOW_SIZE = 48;   // yards covered by the sun's shadow map during play
-const FIELD_UNDER_LAMPS = new THREE.Color(0.034, 0.092, 0.012);   // linear radiance of the turf under 15000 cd stadium banks
+// Linear radiance of the turf under 15000 cd stadium banks, grass with its
+// shine, its lines and what is painted on it: less green than a blade is.
+const FIELD_UNDER_LAMPS = new THREE.Color(0.043, 0.079, 0.026);
 const LAMP_RING = 48;     // lamp clusters round the stadium's roof edge in its environment map
 const POLE_CONE = 41;     // half-angle in degrees of each pole bank's beam
 const UP = new THREE.Vector3(0, 1, 0);

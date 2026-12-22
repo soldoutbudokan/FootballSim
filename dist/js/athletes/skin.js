@@ -534,11 +534,12 @@ const OCCLUSION = `
 // The sheen (the soft glow of cloth at grazing angles) takes the cloth's own
 // colour, so a navy or red jersey does not wear a whitish edge; white stays
 // white. So, in part, does what the threads mirror: a navy jersey against a
-// low red sun turned brown.
+// low red sun turned brown, and red trousers under the lamp banks pink.
 const SHEEN = `
 #ifdef USE_SHEEN
 vec3 athHue = diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3));
-athGloss = mix(vec3(1.0), 0.75 * mix(vec3(1.0), athHue, 0.7), smoothstep(0.1, 0.17, vAthSurface.z));
+float athDyed = 1.0 - min(athHue.r, min(athHue.g, athHue.b));
+athGloss = mix(vec3(1.0), (0.75 - 0.3 * athDyed) * mix(vec3(1.0), athHue, 0.92), smoothstep(0.1, 0.17, vAthSurface.z));
 material.specularColor *= athGloss;
 material.sheenColor *= vAthSurface.z * mix(vec3(1.0), athHue, 0.92);
 #ifdef ATH_WEAR

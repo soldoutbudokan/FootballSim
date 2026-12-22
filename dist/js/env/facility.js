@@ -238,7 +238,7 @@ function claddingTexture() {
   // 8 yd of wall across, the full gable height up (v = y / crown).
   const random = makeRandom(4711);
   return canvasTexture(256, 512, (c, w, h) => {
-    c.fillStyle = '#dde1e3';
+    c.fillStyle = '#d6d3c8';
     c.fillRect(0, 0, w, h);
     // Standing ribs every half yard: a lit edge and a shaded one.
     for (let x = 0; x < w; x += 16) {
@@ -318,7 +318,7 @@ export function buildFieldhouse(parent) {
       walls.push([V(...ring[0], z), V(...ring[i], z), V(...ring[i + 1], z), out, [ring[0][0] - x0, ring[0][1]], [ring[i][0] - x0, ring[i][1]], [ring[i + 1][0] - x0, ring[i + 1][1]]]);
     }
   }
-  const clad = new THREE.MeshStandardMaterial({ map: claddingTexture(), roughness: 0.62, metalness: 0.25 });
+  const clad = new THREE.MeshStandardMaterial({ map: claddingTexture(), roughness: 0.72, metalness: 0 });
   clad.map.wrapS = THREE.RepeatWrapping;
   const wallMesh = new THREE.Mesh(build(walls, 1 / 8, 1 / H.crown), clad);
   // The roof: the arch carried the length of the hall, a yard past each gable.
@@ -336,7 +336,7 @@ export function buildFieldhouse(parent) {
     const n = V(rp.getX(i) - cx, rp.getY(i) - cy, 0).normalize();
     rn.setXYZ(i, n.x, n.y, n.z);
   }
-  const roofMesh = new THREE.Mesh(roofGeometry, standard('#aeb4b8', 0.42, 0.55));
+  const roofMesh = new THREE.Mesh(roofGeometry, standard('#a5a59f', 0.5, 0.3));
   // Clerestory: translucent panels along both long walls under the eaves.
   const glazing = new THREE.MeshStandardMaterial({ color: '#dfe5e8', roughness: 0.3, metalness: 0.1, emissive: '#ffe9c8', emissiveIntensity: 0 });
   const strip = [];
@@ -359,7 +359,12 @@ export function buildFieldhouse(parent) {
     group.add(mesh);
   }
   parent.add(group);
-  return { group, glazing };
+  // The gable that faces the fields stands in the shade at sunset, lit by a
+  // violet sky and by the sunlit grounds before it. `warm` is that second
+  // light, which no lamp of the scene gives: without it the hall is lilac.
+  const roofColor = roofMesh.material.color.clone();
+  const setWarmth = warm => { clad.color.set(warm); roofMesh.material.color.copy(roofColor).multiply(clad.color); };
+  return { group, glazing, setWarmth };
 }
 
 // ---------------------------------------------------------------------------

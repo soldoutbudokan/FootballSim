@@ -164,6 +164,7 @@ export class Environment {
     this.lampGlow.visible = this.lot.glow.visible = p.lamps > 0.5;
     if (this.stadium) this.stadium.setLighting(p.stadium || {});
     this.fieldhouse.glazing.emissiveIntensity = p.lamps * 0.5;
+    this.fieldhouse.setWarmth(p.walls || '#ffffff');
     // Only the real sun shines through leaves (at night the "sun" is a pole bank).
     const leaves = new THREE.Color(p.leaves[0]).multiplyScalar(p.leaves[1]), sun = p.poles > 0 ? 0 : p.sun.intensity;
     this.trees.setSun(this.lighting.sunDirection, this.lighting.sun.color, sun, leaves);
