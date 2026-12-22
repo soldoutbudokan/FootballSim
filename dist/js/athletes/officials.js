@@ -16,19 +16,19 @@ import { HAND, setHand } from './hands.js';
 const SIDELINE = 27.5, GOAL = 110, END_LINE = 120;
 const SHIRT = 'stripes';   // the shirt's place in the atlas (uniform.js)
 const TROUSERS = '#16181c', SHOES = '#131417', CAP = '#121316';
-const man = (key, skin, face, build, cap = CAP) => ({
+const man = (key, skin, face, build, { cap = CAP, hair = '#1c1613' } = {}) => ({
   id: 'official-' + key, key, team: 'officials', role: 'official', number: 0, cell: SHIRT,
   build: { height: 2.0 * build[0], torso: 0.93 * build[1], limb: 0.84 * build[1], belly: build[2] },
-  look: { staff: true, skin, face, glove: skin, cleat: SHOES, cap, dress: { shirt: null, trousers: TROUSERS } },
+  look: { staff: true, skin, face, glove: skin, cleat: SHOES, cap, hair, dress: { shirt: null, trousers: TROUSERS } },
 });
 export const OFFICIALS = [
-  man('R', '#d0a07c', 1, [1.0, 1.02, 1.16], '#e9e9e4'),
-  man('U', '#7a4f38', 0, [1.01, 1.08, 1.2]),
-  man('H', '#c99472', 3, [0.98, 1.0, 1.12]),
-  man('L', '#5f3d2c', 2, [1.02, 1.0, 1.06]),
-  man('S', '#d8ab88', 0, [0.99, 0.96, 1.0]),
+  man('R', '#d0a07c', 1, [1.0, 1.02, 1.16], { cap: '#e9e9e4', hair: '#6d6862' }),
+  man('U', '#7a4f38', 3, [1.01, 1.08, 1.2]),
+  man('H', '#c99472', 3, [0.98, 1.0, 1.12], { hair: '#3a2718' }),
+  man('L', '#5f3d2c', 1, [1.02, 1.0, 1.06]),
+  man('S', '#d8ab88', 1, [0.99, 0.96, 1.0], { hair: '#57361f' }),
   man('F', '#8d5f45', 3, [1.01, 0.98, 1.08]),
-  man('B', '#caa184', 2, [1.0, 1.0, 1.14]),
+  man('B', '#caa184', 1, [1.0, 1.0, 1.14], { hair: '#4d4741' }),
 ];
 
 // Where man `key` works from before the snap.

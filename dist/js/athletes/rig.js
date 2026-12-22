@@ -312,7 +312,7 @@ const AO = {
   sock: v => 1 - 0.5 * (1 - smoothstep(0.1, 0.22, v)),
   forearm: v => 0.87 + 0.13 * smoothstep(0, 0.6, v),
   // Down inside the neck of the pads it is dark.
-  collar: v => 1 - 0.85 * smoothstep(0.9, -0.2, v),
+  collar: v => 1 - 0.8 * smoothstep(0.55, 0.95, v),
 };
 // Skin is not one colour: ruddier and darker over the point of the elbow (at
 // height `elbow` on the piece, on its back side, +Z), paler along the inside.
@@ -388,8 +388,9 @@ export function createGeometries({ low = false, hero = false } = {}) {
       },
     }),
     // The collar band round the open neck, turned in over the edge and closed
-    // down onto the neck inside it.
-    collar: loft([{ y: 0.3645, w: 0.129, d: 0.101 }, { y: 0.374, w: 0.111, d: 0.092 }, { y: 0.379, w: 0.102, d: 0.085 }, { y: 0.376, w: 0.097, d: 0.08 }, { y: 0.35, w: 0.093, d: 0.077 }], { ...L(24, 1, 16), capTop: false, capBottom: false, ao: AO.collar, shape: neckline }),
+    // down onto the neck inside it, and on in under his skin: however he
+    // turns his head, nobody looks down into the jersey.
+    collar: loft([{ y: 0.35, w: 0.148, d: 0.1 }, { y: 0.3645, w: 0.129, d: 0.101 }, { y: 0.374, w: 0.111, d: 0.092 }, { y: 0.379, w: 0.102, d: 0.085 }, { y: 0.376, w: 0.097, d: 0.08 }, { y: 0.35, w: 0.093, d: 0.077 }, { y: 0.336, w: 0.05, d: 0.042 }], { ...L(24, 1, 16), capTop: false, capBottom: false, turned: true, ao: AO.collar, shape: neckline }),
     // Neck and the slope of the trapezius under the collar.
     neck: loft([
       { y: 0.235, w: 0.13, d: 0.122 }, { y: 0.3, w: 0.114, d: 0.1 }, { y: 0.35, w: 0.09, d: 0.077, z: -0.004 }, { y: 0.39, w: 0.077, d: 0.072, z: -0.004 }, { y: 0.47, w: 0.067, d: 0.067 },
@@ -782,12 +783,13 @@ export class Rig {
     const bellyFit = v => {
       v.z += (paunch * front(v.z) * bump(-0.16, 0.32, v.y) + 0.012 * smoothstep(0.03, -0.07, v.z) * bump(-0.06, 0.26, v.y)) / belly[2];
     };
+    // No pads under a shirt: narrower across the top, the chest flatter.
+    const lean = v => { if (look.cap) { const up = smoothstep(0.02, 0.2, v.y); v.x *= 1 - 0.1 * up; v.z *= 1 - 0.16 * up; } };
     const chestFit = v => {
       const low = 1 - smoothstep(-0.06, 0.1, v.y);
       v.x *= lerp(1, d.belly ** 0.2, low); v.z *= lerp(1, d.belly ** 0.5, low);
       v.z += 0.6 * paunch * front(v.z) * low / depth;
-      // No pads under a shirt: narrower across the top, the chest flatter.
-      if (look.cap) { const up = smoothstep(0.02, 0.2, v.y); v.x *= 1 - 0.1 * up; v.z *= 1 - 0.16 * up; }
+      lean(v);
     };
     body('pelvis', geometry.belt, { scale: hips, color: TEAM.belt, surface: SURFACE.belt, grain: grain(GRAIN.leather, 1, 0.04, 0.6), uv: plain, blend: [['abdomen', 0.06]], warp: beltFit, detail: true });
     // The lower jersey takes the bottom row of the torso panel (its side
@@ -802,9 +804,10 @@ export class Rig {
     // above and the one below, are lit as one surface.
     const knit = (a, b, radius) => (this.heroBuilder || this.squad.builders['body' + this.level]).knit(a, b, radius);
     knit(jersey, waist, 0.06);
-    body('chest', geometry.collar, { scale: [torso ** 0.6, k, depth ** 0.6], surface: SURFACE.collar, grain: grain(GRAIN.rib, 0.66, 0.04, 0.8), uv: trim, detail: true, ...dress('shirt') });
+    body('chest', geometry.collar, { scale: [torso ** 0.6, k, depth ** 0.6], surface: SURFACE.collar, grain: grain(GRAIN.rib, 0.66, 0.04, 0.8), uv: trim, detail: true, warp: lean, blend: [['abdomen', 0.1]], weights: yoke, ...dress('shirt') });
     // The neck is modelled from the chest joint up; it rides the neck bone.
-    body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [torso ** 0.6, k, depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
+    const slim = look.cap ? 0.92 : 1;
+    body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [slim * torso ** 0.6, k, slim * depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
     // The towel tucked into the front of the pants hangs over the right thigh
     // and swings with it.
     if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.125 * k, 0.128 * depth * d.belly ** 0.3], rot: [-0.1, 0.25, 0.04], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, blend: [['thigh1', 0.1]], detail: true });
@@ -823,9 +826,9 @@ export class Rig {
     body('head', geometry.lids, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, uv: plain, detail: true });
     if (!atlas.faces) body('head', geometry.faceDetails, { pos: faceAt, scale: helmetScale, surface: SURFACE.skin, uv: plain, detail: true });
     if (look.cap) {
-      body('head', geometry.cap, { color: look.cap, surface: SURFACE.cap, uv: plain });
+      body('head', geometry.cap, { pos: faceAt, scale: helmetScale, color: look.cap, surface: SURFACE.cap, uv: plain });
       body('head', geometry.ears, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, uv: plain, detail: true });
-      body('head', geometry.hair, { pos: faceAt, scale: helmetScale, color: '#1c1613', surface: SURFACE.cap, uv: plain });
+      body('head', geometry.hair, { pos: faceAt, scale: helmetScale, color: look.hair || '#1c1613', surface: SURFACE.cap, uv: plain });
     }
     if (!staff) {
       helmet('head', geometry.helmet, { pos: shell, scale: helmetScale, surface: SURFACE.shell });

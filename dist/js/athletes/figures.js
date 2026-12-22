@@ -99,9 +99,11 @@ function headPaint(x, y, z, out) {
   return out;
 }
 
-// One plain piece's own shading, a colour per vertex.
+// One plain piece's own shading, a colour per vertex: what it brings, times `value`.
 function evenly(geometry, value = 1) {
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(value), 3));
+  const own = geometry.attributes.color, colors = new Float32Array(geometry.attributes.position.count * 3).fill(value);
+  if (own) for (let i = 0; i < colors.length; i++) colors[i] *= own.array[i];
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geometry;
 }
 
@@ -172,8 +174,7 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
     // Shared corners are welded so each surface shades smoothly.
     out[kind] = weld(positions);
   }
-  const head = rig.head.matrixWorld;
-  out.cap = evenly(merge(capGeometry(far).map(part => part.applyMatrix4(head))));
+  out.cap = evenly(merge(capGeometry(far).map(part => part.applyMatrix4(faceFrame(rig)))));
   out.skin = join(out.skin, evenly(merge(earGeometry(far).map(part => part.applyMatrix4(faceFrame(rig)))), 0.8));
   if (HEADSETS.has(pose) && !far) out.dark = join(out.dark, evenly(merge(headsetGeometry().map(part => part.applyMatrix4(faceFrame(rig))))));
   // Not one of the pieces to draw: whoever lays out the pieces does not meet it.
@@ -343,7 +344,7 @@ export function bakeSubstitute(name, parts, full = false) {
     // A knitted cap or a club cap on his head, and the helmet hanging from
     // his fist by its facemask, open side in.
     const [crown, bill] = capGeometry(!full);
-    body = addPlain(body, name === 'seated' ? [crown] : [crown, bill], rig.head.matrixWorld);
+    body = addPlain(body, name === 'seated' ? [crown] : [crown, bill], faceFrame(rig));
     body = addPlain(body, earGeometry(!full), faceFrame(rig), true);
     if (helmet === 'hand') {
       _bind.copy(rig.bindInverse[BONE_HEAD]);
@@ -371,7 +372,7 @@ function addPlain(body, pieces, matrix, skin = false) {
     for (let i = 0; i < p.count; i++) {
       _c.fromBufferAttribute(p, i).applyMatrix4(matrix); _n.fromBufferAttribute(n, i).applyMatrix3(_m3).normalize();
       lists.position.push(_c.x, _c.y, _c.z); lists.normal.push(_n.x, _n.y, _n.z);
-      lists.uv.push(...CELLS.white); lists.color.push(own.r, own.g, own.b); lists.surface.push(skin ? 0.6 : 0.9, 0); lists.open.push(skin ? 1 : 0);
+      lists.uv.push(...CELLS.white); const shade = piece.attributes.color ? piece.attributes.color.getX(i) : 1; lists.color.push(own.r * shade, own.g * shade, own.b * shade); lists.surface.push(skin ? 0.6 : 0.9, 0); lists.open.push(skin ? 1 : 0);
     }
     for (let i = 0; i < piece.index.count; i++) index.push(base + piece.index.getX(i));
     piece.dispose();
@@ -478,15 +479,16 @@ function join(a, b) {
 }
 
 function merge(parts) {
-  const positions = [], index = [];
+  const positions = [], colors = [], index = [];
   for (const part of parts) {
-    const base = positions.length / 3, p = part.attributes.position;
-    for (let i = 0; i < p.count; i++) positions.push(p.getX(i), p.getY(i), p.getZ(i));
+    const base = positions.length / 3, p = part.attributes.position, c = part.attributes.color;
+    for (let i = 0; i < p.count; i++) { positions.push(p.getX(i), p.getY(i), p.getZ(i)); colors.push(...(c ? [c.getX(i), c.getY(i), c.getZ(i)] : [1, 1, 1])); }
     for (let i = 0; i < part.index.count; i++) index.push(base + part.index.getX(i));
     part.dispose();
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   out.setIndex(index);
   out.computeVertexNormals();
   return out;

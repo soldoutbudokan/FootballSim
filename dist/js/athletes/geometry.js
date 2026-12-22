@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { TAU, smoothstep } from './math.js';
+import { TAU, lerp, smoothstep } from './math.js';
 import { EYE } from './face.js';
 
 // Procedural geometry for the athletes and the ball. Every body part is built
@@ -11,6 +11,8 @@ import { EYE } from './face.js';
 // Lofts: tubes along +Y whose cross-sections are superellipses. Key rings are
 // {y, w, d, n?, x?, z?}: half width (x), half depth (z), squareness exponent
 // (2 = ellipse, higher = squarer) and an optional centre offset.
+
+const bumpAt = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
 
 function superellipse(t, w, d, n) {
   const c = Math.cos(t), s = Math.sin(t), e = 2 / n;
@@ -82,16 +84,17 @@ export function mounds(list) {
 // ring's radius: muscle bellies, pads under the cloth, wrinkles. Keys may run
 // up or down (limbs are authored from the joint downwards); `capTop` and
 // `capBottom` always mean the upper and lower end, and faces always point
-// outwards. `shape(y, t, point)` may move the finished point itself. A partial arc builds a fitted cloth panel; unlike a full tube,
+// outwards; keys that climb and then turn down inside themselves (a collar)
+// are `turned`: they start at the outside, and v runs along them. `shape(y, t, point)` may move the finished point itself. A partial arc builds a fitted cloth panel; unlike a full tube,
 // its two edges are not welded.
-export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, shape = null, arcStart = 0, arcLength = TAU } = {}) {
+export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom = true, flipU = false, ao = null, sculpt = null, shape = null, turned = false, arcStart = 0, arcLength = TAU } = {}) {
   const rings = interpolateRings(keys, subdiv);
   const positions = [], uvs = [], indices = [], colors = [], occlusion = [];
   const cols = radial + 1, y0 = rings[0].y, y1 = rings[rings.length - 1].y, span = (y1 - y0) || 1;
   const shade = (v, t) => { colors.push(1, 1, 1); occlusion.push(ao ? ao(v, t) : 1); };
-  for (const r of rings) {
+  for (const [row, r] of rings.entries()) {
     for (let j = 0; j <= radial; j++) {
-      const t = arcStart + (j === radial && arcLength === TAU ? 0 : j / radial * arcLength), v = (r.y - y0) / span;
+      const t = arcStart + (j === radial && arcLength === TAU ? 0 : j / radial * arcLength), v = turned ? row / (rings.length - 1) : (r.y - y0) / span;
       let [px, pz] = superellipse(t, r.w, r.d, r.n);
       if (sculpt) {
         const h = sculpt(r.y, t), len = Math.hypot(px, pz) || 1;
@@ -122,7 +125,7 @@ export function loft(keys, { radial = 16, subdiv = 3, capTop = true, capBottom =
   };
   // Built as if the keys ascend; a descending loft is flipped inside out
   // afterwards, which turns its first-ring cap into the top one.
-  const descending = y1 < y0;
+  const descending = !turned && y1 < y0;
   if (descending ? capTop : capBottom) cap(rings[0], 0, false);
   if (descending ? capBottom : capTop) cap(rings[rings.length - 1], (rings.length - 1) * cols, true);
   if (descending) {
@@ -729,42 +732,89 @@ export function faceDetails() {
 // What a head without a helmet wears: the sideline staff (figures.js) and the
 // officials (officials.js).
 
+// A sheet of quads over rows x columns points, `at(row, column)` giving each
+// as [x, y, z, shade]. `out`: which way the triangles wind.
+function sheetOf(rows, cols, at, out = 1) {
+  const positions = [], colors = [], indices = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const [x, y, z, shade = 1] = at(i, j);
+    positions.push(x, y, z); colors.push(shade, shade, shade);
+    if (i < rows - 1 && j < cols - 1) {
+      const a = i * cols + j, b = a + cols;
+      if (out > 0) indices.push(a, a + 1, b, b, a + 1, b + 1); else indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.setIndex(indices); g.computeVertexNormals();
+  return g;
+}
+
+// A club cap in the face's frame (faceFrame): six panels sewn to a button,
+// the front two standing up off the brow, and a curved bill. [crown, bill].
 export function capGeometry(far = false) {
-  // A crown over the top of the head and a bill out in front, in the head's frame.
-  const crown = new THREE.SphereGeometry(1, far ? 8 : 14, far ? 4 : 7, 0, Math.PI * 2, 0, Math.PI * 0.56);
-  crown.scale(0.092, 0.075, 0.103); crown.translate(0, 0.137, -0.004);
-  const bill = far ? new THREE.BoxGeometry(0.15, 0.012, 0.1, 2, 1, 2) : new THREE.BoxGeometry(0.15, 0.012, 0.1, 4, 1, 3), p = bill.attributes.position;
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setZ(i, z - 2.6 * x * x * (z > 0 ? 1 : 0)); p.setY(i, p.getY(i) - 0.5 * x * x - 0.12 * Math.max(0, z)); }
-  bill.rotateX(0.1); bill.translate(0, 0.137, 0.122);
-  return [crown, bill];
+  // Round the head from the back; at a seam three columns close together.
+  const columns = far ? Array.from({ length: 11 }, (_, i) => [-180 + 36 * i, 1])
+    : Array.from({ length: 6 }, (_, k) => [[-180 + 60 * k, 0.62], [-176.5 + 60 * k, 1], [-160 + 60 * k, 1], [-140 + 60 * k, 1], [-123.5 + 60 * k, 1]]).flat().concat([[180, 0.62]]);
+  const rows = far ? [0, 0.4, 0.75, 1] : [-1, 0, 0.12, 0.28, 0.45, 0.62, 0.77, 0.89, 0.97, 1];
+  const rim = (a, out = 0) => [Math.sin(a) * (0.0808 + out), 0.0525 - 0.0085 * (1 - Math.cos(a)), Math.cos(a) * (0.0915 + out) - 0.0062];
+  const crown = sheetOf(rows.length, columns.length, (i, j) => {
+    const t = rows[i], a = columns[j][0] * DEG, seam = columns[j][1];
+    if (t < 0) { const [x, y, z] = rim(a, -0.006); return [x, y + 0.004, z, 0.4]; }   // turned in under the edge
+    const r = (1 - t ** 3) ** (1 / 2.3), front = 0.007 * Math.max(0, Math.cos(a)) ** 2 * bumpAt(t, 0.5, 0.35), dent = seam < 1 ? 0.0011 * r : 0;
+    const [x, y, z] = rim(a);
+    return [(x + Math.sin(a) * (0.0015 - dent)) * r, y + (0.1235 - y) * t, -0.0062 + (z + 0.0062 + Math.cos(a) * (front - dent)) * r - 0.002 * t, i === 1 ? 0.8 : seam];
+  });
+  const button = new THREE.SphereGeometry(0.0058, far ? 4 : 8, far ? 3 : 5).scale(1, 0.55, 1).translate(0, 0.1235, -0.0082);
+  // The bill: from the rim over the brow, bent down at both sides.
+  const across = far ? 5 : 13, along = far ? 3 : 7, thick = 0.0032;
+  const face = under => sheetOf(along, across, (i, j) => {
+    const u = 2 * j / (across - 1) - 1, v = i / (along - 1), a = u * 66 * DEG, [x, y, z] = rim(a, 0.001);
+    const reach = 0.071 * (1 - Math.abs(u) ** 2.4) ** 0.62, wide = x * (1 + 0.04 * v);
+    const drop = 0.006 * v + 2.2 * wide * wide * (0.3 + 0.7 * v);
+    return [wide, y + 0.0055 - drop - under * thick * (1 - v ** 6), z + reach * v, under ? 0.62 : 1 - 0.12 * (1 - v) ** 3];
+  }, under ? 1 : -1);
+  return [mergeGeometries([crown, button]), mergeGeometries([face(0), face(1)])];
 }
 
 // Ears, in the face's frame (faceFrame): only a helmet hides that a head has none. Two
 // flat shells, the rim thicker than the hollow inside it.
 export function earGeometry(far = false) {
   return [1, -1].map(side => {
-    const g = new THREE.SphereGeometry(1, far ? 6 : 12, far ? 5 : 9), p = g.attributes.position;
+    const g = new THREE.SphereGeometry(1, far ? 6 : 18, far ? 5 : 14), p = g.attributes.position, shades = [];
     for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), round = Math.hypot(y, z), hollow = x * side > 0 ? 0.75 * Math.exp(-((round / 0.5) ** 2)) : 0;
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), round = Math.hypot(y, z * (y < 0 ? 1.15 : 1)), outer = x * side > 0 ? 1 : 0;
+      // The bowl of the ear, low and forward in it, the groove inside its rim, and the small knob before the canal.
+      const bowl = outer * Math.exp(-(((y + 0.12) / 0.34) ** 2) - ((z - 0.12) / 0.3) ** 2), groove = outer * bumpAt(round, 0.7, 0.1) * smoothstep(0.35, -0.2, z) * smoothstep(-0.75, -0.2, y);
+      const knob = outer * Math.exp(-(((y + 0.1) / 0.16) ** 2) - ((z - 0.62) / 0.16) ** 2);
       // Narrower at the lobe, its top leaning back and out.
-      p.setXYZ(i, side * (0.079 + 0.006 * (Math.abs(x) - hollow) * Math.sign(x * side) + 0.006 * Math.max(0, y) + 0.005 * Math.max(0, -z)), 0.033 * y, -0.008 + (y < 0 ? 0.0165 + 0.005 * (1 + y) : 0.0215) * z - 0.008 * y);
+      p.setXYZ(i, side * (0.0785 + 0.0068 * Math.abs(x) * Math.sign(x * side) - 0.0085 * bowl - 0.0035 * groove + 0.003 * knob + 0.006 * Math.max(0, y) + 0.006 * Math.max(0, -z)),
+        0.031 * y, -0.008 + (y < 0 ? 0.0125 + 0.0065 * (1 + y) : 0.019) * z - 0.009 * y);
+      const shade = 1 - 0.55 * bowl - 0.38 * groove - 0.25 * smoothstep(0.75, 1, z) * outer;
+      shades.push(shade, shade, shade);
     }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+    g.computeVertexNormals();
     return g;
   });
 }
 
-// Cropped hair for a bare head under a cap, in the face's frame: a shell round
-// the back and down to the sideburns.
+// Cropped hair for a bare head under a cap, in the face's frame: a skin over
+// the skull from the temples round, down to the nape and the sideburns, full
+// at the back of the head. Its edge runs in under the skin.
 export function hairGeometry(low = false) {
-  const g = new THREE.SphereGeometry(1, low ? 8 : 18, low ? 4 : 8, 0.12, Math.PI - 0.24, 0.3 * Math.PI, 0.37 * Math.PI), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = -p.getX(i), y = p.getY(i), z = -p.getZ(i);
-    // Down to the nape behind, to the top of the ear at the sides.
-    const back = Math.min(1, -z / 0.7);
-    p.setXYZ(i, 0.0818 * x, 0.022 + (y < 0 ? 0.062 + 0.055 * back : 0.075) * y, 0.004 + 0.098 * z);
-  }
-  g.computeVertexNormals();
-  return g;
+  const rings = interpolateRings(HEAD_RINGS, 6), rows = low ? 6 : 16, cols = low ? 9 : 33, top = 0.06;
+  return sheetOf(rows, cols, (i, j) => {
+    const a = (72 + 216 * j / (cols - 1)) * DEG, back = smoothstep(0.1, -0.75, Math.cos(a)), burn = bumpAt(Math.abs(Math.sin(a)), 0.965, 0.03) * smoothstep(-0.2, 0.05, Math.cos(a));
+    const hem = lerp(0.012, -0.052, smoothstep(0.12, 0.7, back)) - 0.024 * burn, y = hem + (top - hem) * i / (rows - 1);
+    let k = 0;
+    while (k < rings.length - 2 && rings[k + 1].y < y) k++;
+    const p = rings[k], q = rings[k + 1], w = Math.min(1, Math.max(0, (y - p.y) / (q.y - p.y))), mix = key => p[key] + (q[key] - p[key]) * w;
+    const [x, z] = superellipse(Math.PI / 2 - a, mix('w'), mix('d'), mix('n')), size = Math.hypot(x, z);
+    const inside = Math.min(1, (y - hem) / 0.014) * smoothstep(0.32, 0.2, Math.cos(a)), off = -0.0025 + 0.0065 * inside + 0.0085 * back * bumpAt(y, 0.006, 0.034) * inside - 0.006 * smoothstep(0.036, 0.05, y);
+    return [x * (1 + off / size), y, mix('z') + z * (1 + off / size), 0.8 + 0.2 * smoothstep(0.045, 0.0, y)];
+  });
 }
 
 // ---------------------------------------------------------------------------
