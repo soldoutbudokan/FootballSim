@@ -288,7 +288,9 @@ void main() {
 
 // Camera motion blur. The scene target's alpha is 1 on the still world and 0
 // on what moves by itself (athletes, the ball): those neither blur nor bleed
-// into the grass behind them.
+// into the grass behind them. The first MOTION_SHARP of the longest path does
+// not blur at all.
+const MOTION_SHARP = '0.25';
 const MOTION_FRAGMENT = /* glsl */`
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
@@ -303,11 +305,12 @@ void main() {
   vec4 clip = vec4(vUv * 2.0 - 1.0, textureLod(tDepth, vUv, 0.0).x * 2.0 - 1.0, 1.0);
   vec4 before = reproject * clip;
   vec2 path = (vUv - (before.xy / before.w * 0.5 + 0.5)) * shutter;
-  // An ellipse of at most maxBlur: the limit is in pixels on both axes.
-  vec2 scaled = path / maxBlur;
-  float over = length(scaled);
-  if (over > 1.0) path /= over;
-  if (still < 0.02 || before.w <= 0.0 || over < 0.03) { gl_FragColor = centre; return; }
+  // Its length as a share of the longest (an ellipse: the limit is in pixels
+  // on both axes). A camera that only drifts leaves the ground sharp, as an
+  // operator's slow pan does; from there the streak grows from nothing.
+  float over = length(path / maxBlur), kept = min(max(over - ${MOTION_SHARP}, 0.0), 1.0);
+  if (still < 0.02 || before.w <= 0.0 || kept < 0.03) { gl_FragColor = centre; return; }
+  path *= kept / over;
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   // About one tap per 1.3 pixels of path: following play the path is a few
   // pixels, and more taps than that would read the same texels again.
@@ -718,7 +721,7 @@ const NEUTRAL_GRADE = { white: 0, local: 0, key: 0.1, contrast: 1, saturation: 1
 // The longest motion blur, in pixels of a 900-pixel-high frame, and the
 // exposure the blur is normalised to (a 180 degree shutter at 60 fps), so the
 // streak is as long at 30 fps as at 60.
-const MOTION = { maxPixels: 22, shutterTime: 1 / 120 };
+const MOTION = { maxPixels: 13, shutterTime: 1 / 120 };
 // What streaks: only what the bloom prefilter left brighter than this, in
 // units of paper white.
 const STREAK_FLOOR = 1.6;
