@@ -435,10 +435,13 @@ export class ContactShadows {
 
   build(parent) {
     const texture = canvasTexture(128, 128, (c, w, h) => {
+      // An alpha map is read from its green channel, so the blob is white on black.
       const g = c.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2);
-      g.addColorStop(0, 'rgba(0,0,0,1)');
-      g.addColorStop(0.55, 'rgba(0,0,0,0.6)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
+      g.addColorStop(0, '#fff');
+      g.addColorStop(0.3, '#c4c4c4');
+      g.addColorStop(0.6, '#565656');
+      g.addColorStop(0.85, '#0f0f0f');
+      g.addColorStop(1, '#000');
       c.fillStyle = g;
       c.fillRect(0, 0, w, h);
     }, { srgb: false });

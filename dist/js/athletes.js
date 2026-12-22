@@ -10,7 +10,7 @@ import { Markers } from './athletes/markers.js';
 import { tackleContext, inferTackle, contactThreats, recentMiss } from './athletes/tackle.js';
 import { handoffMesh } from './athletes/ballskills.js';
 import { Wear } from './athletes/wear.js';
-import { OFFICIALS, Crew, signalPose } from './athletes/officials.js';
+import { OFFICIALS, Crew, signalPose, waitPose } from './athletes/officials.js';
 
 // Everything that moves: the athletes, the ball, the control indicator and
 // the contact shadows. Scene units are yards; simulation +z maps to scene -z.
@@ -295,6 +295,8 @@ export class Athletes {
       const anim = this.animators.get(m.id);
       if (eye) anim.rig.setFingers(Math.hypot(m.x - eye.x, 1.1 - eye.y, -m.z - eye.z) * lens.scale < (anim.rig.fingersOn ? 26 : 22));
       const pose = anim.update(m, own);
+      m.wait += ((state.phase === 'presnap' && !state.lining && m.speed < 0.3 ? 1 : 0) - m.wait) * (ctx.reset ? 1 : 1 - Math.exp(-4 * ctx.dt));
+      waitPose(pose, m, anim.rig.dims, m.wait);
       signalPose(pose, m.signal, m, anim.rig.dims);
       anim.rig.apply(pose, m.x, m.z, anim.yaw);
     }

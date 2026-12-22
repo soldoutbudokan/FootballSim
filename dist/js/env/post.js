@@ -109,9 +109,9 @@ void main() {
     float f = max(r2 - vv, 0.0);
     sum += f * f * f * max((vn - 0.002 * z - 0.012) / (vv + 0.0004), 0.0);
   }
-  // Occlusion never takes more than 55 %: a hand held in front of a chest
-  // shades it, it does not leave soot on it.
-  float ao = 1.0 - min(0.55, intensity * sum * 5.0 / (r2 * r2 * r2 * float(AO_SAMPLES)));
+  // Occlusion eases toward its most, 42 %: a hand held in front of a chest or
+  // a sleeve over an arm shades it, it does not leave a patch of soot on it.
+  float ao = 1.0 - 0.42 * (1.0 - exp(-1.7 * intensity * sum * 5.0 / (r2 * r2 * r2 * float(AO_SAMPLES))));
   // Fade out with distance: far geometry is fogged, and its occlusion would shimmer.
   ao = mix(ao, 1.0, smoothstep(90.0, 220.0, z));
   gl_FragColor = vec4(ao, packDepth(z), 1.0);

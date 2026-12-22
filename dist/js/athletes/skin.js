@@ -537,16 +537,18 @@ const OCCLUSION = `
 // white. So, in part, does what the threads mirror: a navy jersey against a
 // low red sun turned brown, and red trousers under the lamp banks pink.
 const SHEEN = `
-#ifdef USE_SHEEN
+{
 vec3 athHue = diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3));
 float athDyed = 1.0 - min(athHue.r, min(athHue.g, athHue.b));
 athGloss = mix(vec3(1.0), (0.75 - 0.3 * athDyed) * mix(vec3(1.0), athHue, 0.92), smoothstep(0.1, 0.17, vAthSurface.z));
 material.specularColor *= athGloss;
+#ifdef USE_SHEEN
 material.sheenColor *= vAthSurface.z * mix(vec3(1.0), athHue, 0.92);
 #ifdef ATH_WEAR
 material.sheenColor *= 1.0 - 0.7 * athStain;
 #endif
 #endif
+}
 `;
 
 // A helmet's glints stay steady: where the shell curves fast across a pixel
@@ -652,7 +654,7 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
     shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-8-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-9-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
   return material;
 }
 

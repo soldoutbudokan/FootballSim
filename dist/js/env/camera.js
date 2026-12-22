@@ -317,7 +317,9 @@ export class CameraDirector {
     const t = this.menuTime;
     const s = 0.5 - 0.5 * Math.cos(t * 2 * Math.PI / 90);   // 0 -> 1 -> 0 over 90 s
     const spot = state.spot ?? 35;
-    const x = -25 + s * 30, z = spot + 31 - s * 6, fov = 40;
+    // (From where the facility's light pole stands left of the players, not
+    // up the middle of the picture.)
+    const x = -13 + s * 20, z = spot + 32 - s * 6, fov = 40;
     const position = new THREE.Vector3(x, 2.3 + s * 0.8, z);
     // Aim so the formation (centred a yard behind the ball) lands at the
     // framing point instead of the centre of the screen.
@@ -348,7 +350,7 @@ export class CameraDirector {
   depthOfField({ menu = false, replay = false } = {}) {
     if (!menu && !replay) return null;
     const distance = this.position.distanceTo(this.subject);
-    return { focus: distance * 1.4 + 6, range: menu ? 170 : 90, blur: menu ? 4.5 : 6 };
+    return { focus: distance * 1.4 + 6, range: menu ? 190 : 100, blur: menu ? 2 : 4.5 };
   }
 
   // Scene-space point the camera is looking at on the ground (for grass and shadows).

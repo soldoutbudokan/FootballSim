@@ -88,23 +88,33 @@ varying vec2 vSubSurface;
 // cell of space, and in the same third of their piece of the jersey atlas (so
 // that no triangle runs across a seam of it), become one at their middle.
 // The helmet joins the body as paint of the side's own colour (open: 4), its
-// bars as they are.
+// bars as they are. Its cells are finer and centred on it, and it is drawn out
+// to its own size again afterwards: middles lie inside a curve, and in the
+// body's cells a round shell shrinks to a flat disc.
 const SHELL = new THREE.Color(1, 1, 1);
 export function coarsen(body, helmet, cell = 0.11) {
   const seen = new Map(), out = { position: [], normal: [], uv: [], color: [], surface: [], open: [] }, counts = [], index = [];
+  const extent = box => box.getSize(new THREE.Vector3()), whole = new THREE.Box3(), middle = new THREE.Vector3(), shells = new Set();
+  if (helmet) {
+    const { position, surface } = helmet.attributes;
+    for (let i = 0; i < position.count; i++) if (surface.getX(i) < 0.25) whole.expandByPoint(new THREE.Vector3().fromBufferAttribute(position, i));
+    whole.getCenter(middle);
+  }
   for (const g of helmet ? [body, helmet] : [body]) {
     const a = g.attributes, to = new Int32Array(a.position.count);
     for (let i = 0; i < to.length; i++) {
       const hard = g === helmet, shell = hard && a.surface.getX(i) < 0.25;
       const x = a.position.getX(i), y = a.position.getY(i), z = a.position.getZ(i), u = hard ? 0.5 : a.uv.getX(i), v = hard ? -1 : a.uv.getY(i);
       const open = shell ? 4 : a.open.getX(i);
-      const key = [Math.round(x / cell), Math.round(y / cell), Math.round(z / cell), Math.floor(u * 3), v < 0 ? 0 : v < 0.365 ? 1 : 2, open, hard ? (shell ? 1 : 2) : 0].join();
+      const c = shell ? cell * 0.62 : cell, o = shell ? middle : { x: 0, y: 0, z: 0 };
+      const key = [Math.round((x - o.x) / c), Math.round((y - o.y) / c), Math.round((z - o.z) / c), Math.floor(u * 3), v < 0 ? 0 : v < 0.365 ? 1 : 2, open, hard ? (shell ? 1 : 2) : 0].join();
       let at = seen.get(key);
       if (at === undefined) {
         seen.set(key, at = counts.length);
         counts.push(0);
         for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['surface', 2], ['open', 1]]) for (let k = 0; k < size; k++) out[name].push(0);
         out.open[at] = open;
+        if (shell) shells.add(at);
       }
       to[i] = at;
       counts[at]++;
@@ -121,6 +131,13 @@ export function coarsen(body, helmet, cell = 0.11) {
     }
   }
   for (const [name, size] of [['position', 3], ['uv', 2], ['color', 3], ['surface', 2]]) counts.forEach((n, at) => { for (let k = 0; k < size; k++) out[name][at * size + k] /= n; });
+  if (shells.size) {
+    const now = new THREE.Box3(), centre = new THREE.Vector3();
+    for (const at of shells) now.expandByPoint(new THREE.Vector3().fromArray(out.position, at * 3));
+    now.getCenter(centre);
+    const grow = extent(whole).divide(extent(now)).toArray(), from = centre.toArray(), onto = middle.toArray();
+    for (const at of shells) for (let k = 0; k < 3; k++) out.position[at * 3 + k] = onto[k] + (out.position[at * 3 + k] - from[k]) * grow[k];
+  }
   const g = new THREE.BufferGeometry();
   for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['surface', 2], ['open', 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(out[name], size));
   g.setIndex(index);
@@ -236,9 +253,17 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
   }
   for (const g of [...Object.values(low), ...Object.values(full)]) g.dispose();
 
-  // Soft darkening under every man, which the lamps do not otherwise give.
+  // Soft darkening under every man, which the lamps do not otherwise give: a
+  // wide pool of it and a small deep one between his feet, so that he stands
+  // on the grass in the shade too. (A seated man's feet are out in front of
+  // him.) And one along the foot of every bench.
   const blobs = new ContactShadows();
-  for (const m of men) blobs.add(m.x, m.z, 0.95, 0.95, { strength: 0.4 });
+  for (const m of men) {
+    const out = m.pose === 'seated' || m.pose === 'waiting' ? 0.42 : 0, x = m.x + Math.sin(m.yaw) * out, z = m.z + Math.cos(m.yaw) * out;
+    blobs.add(x, z, 1.25, 1.25, { strength: 0.42 });
+    blobs.add(x, z, 0.62, 0.62, { strength: 0.6 });
+  }
+  for (const side of [-1, 1]) for (const z of benches) blobs.add(side * 33.5, z, 2, 10.6, { strength: 0.85 });
   blobs.build(group);
 
   let level = 1, key = '', cheering = 0;

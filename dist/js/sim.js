@@ -2037,6 +2037,18 @@ export class Simulation {
 
   // After the whistle players pull up instead of freezing; a loose ball falls
   // to the turf and comes to rest.
+  // After the whistle two men on their feet who ran into the same spot ease
+  // apart, instead of standing in each other until they stroll off.
+  standClear() {
+    const up = this.players.filter(p => !(p.action === 'down' || p.action === 'tackle') || this.backUp(p));
+    for (let i = 0; i < up.length; i++) for (let j = i + 1; j < up.length; j++) {
+      const a = up[i], b = up[j], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      if (d >= 0.72 || d < 0.001) continue;
+      const push = (0.72 - d) * 0.025;
+      a.x -= dx / d * push; a.z -= dz / d * push; b.x += dx / d * push; b.z += dz / d * push;
+    }
+  }
+
   stepDead(dt) {
     this.deadTime += dt;
     // The recording runs on a little past the whistle, so a replay shows the
@@ -2064,6 +2076,7 @@ export class Simulation {
       p.cutting = false;
       this.turnBody(p, dt);
     }
+    this.standClear();
     const holder = this.byId[this.carrier || this.holder];
     if (holder) this.holdBall(holder); else this.dropBall(dt);
   }

@@ -393,3 +393,53 @@ poseTest('after a sack the man who got him flexes and those near him join in; th
   assert.equal(man('LT', 'offense', 0.9), null);
   assert.equal(celebration({ spec: { team: 'defense' }, seed: 0.9 }, { id: 'E1', x: 0, z: 30 }, { ...ctx, dead: false }), null, 'not before the whistle');
 });
+
+poseTest('a blocker who is beaten rocks back instead of pitching his helmet into the rusher', () => {
+  let frames = 0, clashes = 0;
+  for (const [seed, coverage] of [[1, 'cover3'], [2, 'cover3'], [3, 'cover3'], [3, 'cover2'], [1, 'man'], [3, 'man']]) {
+    const r = rep(seed, { offense: 'mesh', coverage });
+    play(r, 5, s => {
+      for (const p of s.players) {
+        const anim = r.athletes.animators.get(p.id);
+        if (anim.spec.role !== 'ol' || anim.action !== 'stumble') continue;
+        for (const q of s.players) {
+          const gap = Math.hypot(p.x - q.x, p.z - q.z);
+          if (r.athletes.animators.get(q.id).spec.team !== 'defense' || gap < 0.6 || gap > 1) continue;
+          frames++;
+          if (helmet(r.athletes.rigs.get(p.id)).distanceTo(helmet(r.athletes.rigs.get(q.id))) < 0.2) clashes++;
+        }
+      }
+    });
+  }
+  assert.ok(frames > 100, `sampled ${frames}`);
+  // (A frame or two as the block breaks may still touch.)
+  assert.ok(clashes / frames < 0.025, `${clashes} of ${frames} frames with a helmet inside another`);
+});
+
+test('after the whistle men on their feet do not stand in each other', () => {
+  let longest = 0;
+  for (const [seed, coverage] of [[1, 'cover3'], [3, 'cover3'], [2, 'cover2'], [3, 'blitz']]) {
+    const s = new Simulation(seed, { mode: 'reps', difficulty: 'pro', offense: 'mesh', coverage });
+    s.snap();
+    let inside = 0;
+    for (let i = 0; i < 20 / STEP && !(s.phase === 'dead' && s.deadTime > 1.5); i++) {
+      s.step(STEP, {});
+      if (s.phase !== 'dead') continue;
+      const up = s.players.filter(p => p.action !== 'down' && p.action !== 'tackle');
+      if (up.some(a => up.some(b => a !== b && Math.hypot(a.x - b.x, a.z - b.z) < 0.4))) inside += STEP;
+    }
+    longest = Math.max(longest, inside);
+  }
+  assert.ok(longest < 0.35, `two men in one place for ${longest.toFixed(2)} s`);
+});
+
+poseTest('officials wait for the snap in stances of their own', async () => {
+  const { waitPose } = await import('../dist/js/athletes/officials.js');
+  const r = rep(1, { offense: 'mesh', coverage: 'cover3' }), rig = r.athletes.rigs.get('QB'), anim = r.athletes.animators.get('QB');
+  const bent = anim.pose, stood = bent.pelvis.y;
+  waitPose(bent, { key: 'U' }, rig.dims, 1);
+  assert.ok(bent.pelvis.y < stood - 0.05, 'the umpire bends his knees');
+  for (const hand of bent.hands) assert.ok(hand.z > 0.4 && hand.y < -0.2, 'his hands are in front of him, on his thighs');
+  waitPose(bent, { key: 'R' }, rig.dims, 1);
+  for (const hand of bent.hands) assert.ok(Math.abs(hand.z) < 0.1, 'the referee has his on his hips');
+});

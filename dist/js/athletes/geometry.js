@@ -555,10 +555,11 @@ export function chinStrap() {
     slab(s > 0 ? 11.2 : -13.6, s > 0 ? 13.6 : -11.2, 76.6, 80.8, 1.064, '#6d747c');
     slab(s > 0 ? 24 : -30, s > 0 ? 30 : -24, 74, 88, 1.05, '#1a1e23'); slab(s > 0 ? 26 : -28, s > 0 ? 28 : -26, 76, 79.2, 1.062, '#b9bec4');
   }
-  // The jaw pads: they fill the shell either side of the cheeks.
+  // The jaw pads: they fill the shell either side of the cheeks, dull cloth
+  // over foam (so little of the sky shows in them).
   for (const s of [-1, 1]) {
-    const pad = tint(ellipsoid(s * 0.0765, -0.05, 0.056, 0.02, 0.05, 0.043, 12, 10), '#4d5257'), n = pad.attributes.position.count, own = new Float32Array(n);
-    for (let i = 0; i < n; i++) own[i] = 0.3 + 0.45 * smoothstep(0.02, 0.098, pad.attributes.position.getZ(i));
+    const pad = tint(ellipsoid(s * 0.0745, -0.05, 0.057, 0.0215, 0.05, 0.043, 12, 10), '#2f3338'), n = pad.attributes.position.count, own = new Float32Array(n);
+    for (let i = 0; i < n; i++) own[i] = 0.12 + 0.2 * smoothstep(0.02, 0.098, pad.attributes.position.getZ(i));
     pad.setAttribute('occlusion', new THREE.BufferAttribute(own, 1));
     parts.push(pad);
   }

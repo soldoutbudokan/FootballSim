@@ -86,8 +86,8 @@ export class Environment {
     this.venueShadow.add(F, mesh => BAKED_CASTERS.has(mesh.name));
 
     // Line of scrimmage and first-down line, painted-on style overlays.
-    this.los = lineOverlay('#3e8fe6', 0.15, 0.78);
-    this.firstDown = lineOverlay('#f2c230', 0.18, 0.85);
+    this.los = lineOverlay('#3a87dc', 0.25, 0.975);
+    this.firstDown = lineOverlay('#ecb928', 0.27, 0.975);
     this.firstDown.visible = false;
     this.root.add(this.los, this.firstDown);
 

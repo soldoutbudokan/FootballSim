@@ -235,15 +235,17 @@ function paintJersey(ctx, x0, y0, spec, index = 0, game = false) {
   // Nameplate across the back of the pads: a sewn-on strip with the surname
   // in condensed block capitals.
   {
-    const name = surnameFor(spec, index), h = pxV * 0.036, cx = t.x(0.25), cy = t.y(0.842);
+    const name = surnameFor(spec, index), h = pxV * 0.044, cx = t.x(0.25), cy = t.y(0.83);
     ctx.save();
     ctx.translate(cx, cy); ctx.scale(squeeze, 1);
     ctx.font = `700 ${h * 1.38}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     try { ctx.letterSpacing = (h * 0.14) + 'px'; } catch { /* older canvases */ }
     const half = ctx.measureText(name).width / 2 + h * 0.5;
-    ctx.fillStyle = shade + '0.12)'; ctx.fillRect(-half, -h * 0.78, half * 2, h * 1.56);
-    ctx.strokeStyle = shade + '0.3)'; ctx.lineWidth = Math.max(1, PX); ctx.strokeRect(-half, -h * 0.78, half * 2, h * 1.56);
+    // (Only a whisper of the strip's edge: a dark one eats the letters once
+    // they are a few pixels high.)
+    ctx.fillStyle = shade + '0.1)'; ctx.fillRect(-half, -h * 0.72, half * 2, h * 1.44);
+    ctx.strokeStyle = shade + '0.16)'; ctx.lineWidth = Math.max(1, 0.7 * PX); ctx.strokeRect(-half, -h * 0.72, half * 2, h * 1.44);
     ctx.fillStyle = look.number; ctx.fillText(name, 0, h * 0.06);
     ctx.restore();
   }

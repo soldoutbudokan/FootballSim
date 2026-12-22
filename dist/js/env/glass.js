@@ -66,9 +66,9 @@ vec3 glassRoom(vec2 g, vec2 s, float aa) {
     // crowd, or a coach's board, white with a few marks.
     vec2 tv = vec2((p.x - 3.2) / 1.15, (p.y - 2.2) / 0.62);
     float yard = 1.0 - smoothstep(0.06, 0.06 + 3.0 * aa, abs(fract(tv.x * 2.0 * (1.0 - 0.3 * tv.y) + id * 7.0) - 0.5));
-    vec3 match = tv.y > 0.45 ? vec3(0.16, 0.17, 0.24) : mix(vec3(0.1, 0.17, 0.075), vec3(0.42, 0.46, 0.4), 0.6 * yard);
+    vec3 match = tv.y > 0.45 ? vec3(0.16, 0.17, 0.24) : mix(vec3(0.085, 0.115, 0.075), vec3(0.34, 0.36, 0.34), 0.6 * yard);
     vec3 board = vec3(0.46, 0.5, 0.56) * (1.0 - 0.5 * step(abs(tv.y - 0.5 * sin(tv.x * 4.0 + id * 9.0)), 0.08) * step(abs(tv.x), 0.7));
-    color = mix(wall * fall, fract(id * 31.0) < 0.65 ? match * 1.35 : board, screen);
+    color = mix(wall * fall, fract(id * 31.0) < 0.65 ? match * 1.15 : board, screen);
   }
   // Two rows of things on the floor: weights racks below, desks above.
   for (int k = 1; k >= 0; k--) {
@@ -114,7 +114,7 @@ const LOOK = /* glsl */`
   float mirror = 0.3 + 0.7 * pow(1.0 - facing, 5.0);
   // No two panes hang quite true: each mirrors a hair off its neighbour.
   float pane = floor(vGlassWorld.x / 1.6) + 31.0 * step(4.62, vGlassWorld.y);
-  vec3 off = vec3(glassHash(pane) - 0.5, glassHash(pane + 7.7) - 0.5, 0.0) * 0.012;
+  vec3 off = vec3(glassHash(pane) - 0.5, glassHash(pane + 7.7) - 0.5, 0.0) * 0.0045;
   vec3 back = reflect(ray, normalize(n + off));
   vec2 g = vec2(vGlassWorld.x + 64.0, vGlassWorld.y), s = vec2(ray.x, ray.y) / max(facing, 0.05);
   vec3 room = glassRoom(g, s, fwidth(g.x) + 1e-4) * (glassRooms + 0.05 * dot(glassLeaves, vec3(0.33)));
@@ -139,7 +139,7 @@ export function curtainWall(sky) {
       ['#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.8));'],
     ]);
   };
-  material.customProgramCacheKey = () => 'curtain-wall-v4';
+  material.customProgramCacheKey = () => 'curtain-wall-v5';
   material.userData.light = light;
   return material;
 }

@@ -1,5 +1,6 @@
 import { clamp, smoothstep, SIDES } from './math.js';
 import { HAND, setHand } from './hands.js';
+import { armAngles } from './pose.js';
 
 // The officials: seven men in stripes who work a match in the stadium. They
 // are rigs of the athletes' own squad (athletes.js), dressed as staff with a
@@ -46,7 +47,7 @@ export function station(key, spot) {
 
 export class Crew {
   constructor(specs) {
-    this.men = specs.map((spec, i) => ({ spec, id: spec.id, key: spec.key, x: 0, z: 0, vx: 0, vz: 0, speed: 0, facing: 0, action: 'run', wave: i * 1.7, raise: 0 }));
+    this.men = specs.map((spec, i) => ({ spec, id: spec.id, key: spec.key, x: 0, z: 0, vx: 0, vz: 0, speed: 0, facing: 0, action: 'run', wave: i * 1.7, raise: 0, wait: 0 }));
     this.placed = false;
     this.deepest = 0;
   }
@@ -139,6 +140,32 @@ export class Crew {
     if (m.key === 'R' && state.result.firstDown) return { kind: 'first', w: hold(1.2, 3), t };
     return null;
   }
+}
+
+// How each man waits for the snap, in the chest frame (as figures.js poses the
+// staff): the two on the line and the back judge with their arms at their
+// sides, the referee and the field judge with their hands on their hips, the
+// umpire and the side judge bent over with their hands on their thighs.
+const WAITS = { R: 'hips', F: 'hips', U: 'thighs', S: 'thighs' };
+export function waitPose(pose, m, d, w) {
+  const kind = WAITS[m.key] || 'sides';
+  if (w <= 0) return;
+  const mix = (v, x, y, z) => v.lerp({ x, y, z }, w);
+  if (kind === 'thighs') {
+    pose.pelvis.y -= 0.07 * w; pose.pelvis.z -= 0.15 * w;
+    pose.hips.x += 0.42 * w; pose.spine.x += 0.3 * w; pose.head.x -= 0.1 * w;
+    for (let i = 0; i < 2; i++) {
+      pose.feet[i].x += SIDES[i] * 0.05 * w;
+      mix(pose.hands[i], SIDES[i] * 0.2, -0.31 * d.k, 0.53); mix(pose.elbows[i], SIDES[i], -0.35, -0.5);
+      pose.wrists[i].multiplyScalar(1 - w); setHand(pose, i, HAND.CARRY, 0.5 * w); pose.aim[i] = 0;
+    }
+  } else if (kind === 'hips') {
+    pose.spine.x -= 0.05 * w;
+    for (let i = 0; i < 2; i++) {
+      mix(pose.hands[i], SIDES[i] * 0.2 * d.torso, -0.33 * d.k, 0.03); mix(pose.elbows[i], SIDES[i], -0.1, -0.5);
+      mix(pose.wrists[i], 0.5, 0, -0.5 * SIDES[i]); setHand(pose, i, HAND.CARRY, 0.6 * w); pose.aim[i] = 0;
+    }
+  } else for (let i = 0; i < 2; i++) armAngles(pose, i, d, 0.03, 0.2 + 0.08 * i, 0.1, 0.06, w);
 }
 
 // Puts a signal into a pose the animator made. `d`: the rig's dimensions.

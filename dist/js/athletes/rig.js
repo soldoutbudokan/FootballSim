@@ -805,6 +805,8 @@ export class Rig {
       const out = d.hipX + (across - PANTS.hip) * limb;
       const down = across <= PANTS.hip ? lerp(across * d.hipX / PANTS.hip, out, smoothstep(-0.1, -0.24, v.y)) : out;
       v.x = (lerp(across * torso, down, leg) - d.hipX) / limb;
+      // (Men in trousers do not have an athlete's seat.)
+      if (staff && v.z < 0) v.z *= 1 - 0.24 * smoothstep(-0.2, -0.04, v.y) * (1 - smoothstep(0.08, 0.2, v.y));
       v.z = (v.z * lerp(hips[2], limb, leg) + 0.6 * paunch * ahead * smoothstep(0, 0.15, v.y)) / limb;
     };
     const beltFit = v => { v.z += 0.62 * paunch * front(v.z) / hips[2]; };

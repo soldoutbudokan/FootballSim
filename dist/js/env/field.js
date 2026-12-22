@@ -409,13 +409,14 @@ grass = mix(grass, grass * vec3(1.1, 1.0, 0.7) * 0.94, smoothstep(0.05, 0.6, wea
 grass = mix(grass, mix(grass, vec3(luma(grass)) * vec3(1.6, 1.35, 0.7), 0.6) * 1.25, 0.6 * played.r);
 grass = mix(grass, dirt, max(smoothstep(0.45, 0.95, wear) * 0.6 * (0.6 + 0.4 * wearSample.b), 0.65 * played.g));
 
-// Paint, sprayed on the grass: the edges follow the blades (a noise offset of
-// about an inch, only while a pixel is finer than that), the troughs between
+// Paint, sprayed on the grass: the edges follow the blades (a noise offset as
+// fine as they are and half an inch deep; its mips fade it in as the blades
+// come to show, so that a line stays straight), the troughs between
 // blades stay green, and traffic wears it thin.
 float nearPaint = 1.0 - smoothstep(0.006, 0.03, turfFoot);
 #ifdef TURF_HQ
 vec2 wpDx = dFdx(wp), wpDy = dFdy(wp), spray = vec2(0.0);
-if (nearPaint > 0.0) spray = (textureGrad(turfSpray, wp / 1.6, wpDx / 1.6, wpDy / 1.6).rg - 0.5) * 0.05 * nearPaint;
+if (nearPaint > 0.0) spray = (textureGrad(turfSpray, wp / 0.38, wpDx / 0.38, wpDy / 0.38).rg - 0.5) * 0.05 * nearPaint;
 float paint = fieldPaint(fp + spray, wfw) * step(0.001, onField);
 #else
 float paint = fieldPaint(fp, wfw) * step(0.001, onField);
@@ -536,7 +537,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v13-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v14-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 

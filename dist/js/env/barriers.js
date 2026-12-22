@@ -113,10 +113,13 @@ export function buildBarriers(samples, radius, tiers, sections, dress) {
         if (s1 - s0 < 2.7 || count - hung.last < 4 || Math.abs(Math.sin(count * 127.1 + 3.7) * 43758.5453) % 1 > tier.sheets / 100) continue;
         hung.last = count;
         const cell = hung.cell++ % SHEETS.length, u0 = cell % ATLAS.columns / ATLAS.columns, v1 = 1 - Math.floor(cell / ATLAS.columns) / ATLAS.rows;
-        const wide = 2.62, tall = 0.66, middle = (s0 + s1) / 2, folds = 10, columns = [];
+        const wide = 2.62, tall = 0.66, folds = 10, columns = [];
+        // Along the panel, which is straight, and not along the curve of the
+        // stand behind it.
+        const on = (t, out) => { const u = 0.5 + (t - 0.5) * wide / (s1 - s0); return { x: f0.x + (f1.x - f0.x) * u - mx * out, z: f0.z + (f1.z - f0.z) * u - mz * out }; };
         for (let i = 0; i <= folds; i++) {
           const t = i / folds, off = Math.sin(t * 19 + count) * 0.5 + Math.sin(t * 8 + count * 2.3) * 0.5, sag = 4 * t * (1 - t) * 0.05;
-          columns.push({ t, top: at(middle + (t - 0.5) * wide, o - 0.02 - 0.012 * (off + 1)), foot: at(middle + (t - 0.5) * wide * 1.01, o - 0.035 - 0.035 * (off + 1)), y1: y1 - 0.02 - sag, y0: y1 - tall - sag * 1.4 - 0.012 * off, off });
+          columns.push({ t, top: on(t, 0.03 + 0.012 * (off + 1)), foot: on(t, 0.05 + 0.035 * (off + 1)), y1: y1 - 0.02 - sag, y0: y1 - tall - sag * 1.4 - 0.012 * off, off });
         }
         for (let i = 0; i < folds; i++) {
           const l = columns[i], r = columns[i + 1], lean = (r.off - l.off) * 0.45, n = new THREE.Vector3(-mx + mz * lean, 0.06, -mz - mx * lean).normalize().toArray();

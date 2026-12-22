@@ -57,6 +57,14 @@ export function startAction(anim, action, data, p, ctx) {
       data.side = miss ? miss.side : Math.abs(anim.lean) > 0.1 ? Math.sign(anim.lean) : (anim.seed < 0.5 ? 1 : -1);
       data.deep = !!miss?.deep;
       data.target = miss?.carrier;
+      // A blocker who has lost his man is thrown back and turned, not pitched
+      // on his face into the chest of the man who beat him.
+      const man = anim.spec.team === 'offense' && ctx.holderId !== p.id ? nearestOpponent(p, ctx, 1.6) : null;
+      data.beaten = man ? man.id : null;
+      if (man) {
+        const across = (man.x - p.x) * Math.cos(p.facing || 0) - (man.z - p.z) * Math.sin(p.facing || 0);
+        data.side = across > 0 ? -1 : 1;      // his right is +x of his facing: he goes away from the man
+      }
       break;
     }
   }
@@ -302,10 +310,10 @@ export const POSTURES = {
   set(anim, pose, w, p, ctx) {
     const d = anim.dims, still = 1 - smoothstep(0.15, 0.7, anim.speed);
     const chop = Math.sin(TAU * 2.6 * ctx.time + anim.seed * 6);
-    pose.pelvis.y = lerp(pose.pelvis.y, d.hipY - 0.15 + 0.01 * chop * chop * still, w);
-    pose.pelvis.z = lerp(pose.pelvis.z, -0.04, w);
-    pose.hips.set(lerp(pose.hips.x, 0.36, w), pose.hips.y * (1 - w), pose.hips.z * (1 - w));
-    pose.spine.set(lerp(pose.spine.x, 0.02, w), pose.spine.y * (1 - w), pose.spine.z * (1 - w));
+    pose.pelvis.y = lerp(pose.pelvis.y, d.hipY - 0.185 + 0.01 * chop * chop * still, w);
+    pose.pelvis.z = lerp(pose.pelvis.z, -0.08, w);
+    pose.hips.set(lerp(pose.hips.x, 0.42, w), pose.hips.y * (1 - w), pose.hips.z * (1 - w));
+    pose.spine.set(lerp(pose.spine.x, 0.05, w), pose.spine.y * (1 - w), pose.spine.z * (1 - w));
     pose.head.x = lerp(pose.head.x, -0.04, w);
     const inside = insideFoot(anim, ctx);
     for (let i = 0; i < 2; i++) {
@@ -313,7 +321,7 @@ export const POSTURES = {
       pose.feet[i].y += 0.035 * w * still * Math.max(0, i ? -chop : chop);
       pose.knees[i].lerp(_w.set(SIDES[i] * 0.4, 0, 1), w);
     }
-    handsUp(pose, d, w);
+    handsUp(pose, d, w, 0.14, 0.18, 0.33);
   },
 
   // Two-point crouch of a lineman off the ball: pads low, hands up.
@@ -379,10 +387,10 @@ const helmetFront = (d, lean, hipsZ) => hipsZ + 0.88 * d.k * Math.sin(lean) + 0.
 // Postures of the two men (lean = net torso pitch with room to spare,
 // hipsZ = pelvis ahead of the feet, drop = pelvis below standing height).
 const BLOCK_STYLES = {
-  pass: { lean: 0.26, hipsZ: -0.07, drop: 0.17 },     // blocker in his pass set
-  rush: { lean: 0.6, hipsZ: 0.05, drop: 0.13 },       // rusher leaning into him
-  drive: { lean: 0.55, hipsZ: 0.05, drop: 0.15 },     // run blocker driving
-  anchor: { lean: 0.36, hipsZ: -0.02, drop: 0.16 },   // defender holding his ground
+  pass: { lean: 0.34, hipsZ: -0.08, drop: 0.2 },      // blocker in his pass set
+  rush: { lean: 0.62, hipsZ: 0.05, drop: 0.16 },      // rusher leaning into him
+  drive: { lean: 0.58, hipsZ: 0.05, drop: 0.19 },     // run blocker driving
+  anchor: { lean: 0.42, hipsZ: -0.03, drop: 0.2 },    // defender holding his ground
 };
 
 function blockStyle(offense, run, out) {
@@ -391,10 +399,11 @@ function blockStyle(offense, run, out) {
   return out;
 }
 
-// The share of each man's full lean that fits in the gap (the same for both
-// men, so the two always agree), and how far both sit back when even upright
-// bodies would touch.
-const MARGIN = 0.06;
+// How two bodies fit in the gap between them. First both sit back, hips behind
+// their feet, as a man does who keeps his pads down against another's; when
+// that is not enough each gives up the same share of his lean, so that the two
+// always agree; and when even upright bodies would touch, they sit back more.
+const MARGIN = 0.06, SIT = 0.13;
 function pairFit(gap, dA, sA, dB, sB) {
   const need = f => {
     const la = sA.lean * f, lb = sB.lean * f;
@@ -402,12 +411,13 @@ function pairFit(gap, dA, sA, dB, sB) {
     const ha = helmetFront(dA, la, sA.hipsZ), hb = helmetFront(dB, lb, sB.hipsZ);
     return Math.max(ca + cb, ha + cb, hb + ca);
   };
-  const room = gap - MARGIN;
-  if (need(1) <= room) return { f: 1, back: 0 };
-  if (need(0) > room) return { f: 0, back: (need(0) - room) / 2 };
+  const tight = need(1) - (gap - MARGIN);
+  if (tight <= 2 * SIT) return { f: 1, back: Math.max(0, tight / 2) };
+  const room = gap - MARGIN + 2 * SIT;
+  if (need(0) > room) return { f: 0, back: SIT + (need(0) - room) / 2 };
   let lo = 0, hi = 1;
   for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (need(m) <= room) lo = m; else hi = m; }
-  return { f: lo, back: 0 };
+  return { f: lo, back: SIT };
 }
 const _styleA = {}, _styleB = {};
 
@@ -420,6 +430,38 @@ const THROW_RIGHT = [[0, -0.075, 0.15, 0.25], [0.06, -0.2, 0.3, 0.1], [0.12, -0.
 const THROW_LEFT = [[0, 0.075, 0.15, 0.25], [0.08, 0.36, 0.18, 0.3], [0.15, 0.44, 0.14, 0.2], [0.21, 0.3, 0.02, 0.22], [0.27, 0.17, -0.02, 0.16], [0.4, 0.15, -0.05, 0.14]];
 const THROW_HIPS = [[0, 0.15, -0.5, 0], [0.1, 0.12, -0.6, 0], [0.16, 0.14, -0.3, 0], [0.22, 0.2, 0.25, 0], [0.3, 0.25, 0.4, 0], [0.4, 0.25, 0.42, 0]];
 const THROW_SPINE = [[0, 0.06, 0.1, 0], [0.1, -0.04, -0.5, 0.1], [0.17, -0.04, -0.55, 0.12], [0.23, 0.15, 0.1, -0.05], [0.31, 0.38, 0.45, -0.12], [0.4, 0.4, 0.5, -0.15]];
+
+// The nearest man of the other side within `reach` yards.
+function nearestOpponent(p, ctx, reach) {
+  let best = null, at = reach;
+  for (const [id, q] of ctx.byId) {
+    const other = ctx.animators.get(id);
+    if (!other || other.spec.team !== 'defense') continue;
+    const gap = Math.hypot(q.x - p.x, q.z - p.z);
+    if (gap < at) { at = gap; best = q; }
+  }
+  return best;
+}
+
+// A blocker beaten by his man: rocked back on his heels and rolled away from
+// him, hips sinking as he catches himself, the near arm grabbing after him and
+// the far one flung out for balance.
+function beatenBlocker(anim, pose, u, data, p, ctx) {
+  const d = anim.dims, side = data.side, near = side > 0 ? 0 : 1, far = 1 - near;
+  const up = smoothstep(0.35, 0.9, u);
+  if (up > 0) for (const kind in POSTURES) if (anim.postures[kind] > 0.005) POSTURES[kind](anim, pose, anim.postures[kind] * up, p, ctx);
+  const rock = bump(0, 0.95, u) ** 0.8;
+  pose.pelvis.y -= 0.17 * rock; pose.pelvis.z -= 0.12 * rock; pose.pelvis.x -= side * 0.05 * rock;
+  pose.hips.x += 0.12 * rock; pose.hips.z += side * 0.14 * rock;
+  pose.spine.x += 0.08 * rock; pose.spine.z += side * 0.24 * rock; pose.spine.y += side * 0.4 * rock;
+  pose.head.y += side * 0.5 * rock; pose.head.x -= 0.05 * rock;
+  for (let i = 0; i < 2; i++) pose.feet[i].x += SIDES[i] * 0.1 * rock;
+  pose.feet[far].z -= 0.16 * rock;
+  armAngles(pose, far, d, 0.35, 0.9, 0.7, 0, rock);
+  pose.hands[near].lerp(_a.set(SIDES[near] * 0.34, 0.06, 0.46), rock);
+  pose.elbows[near].lerp(_b.set(SIDES[near] * 0.8, -0.6, -0.2), rock);
+  setHand(pose, near, HAND.SPREAD, 0.8 * rock);
+}
 
 export const ACTIONS = {
   run(anim, pose, age, data, p, ctx) {
@@ -571,7 +613,7 @@ export const ACTIONS = {
     pose.spine.set(0.3 * lean, 0, -0.1);
     pose.head.set(offense ? -0.04 : -0.1, -0.22, 0);
     for (let i = 0; i < 2; i++) {
-      pose.feet[i].x += SIDES[i] * 0.12;
+      pose.feet[i].x += SIDES[i] * 0.15;
       // Blocker: left foot a little ahead. Rusher: feet driving back under him.
       pose.feet[i].z += offense ? (i ? -0.06 : 0.06) : (i ? -0.16 : -0.02);
       pose.knees[i].set(SIDES[i] * 0.35, 0, 1);
@@ -631,6 +673,7 @@ export const ACTIONS = {
       return;
     }
     const d = anim.dims, u = age / 0.55, side = data.side, deep = data.deep ? 1 : 0;
+    if (data.beaten) { beatenBlocker(anim, pose, u, data, p, ctx); return; }
     // He comes out of it into whatever he was doing (a lineman back into his
     // set), not into a man standing about.
     const up = smoothstep(0.35, 0.9, u);
