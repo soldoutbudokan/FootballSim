@@ -32,6 +32,8 @@ import { applyBowlShade, applyFieldBounce } from './bowl.js';
 const SEAT = 0.55, ROW = 0.9;   // yards along a row, front to back
 // Each side and corner of the bowl counts its seats from a multiple of this (stadium.js).
 export const SEGMENT = 512;
+// Heights between the four tiers (stadium.js, STADIUM.bands).
+export const TIERS = [6.85, 16, 26.4];
 // The centres of the corners (stadium.js, STADIUM.inner).
 const CORNER = [20, 4, -124];
 
@@ -81,6 +83,9 @@ flat varying vec2 vCrowdFan;
 #define CROWD_SMALL 0.12
 // Per pixel, for the people drawn there: their block (see crowdBlock) and how far the wave lifts them.
 vec2 crowdHere;
+// Added to a seat's row before it is hashed, a different number for each tier:
+// else the people of one tier sit again in the next.
+vec2 crowdTier;
 float crowdStand;    // 1 where somebody may be on their feet
 float crowdWaveHere;
 float crowdHash(vec2 p) {
@@ -203,14 +208,14 @@ vec4 crowdFolded(vec2 p, vec2 pixel) {
 vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 pixel, float lod, bool small, inout float side) {
   // Before the first of a section: the last of the one before.
   if (mod(cell.x, 32.0) > 31.5) cell.x -= 30.0 - crowdSeats(cell.y);
-  float steps, seat, h0 = crowdHash(cell);
+  float steps, seat, h0 = crowdHash(cell + crowdTier);
   if (crowdTaken(cell, fill, h0, crowdHere.y, steps, seat) < 0.5) {
 #ifndef CROWD_LITE
     if (seat > 0.5) return crowdFolded(p, pixel);
 #endif
     return vec4(0.0);
   }
-  vec4 h = crowdHash4(cell + 17.3), g = crowdHash4(cell * 1.7 + 4.1);
+  vec4 h = crowdHash4(cell + crowdTier + 17.3), g = crowdHash4((cell + crowdTier) * 1.7 + 4.1);
   float kind = crowdHere.x;
   // Each has a point of excitement at which they get up; the visitors do not
   // get up for the home side's plays; everyone stands for the wave.
@@ -390,6 +395,7 @@ vec2 crowdDRatio = vec2(dFdx(crowdRatio), dFdy(crowdRatio)), crowdDRise = vec2(d
 float crowdFloor = floor(vCrowd.y), crowdOn = crowdSeatAt(crowdUV.x, crowdFloor, crowdSeats(crowdFloor));
 vec2 crowdCellP = vec2(floor(crowdOn), crowdFloor);
 crowdHere = crowdBlock(crowdUV, step(18.0, crowdWorld.y));
+crowdTier = vec2(0.0, 41.0 * (${TIERS.map(y => `step(${y.toFixed(2)}, crowdWorld.y)`).join(' + ')}));
 crowdWaveHere = 0.0;
 if (crowdLife.x > 0.0) {
   float d = mod(atan(crowdWorld.z + 60.0, crowdWorld.x) - crowdLife.y + 3.14159, 6.28318) - 3.14159;
@@ -410,14 +416,25 @@ vec4 crowdAtA, crowdAtB = vec4(0.0, 0.0, 9.0, 9.0);
 float crowdSide = 0.0, crowdSideB = 0.0;
 vec4 crowdA = crowdCard(crowdK, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSide, crowdAtA);
 #ifdef CROWD_LITE
-// Performance: one row of people and the row behind them averaged.
-vec4 crowdB = vec4(0.0), crowdC = vec4(0.0);
+// Performance: two rows of people, then the block's average from the first
+// row the ray meets below its people's chins. From above that is the third.
+// Looking up from the field the ray skims over many rows before it comes down
+// that far, and their heads have to be drawn on the way.
+vec4 crowdB = vec4(0.0), crowdC = vec4(0.0), crowdAtC;
+float crowdSideC = 0.0;
 if (crowdA.a < 0.98) {
   float dv = vCrowd.y - CROWD_BACK - crowdK - 1.0;
   if (dv >= 0.0) crowdB = crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
-  // and the rows behind that, as the block's average.
-  float h = (dv - 1.0) * CROWD_ROW * crowdClimb * CROWD_M;
-  crowdC = (dv >= 1.0 ? 0.85 * vCrowdInfo.y * (1.0 - smoothstep(0.55, 0.95, h)) : 0.0) * vec4(crowdTone(crowdHere.x) * 0.45, 1.0);
+  for (float k = 2.0; k < 12.0; k++) {
+    dv -= 1.0;
+    float gap = (1.0 - crowdB.a) * (1.0 - crowdC.a), h = dv * CROWD_ROW * crowdClimb * CROWD_M;
+    if (dv < 0.0 || gap < 0.05) break;
+    if (h < 0.7 || k > 10.5) {
+      crowdC += (1.0 - crowdC.a) * 0.85 * vCrowdInfo.y * vec4(crowdTone(crowdHere.x) * 0.45, 1.0);
+      break;
+    }
+    crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideC, crowdAtC);
+  }
 }
 #else
 vec4 crowdB = crowdA.a > 0.98 ? vec4(0.0) : crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
@@ -488,7 +505,7 @@ const NORMAL = /* glsl */`
 const EMISSIVE = /* glsl */`
 totalEmissiveRadiance += diffuseColor.rgb * crowdSpill * mix(1.0, mix(1.25, 0.32, smoothstep(4.0, 34.0, crowdWorld.y)), crowdFalloff);
 if (crowdFlash > 0.0) {
-  float crowdSteps, crowdChair, crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdTaken(crowdCell, vCrowdInfo.y, crowdHash(crowdCell), crowdHere.y, crowdSteps, crowdChair);
+  float crowdSteps, crowdChair, crowdPop = step(1.0 - 0.0016 * crowdFlash, crowdHash(crowdCell + floor(crowdTime * 15.0) * vec2(7.31, 3.17))) * crowdTaken(crowdCell, vCrowdInfo.y, crowdHash(crowdCell + crowdTier), crowdHere.y, crowdSteps, crowdChair);
   float crowdLens = 1.0 - smoothstep(0.03, 0.1, length(vec2((fract(crowdAt.x) - 0.5) * CROWD_SM, crowdAt.y - 0.86)));
   totalEmissiveRadiance += vec3(20.0, 21.0, 24.0) * crowdPop * mix(crowdLens, 0.5, smoothstep(0.3, 0.9, crowdFoot));
 }
@@ -528,6 +545,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v17' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v18' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }
