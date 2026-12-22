@@ -379,7 +379,8 @@ varying vec3 vAthBind;
 float athWearAt(int b, vec3 p, vec3 n, float knee, vec4 w0, vec4 w1, vec4 w2) {
   float left = step(0.0, p.x), front = 0.3 + 0.7 * smoothstep(-0.2, 0.6, n.z), back = smoothstep(-0.2, 0.6, -n.z);
   vec2 side = vec2(left, 1.0 - left);
-  if (b == 12 || b == 15 || b >= 35) return w1.w;
+  if (b == 12 || b == 15 || b >= 36) return w1.w;
+  if (b == 35) return 0.0;     // the towel
   // The jersey: the belly takes the turf most, the shoulders least.
   if (b == 1 || b == 2 || (b >= 17 && b <= 22)) return (w2.x * smoothstep(-0.2, 0.6, n.z) + w2.y * back) * (b == 1 ? 1.0 : b == 2 ? 0.65 : 0.3);
   if (b == 0) return mix(dot(w0.zw, side) * front * 0.7 + w1.x * back, dot(w1.yz, side), smoothstep(0.35, 0.75, abs(n.x)));

@@ -9,13 +9,14 @@ import { foldUV, bellyUV } from './folds.js';
 import { FACES } from './face.js';
 
 // ---------------------------------------------------------------------------
-// Skeleton. Sixty-five bones per athlete; every visible part is skinned to
+// Skeleton. Sixty-six bones per athlete; every visible part is skinned to
 // them, with the vertices around each joint shared between the bones that
 // meet there. The first sixteen are the limbs and spine the pose solver
 // places; the rest refine them: a neck, collarbones, the shoulder-pad caps
 // and the twist-free direction of each upper arm, toes, the halves of the
 // twist along the upper arm and the forearm, half-way helpers inside the
-// elbows and knees, and three joints for each finger and thumb.
+// elbows and knees, the towel at the belt, and three joints for each finger
+// and thumb.
 
 const FINGERS = i => ['thumb', 'index', 'middle', 'ring', 'pinky'].flatMap(d => [1, 2, 3].map(n => d + n + '_' + i));
 export const BONES = [
@@ -24,7 +25,7 @@ export const BONES = [
   'upper0', 'fore0', 'hand0', 'upper1', 'fore1', 'hand1',
   'neck', 'clav0', 'clav1', 'pad0', 'pad1', 'swing0', 'swing1', 'toe0', 'toe1',
   'upMid0', 'elbow0', 'foreMid0', 'foreTwist0', 'upMid1', 'elbow1', 'foreMid1', 'foreTwist1',
-  'knee0', 'knee1',
+  'knee0', 'knee1', 'towel',
   ...FINGERS(0), ...FINGERS(1),
 ];
 const BONE_INDEX = Object.fromEntries(BONES.map((b, i) => [b, i]));
@@ -569,6 +570,8 @@ export class Rig {
     this.chest = joint('chest', this.abdomen, 0, d.mid, 0);
     this.neck = joint('neck', this.chest, 0, NECK_BASE * d.neck, 0);
     this.head = joint('head', this.neck, 0, (1 - NECK_BASE) * d.neck, 0.012);
+    // Where the hand towel is tucked in.
+    this.towel = joint('towel', this.pelvis, -0.1 * d.torso, 0.122 * d.k, 0.0605 * (1 + d.torso) * d.belly ** 0.3);
     this.thighs = []; this.shins = []; this.feet = []; this.kneeBones = []; this.toes = [];
     this.clavs = []; this.pads = []; this.swings = []; this.uppers = []; this.upMids = []; this.elbowBones = [];
     this.forearms = []; this.foreMids = []; this.foreTwists = []; this.hands = []; this.digits = [];
@@ -838,14 +841,11 @@ export class Rig {
     // The neck is modelled from the chest joint up; it rides the neck bone.
     const slim = look.cap ? 0.92 : 1;
     body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [slim * torso ** 0.6, k, slim * depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
-    // The towel tucked into the front of the pants lies over the right thigh.
-    // It follows the same bones as the cloth under it, so a knee that comes
-    // up lifts the towel and does not come through it.
-    const overThigh = p => {
-      const share = thighShare(p, -1), up = smoothstep(-0.06, 0.06, p.y - waistY);
-      return [[index('thigh1'), share], [index('pelvis'), (1 - share) * (1 - up)], [index('abdomen'), (1 - share) * up]];
-    };
-    if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.122 * k, 0.121 * depth * d.belly ** 0.3], rot: [-0.06, -0.42, 0.02], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, weights: overThigh, detail: true });
+    // The towel tucked into the front of the pants hangs over the right thigh
+    // from a joint of its own (hangTowel); it bends over its first hand's breadth.
+    const towelTop = _t.setFromMatrixPosition(this.towel.matrixWorld).y;
+    const hung = p => { const free = smoothstep(-0.01, 0.09, towelTop - p.y); return [[index('towel'), free], [index('pelvis'), 1 - free]]; };
+    if (look.towel) body('towel', geometry.towel, { rot: [-0.06, -0.42, 0.02], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, weights: hung, detail: true });
 
     // Head: face under the helmet; shell, facemask, strap and visor.
     const shell = [0, HELMET_CENTRE, 0], headSize = this.headSize, helmetScale = [headSize, headSize, headSize];
@@ -951,6 +951,23 @@ export class Rig {
     });
   }
 
+  // The towel hangs straight down from the belt, or lies on the right thigh
+  // when that is further forward. In the pelvis's side view: the thigh is a
+  // round bar from the hip joint, and the towel's hem has to clear it.
+  hangTowel(down) {
+    const d = this.dims, hip = this.thighs[1].position, top = this.towel.position, reach = 0.25;
+    const t = _t.set(0, -1, 0).applyQuaternion(this.thighs[1].quaternion);
+    const lift = Math.atan2(t.z, -t.y), py = top.y - hip.y, pz = top.z - hip.z;
+    // How far the hem is to the side of the bar's axis: past its edge, there is less bar to clear.
+    const aside = (top.x - hip.x) - t.x * reach, girth = 0.143 * d.limb ** 0.85;
+    const clear = Math.sqrt(Math.max(0, girth * girth - aside * aside));
+    const onThigh = lift + Math.asin(clamp((clear - py * Math.sin(lift) - pz * Math.cos(lift)) / reach, -1, 1));
+    // Straight down, seen from the pelvis. (A man on the ground has it lie on him.)
+    _t.set(0, -1, 0).applyQuaternion(_qa.copy(this.pelvis.quaternion).invert());
+    const hang = down ? onThigh : Math.atan2(_t.z, -_t.y);
+    this.towel.quaternion.setFromAxisAngle(X_AXIS, 0.1 - clamp(Math.max(hang, onThigh), -0.6, 1.7));
+  }
+
   // Poses the joint tree for a body at simulation (x, z) facing `yaw` (scene
   // radians), refreshes its world matrices and writes the skinning matrices.
   apply(pose, x, z, yaw) {
@@ -1025,6 +1042,8 @@ export class Rig {
       eulerQuat(pose.footRot[i], _qb);
       this.feet[i].quaternion.copy(_qa.multiply(_qb));
     }
+
+    if (this.look.towel) this.hangTowel(down);
 
     // Arms: targets are already in the chest frame.
     const [sx, sy, sz] = d.shoulder, reach = d.upperArm + d.forearm;

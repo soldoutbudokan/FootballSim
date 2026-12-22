@@ -239,6 +239,36 @@ rigTest('a body that is down keeps its knees, ankles and toes on top of the turf
   } finally { dispose(); }
 });
 
+rigTest('the hand towel hangs from the belt, and a thigh that comes up carries it without coming through', () => {
+  const { squad, rigs: [rig], g, dispose } = build(['qb']);
+  try {
+    const towel = model.BONES.indexOf('towel') + rig.boneBase, bones = g.attributes.athBones, vertices = [], point = new THREE.Vector3();
+    for (let v = 0; v < bones.count; v++) if (bones.getX(v) === towel) vertices.push(v);
+    assert.ok(vertices.length > 20, 'he wears one');
+    const at = name => new THREE.Vector3().setFromMatrixPosition(rig.bone[name].matrixWorld);
+    const measure = change => {
+      standing(rig, change);
+      const belt = at('towel'), hip = at('thigh1'), along = at('shin1').sub(hip).normalize();
+      let clear = Infinity, length = 0, hem = null;
+      for (const v of vertices) {
+        const p = skin.skinVertex(g, squad.bones.data, v, point), from = p.distanceTo(belt);
+        if (from > length) { length = from; hem = p.clone(); }
+        if (from < 0.12) continue;
+        const q = p.clone().sub(hip); clear = Math.min(clear, q.addScaledVector(along, -q.dot(along)).length());
+      }
+      return { clear, length, hem, belt, lift: Math.atan2(along.z, -along.y) };
+    };
+    const still = measure(), strides = [0.15, 0.3, 0.42].map(y => measure((pose, d) => { pose.feet[1].set(-0.15, d.ankle + y, 0.1 + y / 2); }));
+    const lean = Math.atan2(still.hem.z - still.belt.z, still.belt.y - still.hem.y);
+    assert.ok(lean > -0.05 && lean < still.lift + 0.1, `hanging, no further out than the thigh pushes it: ${lean} on a thigh at ${still.lift}`);
+    assert.ok(strides[2].lift > 0.9, `the knee is up: ${strides[2].lift}`);
+    for (const s of [still, ...strides]) {
+      assert.ok(s.clear > 0.115, `outside the thigh: ${s.clear} at ${s.lift}`);
+      assert.ok(Math.abs(s.length - still.length) < 0.02, `as long as before: ${s.length} for ${still.length}`);
+    }
+  } finally { dispose(); }
+});
+
 rigTest('the pants are one surface per side: the halves meet on the midline and only the waist is open', () => {
   for (const low of [false, true]) {
     const g = shapes.pants({ low }), p = g.attributes.position, seat = g.attributes.seat, H = shapes.PANTS.hip;
