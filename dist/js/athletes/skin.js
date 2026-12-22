@@ -321,6 +321,8 @@ uniform vec3 athFill;
 uniform vec3 athBounce;
 uniform vec3 athRim;
 uniform float athBackRim;
+// What the light a surface throws back is multiplied by: dyed cloth tints it.
+vec3 athGloss = vec3(1.0);
 varying vec2 vAthFold;
 // Each direct light that stands behind a player, as the camera sees him,
 // catches his edges: a rim on the side the light comes from (a warm outline
@@ -330,7 +332,7 @@ void athBacklight(const in IncidentLight directLight, const in vec3 n, const in 
   float back = saturate(dot(directLight.direction, -v));
   float edge = 1.0 - saturate(dot(n, v));
   float wrap = saturate(dot(n, directLight.direction) + 0.35);
-  reflectedLight.directSpecular += directLight.color * (athBackRim * (1.0 - vAthSurface.z) * back * back * edge * edge * edge * wrap);
+  reflectedLight.directSpecular += directLight.color * athGloss * (athBackRim * (1.0 - vAthSurface.z) * back * back * edge * edge * edge * wrap);
 }
 #ifdef ATH_DETAIL
 uniform mediump sampler2DArray athDetailMap;
@@ -498,7 +500,7 @@ const LIGHT = `
   vec3 athUp = inverseTransformDirection(normal, viewMatrix);
   reflectedLight.indirectDiffuse += mix(athBounce, athFill, athUp.y * 0.5 + 0.5) * BRDF_Lambert(material.diffuseColor);
   float athEdge = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-  reflectedLight.indirectSpecular += athRim * athEdge * athEdge * athEdge * (0.3 + 0.7 * saturate(athUp.y + 0.6));
+  reflectedLight.indirectSpecular += athRim * athGloss * athEdge * athEdge * athEdge * (0.3 + 0.7 * saturate(athUp.y + 0.6));
 }
 `;
 
@@ -530,10 +532,15 @@ const OCCLUSION = `
 `;
 
 // The sheen (the soft glow of cloth at grazing angles) takes the cloth's own
-// colour, so a navy or red jersey does not wear a whitish edge; white stays white.
+// colour, so a navy or red jersey does not wear a whitish edge; white stays
+// white. So, in part, does what the threads mirror: a navy jersey against a
+// low red sun turned brown.
 const SHEEN = `
 #ifdef USE_SHEEN
-material.sheenColor *= vAthSurface.z * mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3)), 0.92);
+vec3 athHue = diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3));
+athGloss = mix(vec3(1.0), 0.75 * mix(vec3(1.0), athHue, 0.7), smoothstep(0.1, 0.17, vAthSurface.z));
+material.specularColor *= athGloss;
+material.sheenColor *= vAthSurface.z * mix(vec3(1.0), athHue, 0.92);
 #ifdef ATH_WEAR
 material.sheenColor *= 1.0 - 0.7 * athStain;
 #endif
@@ -643,7 +650,7 @@ export function skinMaterial(material, boneTexture, { depth = false, detailMap =
     if (lit.includes('#include <lights_fragment_begin>')) lit = lit.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin);
     shader.fragmentShader = patch(lit, RE_DIRECT, RE_DIRECT + '\n\t\tathBacklight( directLight, geometryNormal, geometryViewDir, reflectedLight );', true);
   };
-  material.customProgramCacheKey = () => 'athlete-skin-7-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
+  material.customProgramCacheKey = () => 'athlete-skin-8-' + stride + '-' + material.type + (depth ? '-depth' : (detailed() ? '-detail' : '') + (folded() ? '-folds' : '') + (worn() ? '-wear' : '') + (fade ? '-fade-' + fade : ''));
   return material;
 }
 
