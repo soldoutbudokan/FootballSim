@@ -145,6 +145,22 @@ turfTest('from the high game camera fewer tufts are drawn, centred where blades 
 
 // --- the record of play ----------------------------------------------------
 
+turfTest('the grass is pressed under the shoes on the ground nearest the camera, and springs back', () => {
+  const tufts = new GrassTufts(new THREE.Group(), turfMaterial().userData.uniforms), at = tufts.uniforms.tuftFeet.value;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), camera = { position: V(0, 1, 0) };
+  // Men in a row away from the camera; the second has his right foot in the air.
+  const men = Array.from({ length: 12 }, (_, n) => ({ feet: [V(0.2, 0.09, n), V(-0.2, n === 1 ? 0.5 : 0.09, n)], toes: [V(0.2, 0.02, n + 0.15), V(-0.2, n === 1 ? 0.4 : 0.02, n + 0.15)] }));
+  const squad = list => ({ eachSkeleton: fn => list.forEach(fn) });
+  tufts.enabled = true; tufts.mesh.visible = true;
+  tufts.press(squad([...men].reverse()), camera);
+  assert.ok(at.every(f => f.x < 1e3), 'every place is taken');
+  assert.ok(Math.max(...at.map(f => f.y)) < 9, 'by the nearest feet, not the first ones asked');
+  assert.equal(at.filter(f => f.y === 1).length, 1, 'a foot in the air presses nothing');
+  assert.ok(at.every(f => f.w > f.y + 0.15), 'from the heel to past the ball of the foot');
+  tufts.press(squad([]), camera);
+  assert.ok(at.every(f => f.x > 1e3), 'nobody there: nothing is pressed');
+});
+
 turfTest('live play stamps scuffs, a tackle skid and a landing; the line of scrimmage is worked', () => {
   const pass = stampsOf(playRep(7)), run = stampsOf(playRep(42, 'zone'));
   for (const stamps of [pass, run]) {
