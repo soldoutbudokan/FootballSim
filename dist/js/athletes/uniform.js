@@ -172,6 +172,7 @@ export const REGIONS = {
   leg: [0.15, 0, 0.34, 1],
   hips: [0.53, 0, 0.34, 1],
   sock: [0.91, 0, 0.08, 1],
+  shoe: [0.01, 0.02, 0.125, 0.48],
   // The face's relief in the fold map only: its paint has a cell of its own.
   face: [0.01, 0.02, 0.125, 0.74],
 };
@@ -307,6 +308,32 @@ function paintShared(ctx, x0, y0, club) {
   sock.rect(0, 0, 1, 1, TEAM.white, 5 * PX);
   sock.rect(-0.2, 0.46, 1.2, 1.05, club.sock[0]);
   sock.rect(-0.2, 0.56, 1.2, 0.6, club.sock[1]); sock.rect(-0.2, 0.64, 1.2, 0.68, club.sock[1]);
+  paintShoe(ctx, x0, y0, club);
+}
+
+// The upper of a cleat laid flat: u round it from the +X side by the sole
+// (0.25) and the other side to the instep (0.75), v from the heel to the toe.
+function paintShoe(ctx, x0, y0, club) {
+  const p = painter(ctx, x0, y0, 'shoe');
+  p.rect(0, 0, 1, 1, '#ffffff', 3 * PX);
+  const path = (points, close = true) => { ctx.beginPath(); points.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](p.x(u), p.y(v))); if (close) ctx.closePath(); };
+  const seam = 'rgba(40,46,56,0.55)';
+  // Both sides: a wedge in the club's colour from the arch to the heel, and
+  // the darker rand above the sole. `side(u)` measures up from the sole's edge.
+  for (const side of [k => 0.04 - k, k => 0.46 + k]) {
+    path([[side(0.0), 0.13], [side(0.13), 0.1], [side(0.17), 0.24], [side(0.03), 0.62]]); ctx.fillStyle = club.primary; ctx.fill();
+    path([[side(0.155), 0.3], [side(0.19), 0.31], [side(0.05), 0.68], [side(0.035), 0.66]]); ctx.fillStyle = club.primary; ctx.fill();
+    path([[side(-0.06), 0], [side(-0.005), 0], [side(-0.005), 1], [side(-0.06), 1]]); ctx.fillStyle = 'rgba(30,34,42,0.55)'; ctx.fill();
+    ctx.strokeStyle = seam; ctx.lineWidth = 1.2 * PX;
+    // The eyestay beside the laces, and the toe cap's curved seam.
+    path([[side(0.235), 0.36], [side(0.215), 0.5], [side(0.245), 0.66]], false); ctx.stroke();
+    path([[side(0.0), 0.7], [side(0.1), 0.735], [side(0.29), 0.72]], false); ctx.stroke();
+    path([[side(0.0), 0.14], [side(0.14), 0.09], [side(0.24), 0.1]], false); ctx.stroke();
+  }
+  // The tongue down the middle of the instep, and the toe box's vents.
+  p.rect(0.69, 0.3, 0.81, 0.655, 'rgba(38,42,52,0.72)');
+  ctx.fillStyle = 'rgba(40,46,56,0.5)';
+  for (let i = 0; i < 4; i++) for (let j = -2; j <= 2; j++) { ctx.beginPath(); ctx.arc(p.x(0.75 + j * 0.035), p.y(0.76 + i * 0.03), 0.8 * PX, 0, Math.PI * 2); ctx.fill(); }
 }
 
 // The cell of faces.
@@ -485,11 +512,10 @@ function paintHelmet(ctx, club) {
     };
     chevron(-8, 1.12, '#eef0f2'); chevron(-8, 1, TEAM.silver); chevron(30, 0.92, '#eef0f2');
   }
-  // Bumper labels: brow and nape.
+  // The bumper label at the nape (the brow's is modelled, geometry.js).
   ctx.fillStyle = '#e4e6e9';
-  const [bx, by] = at(0, 80); ctx.fillRect(bx - 24, by - 5, 48, 11);
   const [nx, ny] = at(180, 121); ctx.fillRect(nx - 30, ny - 6, 60, 12);
-  ctx.fillStyle = club.primary; ctx.fillRect(bx - 16, by - 1, 32, 3); ctx.fillRect(nx - 20, ny - 1, 40, 3);
+  ctx.fillStyle = club.primary; ctx.fillRect(nx - 20, ny - 1, 40, 3);
   // Corners.
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, S - 56, 56, 56);
   ctx.fillStyle = '#0b0d11'; ctx.fillRect(S - 56, S - 56, 56, 56);

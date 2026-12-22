@@ -220,9 +220,13 @@ export function pants({ low = false, hero = false } = {}) {
     shade[to] = occ.getX(from);
     uvs.set([uv.getX(from), (PANTS.legTop - y) / legSpan], to * 2);
     if (hips) {
-      // (The ring closes on itself at the outside seam: u is 0 where it starts and 1 where it ends.)
-      const around = uv.getX(from) > 0.999 ? 1 : Math.atan2(z, x + H) / (2 * Math.PI);
-      seat.set([around < -1e-6 ? around + 1 : Math.max(0, around), (y - PANTS.crotch) / (PANTS.waist - PANTS.crotch)], to * 2);
+      // (The ring closes on itself at the outside seam: u is 0 where it starts
+      // and 1 where it ends, and never crosses over.)
+      // Measured round the split ring's own middle, so that the side stripe
+      // runs on from one panel to the other without a jog.
+      const turn = Math.atan2(z + 0.013, x + H) / (2 * Math.PI), ahead = uv.getX(from) < 0.5;
+      const around = ahead ? Math.max(0, turn < -0.25 ? turn + 1 : turn) : Math.min(1, turn < 0.25 ? turn + 1 : turn);
+      seat.set([around, (y - PANTS.crotch) / (PANTS.waist - PANTS.crotch)], to * 2);
     }
   };
   for (let i = 0; i < p.count; i++) put(i, i, i < first);
@@ -443,6 +447,28 @@ export function helmetShell({ low = false, inner = 0.93 } = {}) {
   return geometry;
 }
 
+// A thin block lying on the shell between two angles round it and two down
+// from the crown (degrees), standing off it by `lift`.
+function shellSlab(theta0, theta1, phi0, phi1, lift, nt = 4, np = 2) {
+  const positions = [], indices = [];
+  const at = (i, j, k) => helmetPoint((theta0 + (theta1 - theta0) * i / nt) * DEG, (phi0 + (phi1 - phi0) * j / np) * DEG, k, positions);
+  const quad = (a, b, c, d) => indices.push(a, c, b, b, c, d);
+  for (let j = 0; j <= np; j++) for (let i = 0; i <= nt; i++) at(i, j, lift);
+  for (let j = 0; j < np; j++) for (let i = 0; i < nt; i++) { const a = j * (nt + 1) + i; quad(a, a + 1, a + nt + 1, a + nt + 2); }
+  // Its four edges, each with vertices of its own so they stay sharp.
+  const edge = list => {
+    const base = positions.length / 3;
+    for (const [i, j] of list) { at(i, j, lift); at(i, j, 0.99); }
+    for (let n = 0; n < list.length - 1; n++) { const a = base + n * 2; quad(a, a + 2, a + 1, a + 3); }
+  };
+  const across = [...Array(nt + 1).keys()], down = [...Array(np + 1).keys()];
+  edge(across.map(i => [nt - i, 0])); edge(across.map(i => [i, np])); edge(down.map(j => [0, j])); edge(down.map(j => [nt, np - j]));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(indices); g.computeVertexNormals();
+  return g;
+}
+
 // Facemask and its clips in one vertex-coloured mesh (shell-local). The bars
 // spring from the front edges of the cheek flaps. `cage`: the lineman's mask,
 // with an extra bar across the eyes and three uprights to the brow; otherwise
@@ -450,26 +476,41 @@ export function helmetShell({ low = false, inner = 0.93 } = {}) {
 // tubes with fewer segments and no clips.
 export function helmetHardware({ low = false, cage = false } = {}) {
   const parts = [], steel = '#a3a8ae', clip = '#14171b';
-  const bar = (points, r = 0.0056, segments = 12) => parts.push(tint(low ? tube(points, r * 1.5, 3, Math.max(2, segments >> 1)) : tube(points, r, 6, segments), steel));
-  const across = (side, mid, front, r, segments) => bar([[-side[0], side[1], side[2]], [-mid[0], mid[1], mid[2]], [0, front[1], front[2]], [mid[0], mid[1], mid[2]], side], r, segments);
+  const bar = (points, r = 0.0056, segments = 12) => parts.push(tint(low ? tube(points, r * 1.5, 3, Math.max(2, segments >> 1)) : tube(points, r, 8, segments), steel));
+  const across = (side, mid, front, r, segments) => {
+    const points = [[-side[0], side[1], side[2]], [-mid[0], mid[1], mid[2]], [0, front[1], front[2]], [mid[0], mid[1], mid[2]], side];
+    bar(points, r, segments);
+    return new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  };
+  // Where a bar passes x (it runs from -x to x): an upright starts and ends
+  // inside the bars it is welded to.
+  const cross = (curve, x) => {
+    let a = 0, b = 1;
+    for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (curve.getPoint(m).x < x) a = m; else b = m; }
+    const p = curve.getPoint(a);
+    return [p.x, p.y, p.z - 0.0012];
+  };
   const sides = [[0.093, 0.0, 0.11], [0.097, -0.05, 0.107], [0.096, -0.094, 0.101], [0.088, -0.13, 0.09]];
   // The frame: a brow bar tucked under the bumper, bars under the eyes, at
   // the mouth and at the chin, tied together down both sides.
-  across(sides[0], [0.07, 0.004, 0.154], [0, 0.006, 0.174]);
-  across(sides[1], [0.08, -0.056, 0.162], [0, -0.06, 0.202]);
-  across(sides[2], [0.077, -0.101, 0.158], [0, -0.106, 0.198]);
-  across(sides[3], [0.062, -0.141, 0.14], [0, -0.148, 0.17]);
-  if (cage) across([0.096, -0.025, 0.109], [0.078, -0.027, 0.16], [0, -0.028, 0.192], 0.005);
+  const brow = across(sides[0], [0.07, 0.004, 0.154], [0, 0.006, 0.174]);
+  const under = across(sides[1], [0.08, -0.056, 0.162], [0, -0.06, 0.202]);
+  const mouth = across(sides[2], [0.077, -0.101, 0.158], [0, -0.106, 0.198]);
+  const chin = across(sides[3], [0.062, -0.141, 0.14], [0, -0.148, 0.17]);
+  const eyes = cage ? across([0.096, -0.025, 0.109], [0.078, -0.027, 0.16], [0, -0.028, 0.192], 0.005) : null;
   for (const s of [-1, 1]) {
     bar(sides.map(([x, y, z]) => [s * x, y, z]), 0.0054, 8);
-    bar([[s * 0.03, -0.059, 0.197], [s * 0.031, -0.105, 0.193], [s * 0.029, -0.146, 0.165]], 0.0049, 6);
-    if (cage) bar([[s * 0.05, 0.005, 0.163], [s * 0.053, -0.027, 0.177], [s * 0.054, -0.058, 0.186]], 0.0049, 4);
+    bar([cross(under, s * 0.03), cross(mouth, s * 0.031), cross(chin, s * 0.029)], 0.0048, 8);
+    if (cage) bar([cross(brow, s * 0.05), cross(eyes, s * 0.053), cross(under, s * 0.054)], 0.0048, 6);
     if (low) continue;
-    // Clips that hold the mask to the cheek flaps.
-    parts.push(tint(box(s * 0.099, -0.024, 0.098, 0.005, 0.013, 0.017, [0, s * 0.7, 0]), clip));
-    parts.push(tint(box(s * 0.098, -0.096, 0.093, 0.005, 0.013, 0.017, [0, s * 0.7, 0]), clip));
+    // Clips that hold the mask to the cheek flaps, and two loops over the
+    // brow bar, each with its screw.
+    for (const [x, y, z] of [[0.1, -0.024, 0.1], [0.099, -0.096, 0.095]]) {
+      parts.push(tint(box(s * x, y, z, 0.006, 0.015, 0.024, [0, s * 0.62, 0]), clip));
+      parts.push(tint(ellipsoid(s * (x + 0.0034), y, z - 0.004, 0.0028, 0.0042, 0.0042, 6, 4), '#c9cdd2'));
+    }
   }
-  if (cage) bar([[0, 0.006, 0.174], [0, -0.028, 0.192], [0, -0.06, 0.202]], 0.0049, 4);
+  if (cage) bar([cross(brow, 0), cross(eyes, 0), cross(under, 0)], 0.0048, 6);
   return mergeGeometries(parts);
 }
 
@@ -484,6 +525,21 @@ export function chinStrap() {
     parts.push(web([[s * 0.1125, -0.112, 0.004], [s * 0.1, -0.143, 0.05], [s * 0.07, -0.166, 0.092], [s * 0.032, -0.176, 0.116]]));
     parts.push(tint(ellipsoid(s * 0.125, -0.049, 0.05, 0.004, 0.0085, 0.0085, 6, 4), snap));
     parts.push(tint(ellipsoid(s * 0.1135, -0.111, 0.004, 0.004, 0.0085, 0.0085, 6, 4), snap));
+  }
+  // The brow bumper: a raised plate with a lip, a dark label and two screws,
+  // and either side of it the loops that hold the mask's top bar.
+  const slab = (t0, t1, p0, p1, lift, color) => parts.push(tint(shellSlab(t0, t1, p0, p1, lift), color));
+  slab(-15, 15, 73.5, 84, 1.052, '#dfe1e3'); slab(-9, 9, 76.8, 80.6, 1.06, '#20262e');
+  for (const s of [-1, 1]) {
+    slab(s > 0 ? 11.2 : -13.6, s > 0 ? 13.6 : -11.2, 76.6, 80.8, 1.064, '#6d747c');
+    slab(s > 0 ? 24 : -30, s > 0 ? 30 : -24, 74, 88, 1.05, '#1a1e23'); slab(s > 0 ? 26 : -28, s > 0 ? 28 : -26, 76, 79.2, 1.062, '#b9bec4');
+  }
+  // The jaw pads: they fill the shell either side of the cheeks.
+  for (const s of [-1, 1]) {
+    const pad = tint(ellipsoid(s * 0.0785, -0.05, 0.056, 0.018, 0.05, 0.043, 12, 10), '#a9adb1'), n = pad.attributes.position.count, own = new Float32Array(n);
+    for (let i = 0; i < n; i++) own[i] = 0.3 + 0.45 * smoothstep(0.02, 0.098, pad.attributes.position.getZ(i));
+    pad.setAttribute('occlusion', new THREE.BufferAttribute(own, 1));
+    parts.push(pad);
   }
   // The cup, open toward the chin, with a darker pad's edge above it.
   parts.push(tint(ellipsoid(0, -0.171, 0.112, 0.04, 0.0185, 0.025, 12, 6), '#e6e6e0'));
@@ -533,7 +589,7 @@ const HEAD_COLUMNS = [0, 3, 6, 9, 12, 16, 20, 24.5, 29, 34, 39, 45, 52, 60, 70, 
 function faceForm(x, y) {
   const at = (cx, cy, sx, sy, a) => a * Math.exp(-(((x - cx) / sx) ** 2) - ((y - cy) / sy) ** 2);
   let h = at(0.027, 0.0405, 0.02, 0.0075, 0.0052) + at(0, 0.036, 0.014, 0.009, 0.0035)          // brow ridge
-    + at(EYE.x, 0.0215, 0.0155, 0.0088, -0.0105) + at(0.0165, 0.02, 0.0055, 0.009, -0.004)       // sockets
+    + at(EYE.x, 0.021, 0.0165, 0.0094, -0.0092) + at(0.0165, 0.02, 0.0055, 0.009, -0.004)       // sockets
     + at(0.045, 0.001, 0.016, 0.011, 0.0042) + at(0.034, -0.012, 0.014, 0.014, 0.0032)           // cheekbones, cheeks
     + at(0.05, -0.045, 0.012, 0.022, -0.0045)                                                    // the hollow of the cheek
     + at(0, -0.047, 0.026, 0.02, 0.0065)                                                         // muzzle
@@ -624,14 +680,14 @@ function eyePatch(radius, rows, azimuths, at, shade) {
 export function eyeballs() {
   const parts = [], c = new THREE.Color();
   // Rings round the axis of sight: angle, colour.
-  const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#7c726b'], [50, '#857a73'], [88, '#54463f']];
+  const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#5e5650'], [46, '#5a5049'], [70, '#3a2c27'], [88, '#2a1d19']];
   for (const s of [-1, 1]) {
     const positions = [], colors = [], indices = [], around = 10, toe = -s * 0.05;
     for (const [deg, hex] of rings) for (let j = 0; j <= around; j++) {
       const a = j / around * TAU, r = Math.sin(deg * DEG), x0 = r * Math.cos(a), y = r * Math.sin(a), z0 = Math.cos(deg * DEG);
       const x = x0 * Math.cos(toe) + z0 * Math.sin(toe), z = z0 * Math.cos(toe) - x0 * Math.sin(toe);
       positions.push(s * EYE.x + EYE.radius * x, EYE.y + EYE.radius * y, EYE.z + EYE.radius * z);
-      c.set(hex).multiplyScalar(1 - 0.6 * smoothstep(0, 0.42, y));
+      c.set(hex).multiplyScalar(1 - 0.72 * smoothstep(-0.08, 0.36, y));
       colors.push(c.r, c.g, c.b);
     }
     for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < around; j++) {
@@ -651,7 +707,7 @@ export function eyeballs() {
 // upper one ends in the dark line of the lashes. They take the skin's colour.
 export function eyelids() {
   const azimuths = [-1.5, -1.05, -0.65, -0.22, 0.22, 0.65, 1.05, 1.5], almond = az => Math.max(0, Math.cos(az * 1.12));
-  const upper = eyePatch(EYE.radius * 1.1, 5, azimuths, (r, az) => { const edge = 0.2 * almond(az) - 0.05; return r < 0.19 ? edge + 0.02 * r : edge + (1.45 - edge) * (r - 0.12) / 0.88; }, r => (r < 0.21 ? '#2c1d18' : '#d8c6be'));
+  const upper = eyePatch(EYE.radius * 1.09, 7, azimuths, (r, az) => { const edge = 0.17 * almond(az) - 0.06; return r < 0.15 ? edge + 0.5 * r : edge + 0.07 + (1.38 - edge) * (r - 0.142) / 0.858; }, r => (r < 0.15 ? '#2c1d18' : r < 0.3 ? '#c2aaa0' : '#e6d6ce'));
   const lower = eyePatch(EYE.radius * 1.09, 4, azimuths, (r, az) => { const edge = -0.3 * almond(az) - 0.05; return -1.45 + (edge + 1.45) * r; }, r => (r > 0.95 ? '#b08c80' : '#e2d2ca'));
   return mergeGeometries([upper, lower]);
 }
@@ -729,42 +785,44 @@ export function digits({ hero = false } = {}) {
 // y = -0.086 and the studs just below it. A moulded upper with a padded
 // collar, a darker outsole plate and (`studs`) seven studs.
 export function cleat({ low = false, hero = false } = {}) {
-  const detail = low ? { radial: 6, subdiv: 1 } : hero ? { radial: 16, subdiv: 2 } : { radial: 10, subdiv: 1 };
+  const detail = low ? { radial: 6, subdiv: 1 } : hero ? { radial: 24, subdiv: 3 } : { radial: 14, subdiv: 2 };
   // Authored along +Y (heel to toe), then laid down: z offsets are heights.
   const h = v => -v;
   const upper = loft([
-    { y: -0.08, w: 0.02, d: 0.024, z: h(-0.054), n: 2.4 },
-    { y: -0.064, w: 0.032, d: 0.036, z: h(-0.045), n: 2.6 },
-    { y: -0.025, w: 0.037, d: 0.041, z: h(-0.04), n: 2.6 },
-    { y: 0.02, w: 0.04, d: 0.038, z: h(-0.043), n: 2.6 },
-    { y: 0.06, w: 0.043, d: 0.029, z: h(-0.051), n: 2.8 },
-    { y: 0.11, w: 0.046, d: 0.022, z: h(-0.058), n: 2.8 },
-    { y: 0.135, w: 0.0455, d: 0.0195, z: h(-0.06), n: 2.8 },
-    { y: 0.16, w: 0.044, d: 0.017, z: h(-0.062), n: 2.6 },
-    { y: 0.2, w: 0.035, d: 0.014, z: h(-0.064), n: 2.4 },
-    { y: 0.222, w: 0.015, d: 0.008, z: h(-0.067) },
+    { y: -0.079, w: 0.018, d: 0.022, z: h(-0.052), n: 2.3 },
+    { y: -0.068, w: 0.03, d: 0.035, z: h(-0.044), n: 2.5 },
+    { y: -0.03, w: 0.0365, d: 0.042, z: h(-0.039), n: 2.6 },
+    { y: 0.02, w: 0.039, d: 0.039, z: h(-0.042), n: 2.6 },
+    { y: 0.06, w: 0.0415, d: 0.031, z: h(-0.05), n: 2.7 },
+    { y: 0.1, w: 0.045, d: 0.0245, z: h(-0.0565), n: 2.8 },
+    { y: 0.135, w: 0.0465, d: 0.0205, z: h(-0.06), n: 2.8 },
+    { y: 0.17, w: 0.0435, d: 0.0175, z: h(-0.0625), n: 2.6 },
+    { y: 0.2, w: 0.0355, d: 0.0145, z: h(-0.065), n: 2.4 },
+    { y: 0.217, w: 0.0245, d: 0.0105, z: h(-0.0675), n: 2.2 },
+    { y: 0.226, w: 0.01, d: 0.005, z: h(-0.07) },
   ], detail);
   upper.rotateX(Math.PI / 2);
-  // The outsole: a thin plate under the upper, a little wider than it.
+  // The outsole: a thin plate under the upper, waisted at the arch.
+  const plate = (y, w) => ({ y, w, d: 0.0048, z: h(-0.0835), n: 3 });
   const sole = loft([
-    { y: -0.084, w: 0.02, d: 0.007, z: h(-0.08), n: 3 }, { y: -0.066, w: 0.037, d: 0.007, z: h(-0.082), n: 3 },
-    { y: -0.01, w: 0.044, d: 0.007, z: h(-0.083), n: 3 }, { y: 0.06, w: 0.049, d: 0.007, z: h(-0.083), n: 3 },
-    { y: 0.11, w: 0.052, d: 0.007, z: h(-0.083), n: 3 }, { y: 0.135, w: 0.052, d: 0.007, z: h(-0.083), n: 3 },
-    { y: 0.16, w: 0.0505, d: 0.007, z: h(-0.082), n: 3 },
-    { y: 0.21, w: 0.039, d: 0.007, z: h(-0.079), n: 3 }, { y: 0.229, w: 0.015, d: 0.005, z: h(-0.075) },
-  ], low ? { radial: 4, subdiv: 1 } : hero ? { radial: 12, subdiv: 2 } : { radial: 8, subdiv: 1 });
+    { y: -0.082, w: 0.018, d: 0.004, z: h(-0.081), n: 3 }, plate(-0.066, 0.0325), plate(-0.02, 0.0375), plate(0.03, 0.0375), plate(0.07, 0.042),
+    plate(0.11, 0.0475), plate(0.14, 0.0485), { y: 0.175, w: 0.0445, d: 0.0046, z: h(-0.082), n: 3 },
+    { y: 0.207, w: 0.0335, d: 0.0042, z: h(-0.0785), n: 3 }, { y: 0.227, w: 0.012, d: 0.003, z: h(-0.0755) },
+  ], low ? { radial: 4, subdiv: 1 } : hero ? { radial: 14, subdiv: 3 } : { radial: 10, subdiv: 2 });
   sole.rotateX(Math.PI / 2);
-  shadeBy(sole, () => 0.1);
-  // Baked shading: darker down by the sole, a darker tongue under the laces.
-  // The toe cap and the heel counter are a shade off the quarter panels.
-  shadeBy(upper, (x, y, z) => (0.82 + 0.18 * smoothstep(-0.08, -0.04, y)) * (Math.abs(x) < 0.014 && z > 0.02 && z < 0.12 && y > -0.045 ? 0.55 : 1) * (z > 0.155 || z < -0.045 ? 0.86 : 1));
+  shadeBy(sole, () => 0.13);
+  // Baked shading: darker down by the sole. (The panels, the seams and the
+  // tongue are painted: uniform.js, the region 'shoe'. What is not the upper
+  // takes the paint's blank corner.)
+  shadeBy(upper, (x, y) => 0.8 + 0.2 * smoothstep(-0.082, -0.05, y));
+  const blank = g => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.25, 0.02); return g; };
+  blank(sole);
   if (low) return mergeGeometries([upper, sole]);
-  // The padded collar around the ankle.
+  // The padded collar, close round the ankle, and the tab at the heel.
   const collar = loft([
-    { y: -0.035, w: 0.039, d: 0.044, z: -0.016 }, { y: 0.012, w: 0.037, d: 0.042, z: -0.014 }, { y: 0.03, w: 0.0345, d: 0.039, z: -0.013 },
-  ], { radial: hero ? 16 : 10, subdiv: 1, capBottom: false, capTop: false });
-  const g = mergeGeometries([upper, sole, collar]);
-  return g;
+    { y: -0.04, w: 0.0385, d: 0.05, z: -0.012 }, { y: -0.004, w: 0.0385, d: 0.0465, z: -0.008 }, { y: 0.02, w: 0.0385, d: 0.044, z: -0.004 }, { y: 0.031, w: 0.0365, d: 0.0415, z: -0.002 }, { y: 0.033, w: 0.0335, d: 0.0385, z: -0.001 },
+  ], { radial: hero ? 20 : 12, subdiv: 1, capBottom: false, capTop: false });
+  return mergeGeometries([upper, sole, blank(collar)]);
 }
 
 // The dark small parts of a cleat: the studs under the outsole and the laces

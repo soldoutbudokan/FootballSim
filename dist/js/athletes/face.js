@@ -7,7 +7,7 @@
 export const FACE = { width: 0.24, height: 0.218, bottom: -0.105, radius: 0.077 };
 // How many painted faces share the atlas's face cell, side by side.
 export const FACES = 4;
-export const EYE = { x: 0.0325, y: 0.0215, z: 0.0588, radius: 0.0128 };
+export const EYE = { x: 0.0322, y: 0.0212, z: 0.0562, radius: 0.0128 };
 
 const mm = 0.0011;
 const step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -79,7 +79,7 @@ export function paintFace(ctx, X, Y, W, H, look, random) {
   blot(0.04, -0.004, 0.024, 0.02, '205,105,85', 0.24);
   blot(0, -0.012, 0.018, 0.018, '205,105,85', 0.22);
   blot(0, -0.086, 0.02, 0.014, '205,115,95', 0.14);
-  blot(0.031, 0.0225, 0.026, 0.018, '92,48,42', 0.5);
+  blot(0.031, 0.0225, 0.026, 0.018, '92,48,42', 0.36);
   blot(0.03, 0.0095, 0.018, 0.007, '105,60,62', 0.28);
   blot(0.021, -0.036, 0.01, 0.02, '92,50,40', 0.22);
   blot(0, -0.067, 0.017, 0.006, '92,50,40', 0.3);
@@ -96,15 +96,17 @@ export function paintFace(ctx, X, Y, W, H, look, random) {
   for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
     const x = -0.0765 + 0.153 * (i + 0.5) / cells, y = -0.105 + 0.085 * (j + 0.5) / cells, k = jaw(x, y);
     if (k < 0.02) continue;
-    ctx.fillStyle = `rgba(34,25,22,${(0.55 * look.beard * k).toFixed(3)})`;
-    ctx.fillRect(px(x - 0.0016), py(y + 0.0009), px(x + 0.0016) - px(x - 0.0016), 0.0018 * sy);
+    // Soft spots that run into one another: hairs under the skin.
+    const cx = px(x), cy = py(y), r = 0.0034 * sx, g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, `rgba(40,30,27,${(0.3 * look.beard * k).toFixed(3)})`); g.addColorStop(1, 'rgba(40,30,27,0)');
+    ctx.fillStyle = g; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
   }
   ctx.lineCap = 'round';
-  for (let n = 0; n < 2600; n++) {
+  for (let n = 0; n < 5200; n++) {
     const x = (random() - 0.5) * 0.15, y = -0.105 + 0.085 * random();
     if (random() > jaw(x, y)) continue;
-    ctx.strokeStyle = `rgba(22,15,13,${(0.25 + 0.6 * look.beard).toFixed(3)})`; ctx.lineWidth = 0.0005 * sy * (0.8 + look.beard);
-    const l = 0.0012 + 0.0022 * look.beard;
+    ctx.strokeStyle = `rgba(26,18,16,${((0.06 + 0.2 * look.beard) * (0.5 + random())).toFixed(3)})`; ctx.lineWidth = 0.0006 * sy * (0.8 + look.beard);
+    const l = 0.0012 + 0.002 * look.beard;
     ctx.beginPath(); ctx.moveTo(px(x), py(y)); ctx.lineTo(px(x + (random() - 0.5) * 0.0014), py(y - l)); ctx.stroke();
   }
   // Lips.

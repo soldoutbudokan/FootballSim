@@ -138,6 +138,28 @@ export class SkinnedGeometryBuilder {
     for (let i = 0; i < count; i += 3) target.push(at(i), at(mirrored ? i + 2 : i + 1), at(mirrored ? i + 1 : i + 2));
     range[detail ? 'detail' : 'base'][1] = target.length;
     this.vertexCount += pos.count;
+    return [base, this.vertexCount];
+  }
+
+  // Two parts added earlier (the ranges `add` returned) are one piece of
+  // cloth where they meet: the closer a vertex of one lies to the other, the
+  // more its normal leans to the other's, half way where they touch. Without
+  // it the light breaks along the line where a sleeve runs into the chest.
+  knit(a, b, radius) {
+    const p = this.position, n = this.normal, next = [];
+    for (const [from, to] of [[a, b], [b, a]]) for (let i = from[0]; i < from[1]; i++) {
+      let near = radius * radius, at = -1;
+      for (let j = to[0]; j < to[1]; j++) {
+        const dx = p[3 * i] - p[3 * j], d = dx * dx + (p[3 * i + 1] - p[3 * j + 1]) ** 2 + (p[3 * i + 2] - p[3 * j + 2]) ** 2;
+        // Only faces that look the same way: not the far side of the arm.
+        if (d < near && n[3 * i] * n[3 * j] + n[3 * i + 1] * n[3 * j + 1] + n[3 * i + 2] * n[3 * j + 2] > -0.2) { near = d; at = j; }
+      }
+      if (at < 0) continue;
+      const t = 1 - Math.sqrt(near) / radius, w = t * t * (3 - 2 * t);
+      const x = n[3 * i] + w * n[3 * at], y = n[3 * i + 1] + w * n[3 * at + 1], z = n[3 * i + 2] + w * n[3 * at + 2], l = Math.hypot(x, y, z) || 1;
+      next.push(i, x / l, y / l, z / l);
+    }
+    for (let k = 0; k < next.length; k += 4) { n[3 * next[k]] = next[k + 1]; n[3 * next[k] + 1] = next[k + 2]; n[3 * next[k] + 2] = next[k + 3]; }
   }
 
   build() {

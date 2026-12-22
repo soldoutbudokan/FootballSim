@@ -371,7 +371,7 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // The jersey over the shoulder pads: a wide, squared yoke whose edge shows
     // through the cloth front and back, split down the sternum and the spine.
     chest: loft([
-      { y: -0.06, w: 0.207, d: 0.147, n: 2.05 }, { y: 0.03, w: 0.221, d: 0.156, n: 2.15 },
+      { y: -0.06, w: 0.196, d: 0.1375, n: 2.02 }, { y: 0.0, w: 0.21, d: 0.15, n: 2.08 }, { y: 0.045, w: 0.223, d: 0.157, n: 2.18 },
       { y: 0.11, w: 0.239, d: 0.163, n: 2.35 }, { y: 0.17, w: 0.256, d: 0.168, n: 2.55 },
       { y: 0.23, w: 0.274, d: 0.163, n: 2.7 }, { y: 0.28, w: 0.281, d: 0.153, n: 2.7 },
       { y: 0.312, w: 0.268, d: 0.141, n: 2.6 }, { y: 0.334, w: 0.232, d: 0.127, n: 2.4 },
@@ -697,7 +697,7 @@ export class Rig {
       field = p => { const list = jointed(p); return spread(p, list.pop()[1], list); };
     }
     const hero = this.level === 'Hero';
-    (hero ? this.heroBuilder : this.squad.builders[target + this.level]).add(geometry, {
+    return (hero ? this.heroBuilder : this.squad.builders[target + this.level]).add(geometry, {
       bind, weights: weights ? (p, i) => weights(p, field, i) : field, warp,
       color: _c.set(color), uv, surface, grain, detail, owner: hero ? 0 : this.index,
     });
@@ -788,11 +788,15 @@ export class Rig {
     // The lower jersey takes the bottom row of the torso panel (its side
     // panels and the folds at the belt) all the way down.
     const hem = region('torso', { flipU: true });
-    body('abdomen', geometry.abdomen, { scale: belly, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.05 * torso, 0.31, 0.55), uv: (u, v) => { const at = hem(u, 0.03); return [at[0], at[1], ...bellyUV(1 - u, v)]; }, blend: [['pelvis', 0.06], ['chest', 0.1]], warp: bellyFit, ...dress('shirt') });
+    const waist = body('abdomen', geometry.abdomen, { scale: belly, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.05 * torso, 0.31, 0.55), uv: (u, v) => { const at = hem(u, 0.03); return [at[0], at[1], ...bellyUV(1 - u, v)]; }, blend: [['pelvis', 0.06], ['chest', 0.1]], warp: bellyFit, ...dress('shirt') });
     // The top of the yoke, out toward each shoulder, lifts with the collarbone.
     const chestY = _t.setFromMatrixPosition(this.chest.matrixWorld).y, span = d.shoulder[0];
     const yoke = (p, waist) => give(waist(p), p.x > 0 ? 'clav0' : 'clav1', 0.85 * smoothstep(0.4 * span, 0.9 * span, Math.abs(p.x)) * smoothstep(0.15 * k, 0.25 * k, p.y - chestY));
-    body('chest', geometry.chest, { scale: [torso, k, depth], surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.36 * torso, 0.432, 0.55), uv: region('torso'), blend: [['abdomen', 0.1]], weights: yoke, warp: chestFit, ...dress('shirt') });
+    const jersey = body('chest', geometry.chest, { scale: [torso, k, depth], surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 1.36 * torso, 0.432, 0.55), uv: region('torso'), blend: [['abdomen', 0.1]], weights: yoke, warp: chestFit, ...dress('shirt') });
+    // The two pieces of the jersey, and at each shoulder and elbow the piece
+    // above and the one below, are lit as one surface.
+    const knit = (a, b, radius) => (this.heroBuilder || this.squad.builders['body' + this.level]).knit(a, b, radius);
+    knit(jersey, waist, 0.06);
     body('chest', geometry.collar, { scale: [torso ** 0.6, k, depth ** 0.6], surface: SURFACE.collar, grain: grain(GRAIN.rib, 0.66, 0.04, 0.8), uv: trim, detail: true, ...dress('shirt') });
     // The neck is modelled from the chest joint up; it rides the neck bone.
     body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [torso ** 0.6, k, depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
@@ -857,7 +861,7 @@ export class Rig {
       body(shin, geometry.sock, { scale: legScale, surface: SURFACE.sock, grain: grain(GRAIN.rib, 0.34 * limb, 0.45, 0.7), uv: region('sock', { shared: true, flipV: true }), blend: [knee(thigh), [foot, 0.05]], warp: ankleFit, ...dress('trousers') });
       // The shoe bends at the ball of the foot.
       const ball = { bone: 'toe' + i, radius: 0.026 * k, dir: FORWARD };
-      body(foot, geometry.cleat, { scale: shoe, color: look.cleat, surface: SURFACE.cleat, grain: [GRAIN.leather, 12, 8, 0.25], uv: plain, blend: [[shin, 0.04], ball] });
+      body(foot, geometry.cleat, { scale: shoe, color: look.cleat, surface: SURFACE.cleat, grain: [GRAIN.leather, 12, 8, 0.25], uv: staff ? plain : region('shoe', { shared: true }), blend: [[shin, 0.04], ball] });
       if (!staff) body(foot, geometry.studs, { scale: shoe, color: '#101114', surface: SURFACE.sole, uv: plain, blend: [ball], detail: true });
 
       // Shoulder to elbow, everything around the arm takes its weights from
@@ -868,13 +872,15 @@ export class Rig {
       const arm = { from: upper, to: fore, bones: [['pad' + i, 0.09], ['swing' + i, 0.3], ['upMid' + i, 0.6], [upper, 0.95]] };
       const fit = 1.05 * arms / cap;
       const sleeveFit = fit > 1 ? v => { const w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)); v.x *= w; v.z *= w; } : null;
-      body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.5 : 0.3), blend: [elbow(fore)], chain: arm });
-      body(upper, geometry.sleeve, { scale: capScale, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 0.62 * limb ** 0.7, 0.29, 0.55), uv: region(i === 0 ? 'sleeveL' : 'sleeveR', { flipU: i === 0, flipV: true }), chain: arm, warp: sleeveFit, ...dress('shirt') });
+      const above = body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.5 : 0.3), blend: [elbow(fore)], chain: arm });
+      const sleeve = body(upper, geometry.sleeve, { scale: capScale, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 0.62 * limb ** 0.7, 0.29, 0.55), uv: region(i === 0 ? 'sleeveL' : 'sleeveR', { flipU: i === 0, flipV: true }), chain: arm, warp: sleeveFit, ...dress('shirt') });
+      if (!staff) knit(jersey, sleeve, 0.055);
       // Elbow to wrist the forearm turns over with the hand, a little at the
       // elbow and all the way at the wrist; tape and gloves follow the same
       // weights as the arm they wrap.
       const turn = { from: fore, to: hand, bones: [[fore, 0.2], ['foreMid' + i, 0.6], ['foreTwist' + i, 1]] };
-      body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * arms, 0.4, look.armSleeve ? 0.5 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
+      const below = body(fore, geometry.forearm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.33 * arms, 0.4, look.armSleeve ? 0.5 : 0.3), blend: [elbow(upper), [hand, 0.03]], chain: turn, warp: wristFit });
+      knit(above, below, 0.045);
       if (look.band && !look.armSleeve) body(upper, geometry.band, { scale: armScale, ...paint(look.band), surface: SURFACE.tape, grain: grain(GRAIN.rib, 0.46, 0.03, 0.7), chain: arm, detail: true });
       if (look.tape) body(fore, geometry.tape, { scale: armScale, color: '#ebe9e2', surface: SURFACE.tape, grain: grain(GRAIN.weave, 0.22, 0.09), uv: plain, blend: [[hand, 0.03]], chain: turn, warp: wristFit, detail: true });
       const gloveScale = [s * gs[0], gs[1], gs[2]], glove = { scale: gloveScale, ...paint(look.glove), surface: SURFACE.glove, grain: [GRAIN.leather, 4, 5, 0.22] };
