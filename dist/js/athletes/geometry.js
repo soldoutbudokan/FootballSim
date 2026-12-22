@@ -539,7 +539,7 @@ export function chinStrap() {
   }
   // The jaw pads: they fill the shell either side of the cheeks.
   for (const s of [-1, 1]) {
-    const pad = tint(ellipsoid(s * 0.0785, -0.05, 0.056, 0.018, 0.05, 0.043, 12, 10), '#a9adb1'), n = pad.attributes.position.count, own = new Float32Array(n);
+    const pad = tint(ellipsoid(s * 0.0765, -0.05, 0.056, 0.02, 0.05, 0.043, 12, 10), '#4d5257'), n = pad.attributes.position.count, own = new Float32Array(n);
     for (let i = 0; i < n; i++) own[i] = 0.3 + 0.45 * smoothstep(0.02, 0.098, pad.attributes.position.getZ(i));
     pad.setAttribute('occlusion', new THREE.BufferAttribute(own, 1));
     parts.push(pad);

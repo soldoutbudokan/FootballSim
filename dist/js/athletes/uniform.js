@@ -709,7 +709,7 @@ export const SURFACE = {
   cloth: [0.76, 0, 0.2], pants: [0.7, 0, 0.17], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.5, 0, 0.1],
   eye: [0.12, 0, 0], sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
   collar: [0.85, 0, 0.2], cap: [0.9, 0, 0.1],
-  shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.5, 0, 0], visor: [0.05, 0.85, 0],
+  shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.62, 0, 0], visor: [0.05, 0.85, 0],
 };
 
 // The squad's materials: one for every body (vertex colours carry the skin,

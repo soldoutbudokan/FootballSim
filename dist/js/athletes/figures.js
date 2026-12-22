@@ -107,6 +107,37 @@ function evenly(geometry, value = 1) {
   return geometry;
 }
 
+// What of the full set a near figure takes: what is bare on him.
+const bare = full => Object.fromEntries(Object.entries(full).filter(([name]) => /^(face|eyes|lids|faceDetails|glove|digit\d)$/.test(name)));
+
+// The club's two chevrons on the left breast of the shirt: laid on whatever
+// cloth of `shirt` (triangles: position, normal, colour) lies there. `chest`
+// is the chest's frame, `into` its inverse.
+function chestMark(shirt, chest, into) {
+  const tris = [], a = new THREE.Vector3(), out = [];
+  for (let i = 0; i < shirt.length; i += 27) {
+    const t = [0, 9, 18].map(o => a.fromArray(shirt, i + o).applyMatrix4(into).toArray());
+    if (t.every(p => p[2] > 0 && Math.abs(p[0] - 0.09) < 0.14 && Math.abs(p[1] - 0.17) < 0.14)) tris.push(t);
+  }
+  const lay = (x, y) => {
+    let z = 0;
+    for (const [p, q, r] of tris) {
+      const d = (q[1] - r[1]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[1] - r[1]);
+      if (Math.abs(d) < 1e-9) continue;
+      const u = ((q[1] - r[1]) * (x - r[0]) + (r[0] - q[0]) * (y - r[1])) / d, v = ((r[1] - p[1]) * (x - r[0]) + (p[0] - r[0]) * (y - r[1])) / d;
+      if (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001) z = Math.max(z, u * p[2] + v * q[2] + (1 - u - v) * r[2]);
+    }
+    return z;
+  };
+  const normal = new THREE.Vector3(0.1, 0.12, 1).transformDirection(chest);
+  for (const low of [0, 0.019]) for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const at = (t, top) => { const x = 0.088 + s * 0.026 * t, y = 0.158 + low + 0.021 * (1 - t) + (top ? 0.0115 : 0); return a.set(x, y, lay(x, y) + 0.0022).applyMatrix4(chest).toArray(); };
+    const A = at(k / 3, 0), B = at((k + 1) / 3, 0), C = at((k + 1) / 3, 1), D = at(k / 3, 1);
+    for (const p of s > 0 ? [A, B, C, A, C, D] : [A, C, B, A, D, C]) out.push(...p, ...normal.toArray(), 1.6, 2.4, 5);
+  }
+  return out;
+}
+
 const baked = new Map();
 
 // One person in `pose` (a FIGURE_POSES name), standing at the origin and
@@ -116,7 +147,7 @@ const baked = new Map();
 // are his eyes, his belt and a coach's headset; `sheet` the play sheet he reads.
 // `proxy` (not enumerable) is his shadow caster (see proxyGeometry). `far`:
 // for people no camera comes near, the reduced face without its eyes and
-// mouth and a coarser cap, about 2,800 triangles instead of 4,600. Baked
+// mouth and a coarser cap, about 2,800 triangles instead of 6,800. Baked
 // once per pose and shared.
 export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   const key = pose + (far ? ':far' : '');
@@ -125,7 +156,7 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
   const squad = new Squad(new THREE.Scene(), 1, materials, { lod: false });
   // The reduced body with the full face: a bare head is looked at.
   const low = createGeometries({ low: true }), full = far ? {} : createGeometries();
-  const rig = new Rig(squad, { id: 'staff-' + pose, role: 'staff', team: 'offense', number: 0, look: STAFF_LOOK }, 0, far ? low : { ...low, face: full.face, eyes: full.eyes, lids: full.lids, faceDetails: full.faceDetails }, { offset: [0, 0], scale: [1, 1], white: [0.5, 0.5] });
+  const rig = new Rig(squad, { id: 'staff-' + pose, role: 'staff', team: 'offense', number: 0, look: STAFF_LOOK }, 0, far ? low : { ...low, ...bare(full) }, { offset: [0, 0], scale: [1, 1], white: [0.5, 0.5] });
   squad.finish();
 
   const p = new Pose(), d = rig.dims;
@@ -168,6 +199,7 @@ export function bakeFigure(pose = 'atEase', { far = false } = {}) {
     // A far face is a smooth one: its eyes and mouth would be a pixel.
     if (far && (kind === 'dark' || kind === 'white') && _c.y > neck) list.length -= 27;
   }
+  if (!far) kinds.dark.push(...chestMark(kinds.shirt, rig.chest.matrixWorld, chest));
   const out = {};
   for (const [kind, positions] of Object.entries(kinds)) {
     if (!positions.length) { out[kind] = null; continue; }

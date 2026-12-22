@@ -7,6 +7,10 @@ import { faceRelief, FACE } from '../../dist/js/athletes/face.js';
 import { encodePng } from './png.mjs';
 
 const MM = 914.4, mm = 1 / MM;
+// The jersey's girth y yards above the waist joint. The torso and the lower
+// jersey overlap on the body: with a girth each, the same fold would be steeper
+// in one than in the other, and the join would show as a line.
+const girth = y => { const t = Math.min(1, Math.max(0, (y - 0.15) / 0.3)); return 1.08 + 0.3 * t * t * (3 - 2 * t); };
 
 // `cloth`: a height in mm at (u, v) for each sheet. `jersey`: the stretch of
 // the body its sheet covers, y0..y1 in yards.
@@ -29,9 +33,10 @@ export async function bakeFoldMap(cloth, jersey, file = 'dist/art/folds.png') {
     const at = (i, j) => field[Math.min(h + 1, Math.max(0, j)) * stride + (wrap ? ((i - 1) % w + w) % w + 1 : Math.min(w + 1, Math.max(0, i)))];
     // How far a point lies below its surroundings, 12 and 24 mm out.
     const rings = [12, 24].map(r => { const a = Math.max(1, Math.round(r * mm / stepX)), b = Math.max(1, Math.round(r * mm / stepY)), p = Math.max(1, Math.round(a * 0.7)), q = Math.max(1, Math.round(b * 0.7)); return [[a, 0], [-a, 0], [0, b], [0, -b], [p, q], [-p, q], [p, -q], [-p, -q]]; });
+    const across = j => (name === 'torso' ? girth(0.18 + (j - 0.5) / h * sy) : name === 'belly' ? girth(-0.04 + (j - 0.5) / h * sy) : sx) / w;
     for (let j = 1; j <= h; j++) for (let i = 1; i <= w; i++) {
       const c = j * stride + i, here = field[c];
-      const nx = -(field[c + 1] - field[c - 1]) / (2 * stepX), ny = -(field[c + stride] - field[c - stride]) / (2 * stepY), len = Math.hypot(nx, ny, 1);
+      const nx = -(field[c + 1] - field[c - 1]) / (2 * across(j)), ny = -(field[c + stride] - field[c - stride]) / (2 * stepY), len = Math.hypot(nx, ny, 1);
       let sunk = 0;
       for (const ring of rings) for (const [a, b] of ring) sunk += Math.max(0, at(i + a, j + b) - here) / 16;
       const o = ((y0 + j - 1) * W + x0 + i - 1) * 3;

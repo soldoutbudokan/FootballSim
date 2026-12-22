@@ -362,16 +362,19 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // it, with soft folds where it bunches at the waist. It ends inside the
     // chest piece, so the numbers' lower edge is the chest's own.
     abdomen: loft([
-      { y: -0.04, w: 0.156, d: 0.104 }, { y: 0.024, w: 0.174, d: 0.12 }, { y: 0.05, w: 0.2, d: 0.142 }, { y: 0.085, w: 0.21, d: 0.151 },
-      { y: 0.14, w: 0.208, d: 0.149 }, { y: 0.19, w: 0.192, d: 0.134 }, { y: 0.27, w: 0.172, d: 0.114 },
+      { y: -0.04, w: 0.156, d: 0.104 }, { y: 0.024, w: 0.174, d: 0.12 }, { y: 0.05, w: 0.2, d: 0.142 }, { y: 0.09, w: 0.21, d: 0.151 },
+      { y: 0.165, w: 0.2005, d: 0.1425 }, { y: 0.27, w: 0.172, d: 0.114 },
     ], {
-      ...L(28, 2, 20), capTop: false, capBottom: false, ao: AO.abdomen,
+      // (As many sides as the chest: where the two cross they cross evenly.)
+      ...L(30, 2, 24), capTop: false, capBottom: false, ao: AO.abdomen,
       sculpt: (y, t) => (0.0045 * Math.sin(t * 5 + y * 30 + 1.3) + 0.003 * Math.sin(t * 3 - y * 55)) * smoothstep(0.0, 0.05, y) * (1 - smoothstep(0.09, 0.2, y)),
     }),
     // The jersey over the shoulder pads: a wide, squared yoke whose edge shows
     // through the cloth front and back, split down the sternum and the spine.
+    // Its hem goes in under the piece below: overhanging it, the edge would show
+    // as a line ruled round the body.
     chest: loft([
-      { y: -0.06, w: 0.196, d: 0.1375, n: 2.02 }, { y: 0.0, w: 0.21, d: 0.15, n: 2.08 }, { y: 0.045, w: 0.223, d: 0.157, n: 2.18 },
+      { y: -0.06, w: 0.18, d: 0.123, n: 2.02 }, { y: -0.036, w: 0.1975, d: 0.139, n: 2.04 }, { y: 0.045, w: 0.223, d: 0.157, n: 2.18 },
       { y: 0.11, w: 0.239, d: 0.163, n: 2.35 }, { y: 0.17, w: 0.256, d: 0.168, n: 2.55 },
       { y: 0.23, w: 0.274, d: 0.163, n: 2.7 }, { y: 0.28, w: 0.281, d: 0.153, n: 2.7 },
       { y: 0.312, w: 0.268, d: 0.141, n: 2.6 }, { y: 0.334, w: 0.232, d: 0.127, n: 2.4 },
@@ -799,8 +802,13 @@ export class Rig {
     const bellyFit = v => {
       v.z += (paunch * front(v.z) * bump(-0.16, 0.32, v.y) + 0.012 * smoothstep(0.03, -0.07, v.z) * bump(-0.06, 0.26, v.y)) / belly[2];
     };
-    // No pads under a shirt: narrower across the top, the chest flatter.
-    const lean = v => { if (look.cap) { const up = smoothstep(0.02, 0.2, v.y); v.x *= 1 - 0.1 * up; v.z *= 1 - 0.16 * up; } };
+    // No pads under a shirt: narrower across the top, the chest flatter, and
+    // the shoulders fall away from the neck.
+    const lean = v => {
+      if (!staff) return;
+      const up = smoothstep(0.02, 0.2, v.y), out = smoothstep(0.1, 0.27, Math.abs(v.x));
+      v.x *= 1 - 0.1 * up; v.z *= 1 - (0.16 + 0.12 * out) * up; v.y -= 0.03 * out * smoothstep(0.2, 0.32, v.y);
+    };
     const chestFit = v => {
       const low = 1 - smoothstep(-0.06, 0.1, v.y);
       v.x *= lerp(1, d.belly ** 0.2, low); v.z *= lerp(1, d.belly ** 0.5, low);
@@ -901,10 +909,13 @@ export class Rig {
       // keeps clear of the biceps of the biggest builds.
       const arm = { from: upper, to: fore, bones: [['pad' + i, 0.09], ['swing' + i, 0.3], ['upMid' + i, 0.6], [upper, 0.95]] };
       const fit = 1.05 * arms / cap;
-      const sleeveFit = fit > 1 ? v => { const w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)); v.x *= w; v.z *= w; } : null;
-      const above = body(upper, geometry.upperArm, { scale: armScale, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.35 : 0.3), blend: [elbow(fore)], chain: arm });
+      // Without a pad in it the top of a sleeve is the round of the shoulder.
+      const round = v => { const up = smoothstep(-0.09, 0.06, v.y), w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)) * (1 - 0.2 * up); v.x *= w; v.z *= w; v.y -= 0.016 * up; };
+      const sleeveFit = staff ? round : fit > 1 ? v => { const w = lerp(1, fit, smoothstep(-0.05, -0.15, v.y)); v.x *= w; v.z *= w; } : null;
+      const shrug = staff ? v => { const up = smoothstep(-0.13, -0.03, v.y); v.x *= 1 - 0.3 * up; v.z *= 1 - 0.3 * up; v.y -= 0.04 * up; } : null;
+      const above = body(upper, geometry.upperArm, { scale: armScale, warp: shrug, ...paint(armColor), surface: armSurface, grain: grain(armGrain, 0.44 * arms, 0.45, look.armSleeve ? 0.35 : 0.3), blend: [elbow(fore)], chain: arm });
       const sleeve = body(upper, geometry.sleeve, { scale: capScale, surface: SURFACE.cloth, grain: grain(GRAIN.mesh, 0.62 * limb ** 0.7, 0.29, 0.55), uv: region(i === 0 ? 'sleeveL' : 'sleeveR', { flipU: i === 0, flipV: true }), chain: arm, warp: sleeveFit, ...dress('shirt') });
-      if (!staff) knit(jersey, sleeve, 0.055);
+      knit(jersey, sleeve, 0.055);
       // Elbow to wrist the forearm turns over with the hand, a little at the
       // elbow and all the way at the wrist; tape and gloves follow the same
       // weights as the arm they wrap.
