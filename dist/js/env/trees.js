@@ -120,7 +120,8 @@ varying vec2 vTreeUv;
 varying vec4 vTreeTint;     // and how shut in
 varying vec3 vTreeSuns;     // the share of each baked sun
 varying vec4 vTreeGlow;     // the same for the light off the field, and its strength
-varying vec4 vTreeAt;       // crown radius along the way to the sun; height above the foot; the sun behind it
+varying vec4 vTreeAt;
+varying float vTreeSide;       // crown radius along the way to the sun; height above the foot; the sun behind it
 // How much each baked sun (0, 120 and -120 degrees round from the camera's
 // back) stands in for one whose level direction is l.
 vec3 treeLobes(vec2 l, vec2 front, vec2 right) {
@@ -147,7 +148,8 @@ const VERTEX = /* glsl */`
   vec2 treeToField = clamp(treeFoot.xz, treeSpillArea.xy, treeSpillArea.zw) - treeFoot.xz;
   float treeOff = length(treeToField);
   vTreeGlow = vec4(treeLobes(treeToField / max(treeOff, 1e-3), treeFront, treeRight), 1.0 / (1.0 + treeOff * treeOff / 900.0));
-  vTreeAt = vec4(treeSize.w, position.y, max(0.0, -dot(treeSunward, treeFront)), 0.0);
+  vTreeAt = vec4(treeSize.w, position.y, max(0.0, -dot(treeSunward, treeFront)), dot(treeRight, treeSunward));
+  vTreeSide = position.x * abs(treeSize.x);
 `;
 
 const FRAGMENT_PARS = /* glsl */`
@@ -162,6 +164,7 @@ varying vec4 vTreeTint;
 varying vec3 vTreeSuns;
 varying vec4 vTreeGlow;
 varying vec4 vTreeAt;
+varying float vTreeSide;
 `;
 
 const LIT = /* glsl */`
@@ -170,8 +173,11 @@ const LIT = /* glsl */`
   vec3 treeLit = texture2D(treeLight, vTreeUv).rgb * 1.2;
   vec3 treeAt = cameraPosition - vViewPosition * mat3(viewMatrix);
   // In the shade of its neighbours, but not of itself (that is painted).
-  // Looked up toward the sun, clear of its own crown; leaves let some by.
-  float treeShade = 0.16 + 0.84 * bowlShade(treeAt + treeSun * vTreeAt.x);
+  // Looked up from where the way to the sun leaves the round of its own
+  // crown (short of that its own cards would draw a straight edge through
+  // it); leaves let some by.
+  float treeOut = sqrt(max(vTreeAt.x * vTreeAt.x - vTreeSide * vTreeSide * (1.0 - vTreeAt.w * vTreeAt.w), 0.0)) - vTreeSide * vTreeAt.w;
+  float treeShade = 0.16 + 0.84 * bowlShade(treeAt + treeSun * (treeOut / max(length(treeSun.xz), 0.15)));
   // Deep in the woods little light reaches the foot of a tree.
   float treeOpen = mix(1.0, smoothstep(-0.15, 0.8, vTreeAt.y), vTreeTint.w);
   float treeLeaf = treeForm_.b, treeBare = treeForm_.r * 1.2;
@@ -219,7 +225,7 @@ export function buildTrees(parent, { manager, centre, ground, onLoad = () => {} 
     const x = site.x, z = sceneZ(site.z), y = site.y ?? -0.05;
     foot.set([x, y, z, random() * 6.28], i * 4);
     const deep = kind.height > 9.5 ? (site.far ? 0.75 : 0.85) : 0.25;
-    size.set([wide / 2 * (random() < 0.5 ? -1 : 1), tall, deep, wide * 0.42], i * 4);
+    size.set([wide / 2 * (random() < 0.5 ? -1 : 1), tall, deep, wide * 0.53], i * 4);
     cell.set([kind.x / ATLAS.width, kind.y / ATLAS.height, kind.w / ATLAS.width, kind.h / ATLAS.height], i * 4);
     // No two of a kind are quite the same green, and some stands are lighter.
     const warm = random() - 0.5, stand = 0.5 + 0.5 * Math.sin(x * 0.045 + 1.3) * Math.sin(z * 0.038);
@@ -265,7 +271,7 @@ export function buildTrees(parent, { manager, centre, ground, onLoad = () => {} 
       ['#include <lights_fragment_end>', ''],
     ]);
   };
-  material.customProgramCacheKey = () => 'trees-v6';
+  material.customProgramCacheKey = () => 'trees-v7';
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'trees';
   mesh.matrixAutoUpdate = false;

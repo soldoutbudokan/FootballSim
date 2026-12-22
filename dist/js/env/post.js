@@ -343,6 +343,7 @@ uniform float reach;
 uniform vec3 airSun;       // the sun's colour times how strongly the haze scatters it
 uniform vec3 airRight;     // two axes across the sun's rays
 uniform vec3 airUp;
+uniform vec4 airClearing;  // the open ground (scene x0, z0, x1, z1); the woods round it are shaded
 uniform float time;
 #if AIR_LAMPS > 0
 uniform vec4 airLampAt[AIR_LAMPS];    // xyz the bank, w the cosine at its cone's edge
@@ -371,7 +372,9 @@ void main() {
     vec3 p = from + ray * (pace * (float(i) + start));
     float haze = exp(-max(p.y, 0.0) * 0.022) * step(0.0, p.y);
     if (airSun.r > 0.0) {
-      float lit = bowlShade(p);
+      vec2 woods = max(airClearing.xy - p.xz, p.xz - airClearing.zw);
+      float canopy = smoothstep(0.0, 14.0, max(woods.x, woods.y)) * (1.0 - smoothstep(9.0, 20.0, p.y));
+      float lit = bowlShade(p) * (1.0 - 0.92 * canopy);
       if (lit > 0.0) {
         vec2 across = vec2(dot(p, airRight), dot(p, airUp));
         float sheaf = airNoise(vec2(across.x * 0.075, across.y * 0.02 + time * 0.02)) * 0.7 + airNoise(across * vec2(0.21, 0.03) + 7.3) * 0.3;
@@ -867,7 +870,7 @@ export class PostPipeline {
       tFar: { value: null }, texel: { value: new THREE.Vector2() }, maxBlur: { value: 5 },
     }, { DOF_LOD_BIAS: '0.5' });
     this.airMaterial = material(AIR_FRAGMENT, {
-      ...depth(), ...BOWL, cameraWorld: { value: new THREE.Matrix4() }, reach: { value: 150 }, time: { value: 0 },
+      ...depth(), ...BOWL, cameraWorld: { value: new THREE.Matrix4() }, reach: { value: 150 }, time: { value: 0 }, airClearing: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
       airSun: { value: new THREE.Color(0, 0, 0) }, airRight: { value: new THREE.Vector3(1, 0, 0) }, airUp: { value: new THREE.Vector3(0, 1, 0) },
       airLampAt: { value: [] }, airLampTo: { value: [] }, airLamp: { value: new THREE.Color(0, 0, 0) },
     }, { AIR_STEPS: 12, AIR_LAMPS: 0 });
@@ -1055,6 +1058,7 @@ export class PostPipeline {
       u.airRight.value.crossVectors(UP, air.direction).normalize();
       u.airUp.value.crossVectors(air.direction, u.airRight.value);
     }
+    u.airClearing.value.set(...(air.clearing ?? [-1e4, -1e4, 1e4, 1e4]));
     u.airLamp.value.copy(air.lamp || BLACK);
     u.airLampAt.value = lamps.map(l => new THREE.Vector4(l.position.x, l.position.y, l.position.z, Math.cos(l.angle)));
     u.airLampTo.value = lamps.map(l => l.direction.clone());

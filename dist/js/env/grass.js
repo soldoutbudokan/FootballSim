@@ -118,6 +118,7 @@ uniform vec3 tuftColor;
 uniform vec3 tuftPaint;
 uniform vec3 tuftSpecTint;
 uniform vec3 tuftRaked;
+uniform vec2 tuftLight;
 uniform float tuftStripe;
 varying float vTuftShade;
 varying float vTuftHeight;
@@ -226,6 +227,7 @@ export class GrassTufts {
       tuftPaint: turfUniforms.turfPaint,
       tuftSpecTint: turfUniforms.turfSpecTint,
       tuftRaked: turfUniforms.turfRaked,
+      tuftLight: turfUniforms.turfLight,
       tuftNumbers: turfUniforms.turfNumbers,
       tuftArt: turfUniforms.turfArt,
     };
@@ -254,6 +256,8 @@ export class GrassTufts {
         vec3 tuftSheenTint = mix(tuftSpecTint, vec3(1.0), tuftCoat);
         reflectedLight.directSpecular *= tuftSheenTint;
         reflectedLight.indirectSpecular *= tuftSheenTint;
+        reflectedLight.directDiffuse *= tuftLight.x;
+        reflectedLight.indirectDiffuse *= tuftLight.y;
         #include <aomap_fragment>`);
       shader.fragmentShader = PAINT_COVER + FRAGMENT_PARS + replaceOnce(sheen,
         '#include <map_fragment>',
@@ -278,7 +282,7 @@ export class GrassTufts {
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v9';
+    material.customProgramCacheKey = () => 'grass-tufts-v10';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

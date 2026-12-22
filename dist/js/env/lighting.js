@@ -1,6 +1,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { HDRLoader } from '../../vendor/HDRLoader.js';
 import { setBowlSun } from './bowl.js';
+import { sceneZ } from './common.js';
+import { LAYOUT } from './facility.js';
 
 // Lighting presets. Sun azimuth is a compass bearing (0 = north = downfield,
 // 90 = east = the second field). Colours are sRGB hex. Intensities are in
@@ -151,6 +153,11 @@ const STADIUM_LIGHT = {
 };
 export const STADIUM_PRESETS = Object.fromEntries(Object.entries(PRESETS).map(([id, p]) => [id, { ...p, ...STADIUM_LIGHT[id] }]));
 
+// The facility's open ground in scene coordinates (x0, z0, x1, z1): the tree
+// belts of env/trees.js stand round it.
+const F = LAYOUT.fence;
+const CLEARING = [F.west - 13, sceneZ(F.north + 10), F.east + 15, sceneZ(-54)];
+
 export function presetFor(mode, venue = 'facility') {
   const presets = venue === 'stadium' ? STADIUM_PRESETS : PRESETS;
   return presets[mode] || presets.day;
@@ -282,6 +289,7 @@ export class Lighting {
     return {
       sun: a.sun ? this.sun.color.clone().multiplyScalar(p.sun.intensity * a.sun) : null,
       direction: this.sunDirection,
+      clearing: this.venue === 'facility' ? CLEARING : null,
       lamp: a.lamp && p.poles > 0 ? new THREE.Color('#e2ebff').multiplyScalar(a.lamp) : null,
       lamps: a.lamp && p.poles > 0 ? this.spots.map(s => ({
         position: s.position, direction: s.target.position.clone().sub(s.position).normalize(), angle: s.angle * 0.72,

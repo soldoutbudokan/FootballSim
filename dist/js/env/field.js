@@ -154,6 +154,7 @@ uniform float turfTilt;
 uniform float turfBlades;    // 1 where blades stand on it (env/grass.js)
 uniform vec3 turfRaked;      // toward a low sun, by how much the blades stand up to it
 uniform vec3 turfSpecTint;
+uniform vec2 turfLight;      // how much of the sun's light and of the sky's the canopy returns
 #ifdef TURF_STADIUM
 uniform sampler2D turfArt;
 #endif
@@ -416,6 +417,7 @@ export function createTurfMaterial(textures) {
     turfStripe: { value: 0.24 },
     turfSpecTint: { value: new THREE.Color(1, 1, 1) },
     turfTilt: { value: 0.065 },
+    turfLight: { value: new THREE.Vector2(1, 1) },
     turfRaked: { value: new THREE.Vector3() },
     turfBlades: { value: 0 },
     turfSheen: { value: 0.74 },
@@ -445,6 +447,10 @@ export function createTurfMaterial(textures) {
       vec3 turfSheenTint = mix(turfSpecTint, vec3(1.0), turfCoat) * (1.0 - 0.75 * turfUnder);
       reflectedLight.directSpecular *= turfSheenTint;
       reflectedLight.indirectSpecular *= turfSheenTint;
+      // Blades hide much of the sky from each other, but not the sun from the
+      // tips: shadows on a lawn are deeper than on a floor.
+      reflectedLight.directDiffuse *= turfLight.x;
+      reflectedLight.indirectDiffuse *= turfLight.y;
       #include <aomap_fragment>`);
     fragment = replaceOnce(fragment, '#include <normal_fragment_maps>', /* glsl */`
       vec3 mapN = texture2D(turfNormal, wp / 2.19).xyz * 2.0 - 1.0;
@@ -460,7 +466,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v10-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v11-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 
@@ -474,7 +480,8 @@ export function createTurfMaterial(textures) {
 // green. The facility's photographed sky has a green ground, so its grass was
 // already natural and changes less. The tufts take the same colour and bands.
 // `raked`: a lawn is upright blades, which catch a low sun that a flat floor
-// would hardly feel: how far its shading leans toward the sun.
+// would hardly feel: how far its shading leans toward the sun. `light`: how
+// much of the sun's light and of the sky's it returns.
 const PAINT = '#f2f1ea';
 export const TURF_LOOK = {
   stadium: {
@@ -483,7 +490,7 @@ export const TURF_LOOK = {
     night: { color: '#46602b', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.66 },
   },
   facility: {
-    day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.74 },
+    day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.74, light: [1.28, 0.68] },
     sunset: { color: '#405f2b', specTint: [0.85, 1, 0.65], stripe: 0.24, raked: 0.3 },
     night: { color: '#41562a', specTint: [0.92, 1, 0.7], stripe: 0.3, paint: 0.6 },
   },
@@ -495,6 +502,7 @@ export function setTurfLook(material, venue, mode, sun = null) {
   uniforms.turfColor.value.set(look.color);
   uniforms.turfSpecTint.value.setRGB(...look.specTint);
   uniforms.turfStripe.value = look.stripe;
+  uniforms.turfLight.value.set(...(look.light ?? [1, 1]));
   uniforms.turfRaked.value.set(0, 0, 0);
   if (sun && look.raked) uniforms.turfRaked.value.set(sun.x, 0, sun.z).normalize().multiplyScalar(look.raked);
   uniforms.turfPaint.value.set(PAINT).multiplyScalar(look.paint ?? 1);
