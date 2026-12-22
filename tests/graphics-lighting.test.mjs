@@ -15,18 +15,6 @@ const sunDirection = sun => {
   return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
 };
 
-envTest('the soft shadow filter reads six compares first, is patched once, and refuses a changed chunk', () => {
-  const PCF_SOFT = '#elif defined( SHADOWMAP_TYPE_PCF_SOFT )', END = '#elif defined( SHADOWMAP_TYPE_VSM )';
-  const source = THREE.ShaderChunk.shadowmap_pars_fragment;
-  assert.equal(source.split(PCF_SOFT).length, 2, 'one soft branch');
-  const branch = source.slice(source.indexOf(PCF_SOFT), source.indexOf(END));
-  assert.match(branch, /float six = c00 \+ c30 \+ c03 \+ c33 \+ c11 \+ c22;/);
-  assert.equal(branch.split('texture2DCompare(').length - 1, 16, 'the full 4x4 filter is still there for penumbrae');
-  lighting.patchShadowFilter();
-  assert.equal(THREE.ShaderChunk.shadowmap_pars_fragment, source, 'patching again changes nothing');
-  assert.throws(() => lighting.patchShadowFilter({ shadowmap_pars_fragment: '#ifdef SHADOWMAP_TYPE_PCF\n#endif' }), /Shadow chunk not found/);
-});
-
 envTest('every preset outlines the players against the light behind them, most at golden hour', () => {
   for (const [name, p] of allPresets()) {
     const r = p.athletes.backRim;

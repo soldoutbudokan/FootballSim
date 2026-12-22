@@ -310,7 +310,8 @@ const AO = {
   // Dark under the collar and again up inside the helmet.
   neck: v => (0.4 + 0.5 * v) * (1 - 0.4 * smoothstep(0.7, 1, v)),
   sock: v => 1 - 0.5 * (1 - smoothstep(0.1, 0.22, v)),
-  forearm: v => 0.87 + 0.13 * smoothstep(0, 0.6, v),
+  // As light at the elbow as the arm above it, or the joint shows as a line.
+  forearm: () => 1,
   // Down inside the neck of the pads it is dark.
   collar: v => 1 - 0.8 * smoothstep(0.55, 0.95, v),
 };

@@ -66,9 +66,9 @@ vec3 glassRoom(vec2 g, vec2 s, float aa) {
     // crowd, or a coach's board, white with a few marks.
     vec2 tv = vec2((p.x - 3.2) / 1.15, (p.y - 2.2) / 0.62);
     float yard = 1.0 - smoothstep(0.06, 0.06 + 3.0 * aa, abs(fract(tv.x * 2.0 * (1.0 - 0.3 * tv.y) + id * 7.0) - 0.5));
-    vec3 match = tv.y > 0.45 ? vec3(0.16, 0.17, 0.24) : mix(vec3(0.12, 0.3, 0.08), vec3(0.5, 0.56, 0.48), 0.6 * yard);
-    vec3 board = vec3(0.62, 0.68, 0.76) * (1.0 - 0.5 * step(abs(tv.y - 0.5 * sin(tv.x * 4.0 + id * 9.0)), 0.08) * step(abs(tv.x), 0.7));
-    color = mix(wall * fall, fract(id * 31.0) < 0.65 ? match * 1.5 : board, screen);
+    vec3 match = tv.y > 0.45 ? vec3(0.16, 0.17, 0.24) : mix(vec3(0.1, 0.17, 0.075), vec3(0.42, 0.46, 0.4), 0.6 * yard);
+    vec3 board = vec3(0.46, 0.5, 0.56) * (1.0 - 0.5 * step(abs(tv.y - 0.5 * sin(tv.x * 4.0 + id * 9.0)), 0.08) * step(abs(tv.x), 0.7));
+    color = mix(wall * fall, fract(id * 31.0) < 0.65 ? match * 1.35 : board, screen);
   }
   // Two rows of things on the floor: weights racks below, desks above.
   for (int k = 1; k >= 0; k--) {
@@ -139,7 +139,7 @@ export function curtainWall(sky) {
       ['#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.8));'],
     ]);
   };
-  material.customProgramCacheKey = () => 'curtain-wall-v3';
+  material.customProgramCacheKey = () => 'curtain-wall-v4';
   material.userData.light = light;
   return material;
 }
