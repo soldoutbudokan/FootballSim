@@ -1,4 +1,6 @@
 import * as THREE from '../../vendor/three.module.js';
+import './softenv.js';
+import './softshadow.js';
 import { HDRLoader } from '../../vendor/HDRLoader.js';
 import { setBowlSun } from './bowl.js';
 import { sceneZ } from './common.js';

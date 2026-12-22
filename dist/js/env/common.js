@@ -197,6 +197,37 @@ function unitCylinder(segments, topRatio) {
 const UP = new THREE.Vector3(0, 1, 0);
 const tmp = { v: new THREE.Vector3(), n: new THREE.Vector3(), m: new THREE.Matrix4(), nm: new THREE.Matrix3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), p: new THREE.Vector3() };
 
+// A coarse copy of a shape (position, normal, colour): the vertices that fall
+// in the same cell of space become one at their middle, and the triangles
+// that leaves without an area go.
+export function clustered(geometry, cell) {
+  const a = geometry.attributes, names = [['position', 3], ['normal', 3], ...(a.color ? [['color', 3]] : [])];
+  const seen = new Map(), counts = [], out = Object.fromEntries(names.map(([name]) => [name, []])), to = new Int32Array(a.position.count), index = [];
+  for (let i = 0; i < to.length; i++) {
+    const key = [a.position.getX(i), a.position.getY(i), a.position.getZ(i)].map(v => Math.round(v / cell)).join();
+    let at = seen.get(key);
+    if (at === undefined) {
+      seen.set(key, at = counts.length);
+      counts.push(0);
+      for (const [name, size] of names) for (let k = 0; k < size; k++) out[name].push(0);
+    }
+    to[i] = at;
+    counts[at]++;
+    for (const [name, size] of names) for (let k = 0; k < size; k++) out[name][at * size + k] += a[name].array[i * size + k];
+  }
+  for (const [name, size] of names) if (name !== 'normal') counts.forEach((n, at) => { for (let k = 0; k < size; k++) out[name][at * size + k] /= n; });
+  const corner = i => to[geometry.index ? geometry.index.getX(i) : i], corners = geometry.index ? geometry.index.count : to.length;
+  for (let i = 0; i < corners; i += 3) {
+    const p = corner(i), q = corner(i + 1), r = corner(i + 2);
+    if (p !== q && q !== r && r !== p) index.push(p, q, r);
+  }
+  const coarse = new THREE.BufferGeometry();
+  for (const [name, size] of names) coarse.setAttribute(name, new THREE.Float32BufferAttribute(out[name], size));
+  coarse.setIndex(index);
+  coarse.normalizeNormals();
+  return coarse;
+}
+
 // Merges indexed or non-indexed geometries (position, normal, uv; optional
 // per-part vertex colour, and per-part paint when the parts carry one) after
 // applying each part's matrix.

@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { StaticBatch, canvasTexture, sceneZ } from './common.js';
+import { StaticBatch, canvasTexture, clustered, sceneZ } from './common.js';
 import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
 import { crowdMaterial, SEGMENT } from './crowd.js';
 import { bakeFigure, BENCH_SEAT, FIGURE_BUILDS, FIGURE_POSES } from '../athletes/figures.js';
@@ -391,15 +391,23 @@ function tint(hex) {
 const BENCHES = [0, 1, 2, 3].map(i => sceneZ(43 + i * 11.4));
 const SKINS = ['#c98f66', '#6e452e', '#e2b08d'];
 
+const coarsened = new Map(), EYE = new THREE.Vector3();
 // A standing figure with feet at (x, 0, z), facing (fx, fz): his body goes
-// into site.figures, which casts no shadow, and his stand-in into
-// site.shadows, which casts it for him. `far`: the lighter bake, for people
+// into site.figures, which casts no shadow, a coarse copy of it for when he is
+// small in the picture into site.coarse, and his stand-in into site.shadows,
+// which casts his shadow for him. `far`: the lighter bake, for people
 // no camera comes near.
 function person(site, x, z, fx, fz, shirt, trousers, index, far = false) {
   const parts = bakeFigure(FIGURE_POSES[index % FIGURE_POSES.length], { far });
   const at = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fx, fz)), new THREE.Vector3(...FIGURE_BUILDS[index % FIGURE_BUILDS.length]));
   const colours = { shirt, trousers, cap: shirt, skin: SKINS[index % SKINS.length], shoes: '#1b1c1e', dark: '#221915', white: '#a89f96', sheet: '#e8e6df' };
-  for (const [kind, geometry] of Object.entries(parts)) if (geometry) site.figures.add(paint(), geometry, at, tint(colours[kind] || colours.dark), true);
+  for (const [kind, geometry] of Object.entries(parts)) {
+    if (!geometry) continue;
+    const colour = tint(colours[kind] || colours.dark);
+    site.figures.add(paint(), geometry, at, colour, true);
+    if (!coarsened.has(geometry)) coarsened.set(geometry, clustered(geometry, 0.09));
+    site.coarse?.add(paint(), coarsened.get(geometry), at, colour, true);
+  }
   site.shadows.add(shadowCaster(), parts.proxy, at);
 }
 
@@ -851,11 +859,12 @@ export function buildStadium(lens, manager) {
   }
   frame.build(group, { castShadow: false, receiveShadow: false });
 
-  const site = { kit: new StaticBatch('stadium:sideline'), figures: new StaticBatch('stadium:sideline'), shadows: new StaticBatch('stadium:sideline-shadow') };
+  const site = { kit: new StaticBatch('stadium:sideline'), figures: new StaticBatch('stadium:sideline'), coarse: new StaticBatch('stadium:sideline'), shadows: new StaticBatch('stadium:sideline-shadow') };
   buildSidelines(site);
   buildKit(site);
   site.kit.build(group, { vertexColors: true });
-  site.figures.buildByRegion(group, sidelineRegion, { vertexColors: true, castShadow: false });
+  const people = site.figures.buildByRegion(group, sidelineRegion, { vertexColors: true, castShadow: false });
+  site.coarse.buildByRegion(group, sidelineRegion, { vertexColors: true, castShadow: false }).forEach((mesh, i) => { people[i] = [people[i], mesh]; mesh.visible = false; });
   for (const mesh of site.shadows.build(group)) shadowOnly(mesh);
   const chains = buildChains(group);
   const substitutes = buildSubstitutes(group, BENCHES, { shadowOnly, caster: shadowCaster() });
@@ -940,6 +949,16 @@ export function buildStadium(lens, manager) {
       u.crowdLife.value.z = big ? THREE.MathUtils.smoothstep(cheer, 0.45, 0.8) : 0;
       u.crowdLife.value.w = CALM ? 0 : 1;
       substitutes.update(dt, camera, big && cheer > 0.55);
+      // The staff of a stretch of sideline too small to make out are drawn from
+      // their coarse copies (at the size the substitutes are).
+      if (camera) {
+        const reach = 14 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+        for (const [fine, coarse] of people) {
+          const far = fine.geometry.boundingBox.distanceToPoint(EYE.setFromMatrixPosition(camera.matrixWorld)) > reach;
+          fine.visible = !far;
+          coarse.visible = far;
+        }
+      }
       this.updateWave(state, dt, menu);
       u.crowdTime.value = (u.crowdTime.value + dt) % 3600;
       u.crowdFlash.value = (this.flashes || 0) * (0.25 + 1.5 * cheer);

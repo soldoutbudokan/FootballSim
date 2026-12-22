@@ -27,12 +27,12 @@ import { OFFICIALS, Crew, signalPose } from './athletes/officials.js';
 // Level of detail by size on screen: an athlete less than LOD_PIXELS tall
 // (drawing-buffer pixels, per graphics tier) is drawn from the reduced
 // meshes, and from the full ones again once he is LOD_BAND taller than that.
-// Under about 90 px the two cannot be told apart, so High and Ultra use the
-// reduced level too, for the far side of the field; the broadcast camera's
+// Under about 130 px the two can hardly be told apart (a glove, a cuff), so
+// every tier uses the reduced level for most of the field; the broadcast camera's
 // long lens keeps its players large, and so detailed. A man changing level
 // fades from one to the other over LOD_FADE seconds (a dither, skin.js) instead
 // of popping. FIGURE is a player's height (yards) for the projection.
-export const LOD_PIXELS = { performance: 84, balanced: 64, high: 90, ultra: 120 };
+export const LOD_PIXELS = { performance: 125, balanced: 120, high: 130, ultra: 150 };
 const LENS_CLEAR = 0.9;   // yards from the lens to the middle of a man
 const LOD_BAND = 0.1, LOD_FADE = 0.25, FIGURE = 2.1;
 // Fingers and close-ups go by distance (yards) seen through the game

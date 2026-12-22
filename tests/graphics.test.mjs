@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AdaptiveGraphics,PROFILES,pixelRatio} from '../dist/js/graphics.js';
+import {AdaptiveGraphics,PROFILES,pixelRatio,startingLevel} from '../dist/js/graphics.js';
 import {Simulation} from '../dist/js/sim.js';
 // The camera tests need the vendored renderer, which is not committed
 // (`npm run check` downloads it). On a fresh checkout they are skipped.
@@ -9,10 +9,22 @@ const cameraModule = THREE ? await import('../dist/js/env/camera.js') : null;
 const {CameraDirector, normalizeCameraMode, landingPoint, GAME_RIG, PRESNAP_RIG} = cameraModule || {};
 const cameraTest = (name, fn) => test(name, {skip: THREE ? false : 'vendored three.js not present (run npm run check)'}, fn);
 test('high DPI displays respect physical pixel budgets',()=>{for(const p of PROFILES){const r=pixelRatio(3840,2160,3,p);assert.ok(3840*2160*r*r<=p.pixels+1);assert.ok(r<=p.dpr);}});
-test('sustained overload lowers auto quality; one stall does not',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<180;i++)a.sample(16.67);a.sample(190);assert.equal(a.level,1);for(let i=0;i<210;i++)a.sample(40);assert.equal(a.level,0);});
-test('quality changes wait until a rep boundary',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<200;i++)a.sample(40,true,false);assert.equal(a.level,1);a.sample(40,true,true);assert.equal(a.level,0);});
-test('sustained headroom can raise auto quality',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<1000;i++)a.sample(16.67);assert.equal(a.level,2);});
-test('a tier that did not hold is tried again only after twice as long',()=>{const a=new AdaptiveGraphics(()=>{});const run=(ms,seconds)=>{for(let t=0;t<seconds*1000;t+=ms)a.sample(ms);};run(16.67,15);assert.equal(a.level,2);run(40,7);assert.equal(a.level,1);run(16.67,20);assert.equal(a.level,1,'not after another 12 s of headroom');run(16.67,10);assert.equal(a.level,2);run(40,7);run(16.67,40);assert.equal(a.level,1,'and after a second failure, not for 48 s');});
+// Auto on a device whose frame costs `fixed` ms, and `pixels` ms at Balanced's
+// full resolution: run it for some seconds of play.
+const device=(fixed,pixels,options={})=>{const a=new AdaptiveGraphics(()=>{},'auto',options);const cost=[.45,1,1.4,1.9];a.changes=0;a.apply=()=>a.changes++;a.play=(seconds,safe=true)=>{for(let t=0;t<seconds*1000;){const ms=Math.max(1000/60,(fixed+pixels*a.scale*a.scale)*cost[a.level]);a.sample(ms,true,safe);t+=ms;}return a;};return a;};
+test('Auto draws fewer pixels, as many fewer as it takes, before it goes down a tier',()=>{const a=device(3,20).play(8);assert.equal(a.level,1);assert.ok(a.scale<.9&&a.scale>=.75,'at '+a.scale);assert.ok((3+20*a.scale**2)<1000/60*1.12,'and that is enough');assert.ok(a.changes<=2,'in a step or two');});
+test('Auto goes down a tier at once where play runs at half speed',()=>{const a=device(5,40).play(6);assert.equal(a.level,0);});
+test('one stall changes nothing',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<180;i++)a.sample(16.67);a.sample(150);for(let i=0;i<180;i++)a.sample(16.67);assert.equal(a.level,1);assert.equal(a.scale,1);});
+test('a tier changes only between plays; a struggling play may lose pixels',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<200;i++)a.sample(40,true,false);assert.equal(a.level,1);a.sample(40,true,true);assert.equal(a.level,0);
+  const b=new AdaptiveGraphics(()=>{});for(let i=0;i<300;i++)b.sample(22,true,false);assert.equal(b.scale,1,'a little slow can wait');b.sample(22,true,true);assert.ok(b.scale<1);
+  const c=new AdaptiveGraphics(()=>{});for(let i=0;i<200;i++)c.sample(29,true,false);assert.ok(c.scale<1,'far too slow cannot');});
+test('sustained headroom raises Auto, and a step up that does not hold is taken back whole',()=>{const a=device(4,10).play(15);assert.equal(a.level,2);const b=device(6,10);b.play(15);assert.equal(b.level,2);b.play(5);assert.deepEqual([b.level,b.scale],[1,1]);const n=b.changes;b.play(20);assert.equal(b.changes,n,'and waits twice as long before the next');b.play(10);assert.ok(b.changes>n);b.play(300);assert.ok(b.changes<16,b.changes+' changes in six minutes');});
+test('where fewer pixels win nothing, Auto gives them back',()=>{const a=device(22,0).play(12);assert.equal(a.level,0,'and takes the lighter tier');assert.equal(a.scale,1);const b=device(60,0).play(60);assert.deepEqual([b.level,b.scale],[0,1]);});
+test('a display slower than 60 pictures a second is no reason to draw less',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<100;i++)a.display(20);for(let i=0;i<1000;i++)a.sample(20);assert.ok(a.level>=1&&a.scale===1);
+  const b=new AdaptiveGraphics(()=>{});for(let i=0;i<100;i++)b.display(6.9);assert.ok(Math.abs(b.target-1000/60)<.01,'nor a quicker one a reason to ask for more');});
+test('Auto starts where the last visit ended, or from what the chip is called',()=>{let at;const a=device(3,20,{remember:x=>at=x}).play(8);const b=new AdaptiveGraphics(()=>{},'auto',{start:at});assert.deepEqual([b.level,b.scale],[a.level,a.scale]);
+  assert.equal(new AdaptiveGraphics(()=>{},'auto',{start:{level:'?',scale:-4}}).level,1);
+  assert.equal(startingLevel('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))'),0);assert.equal(startingLevel('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0)'),1);assert.equal(startingLevel('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)'),2);assert.equal(startingLevel(''),1);});
 test('manual quality cannot be changed by frame rate samples',()=>{const a=new AdaptiveGraphics(()=>{},'ultra');for(let i=0;i<400;i++)a.sample(100);assert.equal(a.profile.id,'ultra');});
 test('paused/menu samples do not downgrade the device',()=>{const a=new AdaptiveGraphics(()=>{});for(let i=0;i<300;i++)a.sample(100,false);assert.equal(a.level,1);});
 test('invalid saved graphics choices return to auto',()=>{const a=new AdaptiveGraphics(()=>{},'broken');assert.equal(a.mode,'auto');assert.equal(a.profile.id,'balanced');});
@@ -653,12 +665,12 @@ cameraTest('the stadium is a handful of draw calls: the sidelines are one mesh p
   const meshes = [];
   house.group.traverse(o => { if (o.isMesh) meshes.push(o); });
   // (The substitutes are instanced and tested in graphics-stadium.test.mjs.)
-  const fixed = meshes.filter(m => !m.isInstancedMesh);
+  const fixed = meshes.filter(m => !m.isInstancedMesh && m.visible);
   assert.ok(fixed.length <= 44, `${fixed.length} meshes`);
   // Thirty-odd figures, the benches, the kit: the figures' clothes, skin and
   // plastic are one material with a colour per vertex, in a mesh per
   // stretch of sideline so that what is out of view is culled.
-  const sideline = meshes.filter(m => m.name === 'stadium:sideline');
+  const sideline = meshes.filter(m => m.name === 'stadium:sideline' && m.visible);
   assert.ok(sideline.length <= 18, `${sideline.length} sideline meshes`);
   const matte = sideline.filter(m => m.material.vertexColors);
   assert.ok(matte.length >= 6 && matte.length <= 14, `${matte.length} stretches`);
@@ -670,6 +682,13 @@ cameraTest('the stadium is a handful of draw calls: the sidelines are one mesh p
   // The chain crew moves, one mesh a man.
   assert.equal(meshes.filter(m => m.name === 'stadium:chain').length, 3);
   for (const m of sideline) assert.ok(m.receiveShadow);
+  // From across the field each stretch is its coarse copy, a third of it or less.
+  const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 1000), triangles = list => list.reduce((n, m) => n + m.geometry.index.count / 3, 0);
+  camera.position.set(0, 60, 80);
+  camera.updateMatrixWorld();
+  house.update({ phase: 'presnap' }, 1 / 60, false, camera);
+  const far = meshes.filter(m => m.name === 'stadium:sideline' && m.visible && m.material.vertexColors && !matte.includes(m));
+  assert.ok(far.length >= 6 && triangles(far) * 3 < triangles(matte), `${triangles(far)} of ${triangles(matte)} triangles`);
 });
 
 cameraTest('a comeback won: confetti falls for twenty seconds, and the house stays on its feet', async () => {

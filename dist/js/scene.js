@@ -27,8 +27,9 @@ export class FieldScene {
     // An opaque canvas: three asks for an alpha channel whatever it is told,
     // and the browser then blends the whole picture with the page behind it
     // every frame. Asked for here, the context has none; three reads that
-    // from it. (Multisampled for Performance, which draws to it directly.)
-    const attributes = { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'default' };
+    // from it. (Multisampled for Performance, which draws to it directly. A
+    // laptop with two graphics chips is asked for the quicker one.)
+    const attributes = { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'high-performance' };
     const context = canvas.getContext('webgl2', attributes);
     this.renderer = new THREE.WebGLRenderer({ canvas, context, ...attributes });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;

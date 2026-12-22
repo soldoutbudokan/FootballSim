@@ -142,25 +142,28 @@ gfxTest('the level of detail goes by size on screen and cross-fades instead of p
     camera.position.set(qb.x, 1.1, -qb.z - distance);
     athletes.update(snapshot, 1 / 60, { height: 720 });
   };
-  // A player about 20 yd away through the game camera's lens is about 90 px tall at 720 px.
-  for (let f = 0; f < 10; f++) at(17);
+  // A player about 14 yd away through the game camera's lens is about 130 px tall at 720 px.
+  for (let f = 0; f < 10; f++) at(11);
   assert.equal(drawnBy(athletes, i), '0:0', 'full detail when large on screen');
   // Backing away a little each frame: he crosses the line and fades.
   const seen = new Set();
-  for (let d = 17; d < 24; d += 0.1) { at(d); seen.add(drawnBy(athletes, i)); }
+  for (let d = 11; d < 17; d += 0.1) { at(d); seen.add(drawnBy(athletes, i)); }
   for (let f = 0; f < 30; f++) { at(24); seen.add(drawnBy(athletes, i)); }
   assert.ok(seen.has('0:1 1:1'), 'drawn by both levels while he fades');
   assert.equal(drawnBy(athletes, i), '1:0', 'then by the reduced level alone');
   // The broadcast camera's long lens keeps a far player detailed.
-  for (let f = 0; f < 10; f++) at(60, 12);
+  for (let f = 0; f < 10; f++) at(45, 12);
   assert.equal(drawnBy(athletes, i), '0:0', 'a long lens keeps him detailed');
   // A cut to a far shot switches at once.
   at(60, 46);
   assert.equal(drawnBy(athletes, i), '1:0', 'no fade across a cut');
-  // Performance and Balanced switch by the same measure at their own sizes.
-  athletes.setQuality({ id: 'balanced', shadow: 1024, hero: 0 });
-  for (let f = 0; f < 30; f++) at(24);
-  assert.equal(drawnBy(athletes, i), '0:0', 'Balanced keeps him detailed to a smaller size');
+  // The other tiers switch by the same measure at their own sizes.
+  for (const [id, level] of [['balanced', '0:0'], ['ultra', '1:0']]) {
+    athletes.setQuality({ id, shadow: 1024, hero: 0 });
+    for (let f = 0; f < 30; f++) at(8);
+    for (let f = 0; f < 30; f++) at(13);
+    assert.equal(drawnBy(athletes, i), level, id);
+  }
   athletes.dispose();
 });
 

@@ -3,7 +3,7 @@ import { PLAYS, formationFor, RECEIVERS, ROUTE_COLORS, COVERAGES, HOT_ROUTES, PA
 import { playWeights, profilePlay } from './sim/offense.js';
 import { FieldScene } from './scene.js';
 import { PACKAGES, fullSquad } from './sim/defense.js';
-import { AdaptiveGraphics, PROFILES } from './graphics.js';
+import { AdaptiveGraphics, PROFILES, startingLevel } from './graphics.js';
 import { FieldAudio } from './audio.js';
 import { needText, kickDistance, fieldGoalOdds } from './sim/comeback.js';
 
@@ -1518,6 +1518,7 @@ function frame(now) {
   if (document.hidden || !view) return;
   const raw = Math.max(0, (now - last) / 1000);
   last = now;
+  graphics.display(raw * 1000);
   pollGamepad();
   // Behind the final score the picture goes on (the house celebrating a
   // win); the game itself has stopped, like behind any other dialog.
@@ -1623,6 +1624,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- Boot ----------
+// What the browser calls its graphics chip ('' where it will not say).
+function gpuName(gl) {
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+}
+
 buildTargets();
 buildSettings();
 renderPlayCounts();
@@ -1637,7 +1644,11 @@ try {
     view.setQuality(profile, scale);
     const auto = prefs.graphics === 'auto' ? 'Auto · ' : '';
     $('quality-label').textContent = auto + profile.label + (scale < 1 ? ' · ' + Math.round(scale * 100) + '%' : '');
-  }, prefs.graphics);
+  }, prefs.graphics, {
+    // Where Auto was at the end of the last visit; on the first, a guess.
+    start: prefs.auto || { level: startingLevel(gpuName(view.renderer.getContext())) },
+    remember: at => { prefs.auto = at; savePrefs(); },
+  });
   syncPlay();
   $('input-device').textContent = isTouch ? 'Touch' : 'Keyboard and mouse';
   frameId = requestAnimationFrame(frame);

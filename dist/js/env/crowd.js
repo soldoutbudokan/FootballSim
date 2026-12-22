@@ -81,6 +81,12 @@ flat varying vec2 vCrowdFan;
 #define CROWD_LAP 0.13
 // Seats a pixel from which people come from the small picture.
 #define CROWD_SMALL 0.12
+// The most people of a row looked at where they stand one behind the other.
+#ifdef CROWD_LITE
+#define CROWD_ALONG 2
+#else
+#define CROWD_ALONG 3
+#endif
 // Per pixel, for the people drawn there: their block (see crowdBlock) and how far the wave lifts them.
 vec2 crowdHere;
 // Added to a seat's row before it is hashed, a different number for each tier:
@@ -259,6 +265,7 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 pixel, float lod, bool smal
     }
   }
   float cover = small ? tiny.a : min(dot(cloth, vec4(1.0)), 1.0);
+  if (cover < 0.004 && !towel) return vec4(0.0);
   // Their clothes. The lower half of the picture's third region is trousers.
   vec3 shirt = steps > 0.5 && h0 < 0.017 ? vec3(0.40, 0.33, 0.04) : crowdShirt(h.x, fan ? 1.0 : 0.0, kind);
   vec3 skin = crowdSkinTone(h.z), crown = crowdCrown(h.w, h.z, shirt, crowdHat(pick, stands));
@@ -351,15 +358,16 @@ vec4 crowdCard(float k, vec2 uv, float ratio, float climb, vec2 dU, vec2 dV, vec
     // of people a few pixels wide it would be the tip of an elbow.
     bool alone = !along && (small || (crowdStand < 0.5 && abs(x) < 0.2));
     if (alone) front = 0.0;
-    result = crowdPerson(vec2(cell + front, k), vec2((x - front) * metres / wide, h - (x - front) * lean), fill, pixel, lod, small, side);
-    if (!alone && result.a < 0.98) {
-      float back = along ? 0.0 : near - front, turned = 0.0;
-      vec4 other = crowdPerson(vec2(cell + back, k), vec2((x - back) * metres / wide, h - (x - back) * lean), fill, pixel, lod, small, turned);
-      side = mix(turned, side, result.a);
-      result += (1.0 - result.a) * other;
-#ifndef CROWD_LITE
-      if (along && result.a < 0.98) result += (1.0 - result.a) * crowdPerson(vec2(cell + behind, k), vec2((x - behind) * metres / wide, h - (x - behind) * lean), fill, pixel, lod, small, turned);
-#endif
+    // (One loop, not three calls: the compiler pastes a function in wherever
+    // it is called, and this is the bulk of the shader.)
+    float back = along ? 0.0 : near - front;
+    int most = alone ? 1 : along ? CROWD_ALONG : 2;
+    for (int j = 0; j < most; j++) {
+      float off = j == 0 ? front : j == 1 ? back : behind, turned = 0.0;
+      vec4 one = crowdPerson(vec2(cell + off, k), vec2((x - off) * metres / wide, h - (x - off) * lean), fill, pixel, lod, small, turned);
+      side += j < 1 ? turned * one.a : j < 2 ? turned * (1.0 - result.a) : 0.0;
+      result += (1.0 - result.a) * one;
+      if (result.a > 0.98) break;
     }
   }
   if (w > 0.0) result = mix(result, crowdRow(u, k, h, fill, clamp(foot.y * 0.5, 0.012, 0.4), true), w);
@@ -412,51 +420,49 @@ crowdStand = max(crowdStand, step(min(crowdUV.x, crowdOver) - 0.8, floor((max(cr
 #endif
 float crowdTop = mix(1.13, 2.2, crowdStand);
 float crowdK = max(0.0, ceil(vCrowd.y - CROWD_BACK - crowdTop / (CROWD_ROW * crowdClimb)));
-vec4 crowdAtA, crowdAtB = vec4(0.0, 0.0, 9.0, 9.0);
-float crowdSide = 0.0, crowdSideB = 0.0;
-vec4 crowdA = crowdCard(crowdK, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSide, crowdAtA);
+// Row by row from the front, each behind the gaps of those before it, down to
+// where the ray lands. From above that is three or four; from the field,
+// looking up along the stand, it skims over half a dozen before it comes down
+// to someone's head. The first two are always drawn as people; between people
+// a few pixels wide only specks of those further back show, and the average
+// of their row does. Performance stops at two and takes the block's average
+// from the first row the ray meets below its people's chins (from above, the
+// third).
+vec4 crowdSum = vec4(0.0), crowdAt = vec4(0.0, 0.0, 9.0, 9.0);
+float crowdSide = 0.0, crowdFirst = 0.0, crowdFront = 0.0;
+bool crowdNear = false;
 #ifdef CROWD_LITE
-// Performance: two rows of people, then the block's average from the first
-// row the ray meets below its people's chins. From above that is the third.
-// Looking up from the field the ray skims over many rows before it comes down
-// that far, and their heads have to be drawn on the way.
-vec4 crowdB = vec4(0.0), crowdC = vec4(0.0), crowdAtC;
-float crowdSideC = 0.0;
-if (crowdA.a < 0.98) {
-  float dv = vCrowd.y - CROWD_BACK - crowdK - 1.0;
-  if (dv >= 0.0) crowdB = crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
-  for (float k = 2.0; k < 12.0; k++) {
-    dv -= 1.0;
-    float gap = (1.0 - crowdB.a) * (1.0 - crowdC.a), h = dv * CROWD_ROW * crowdClimb * CROWD_M;
-    if (dv < 0.0 || gap < 0.05) break;
-    if (h < 0.7 || k > 10.5) {
-      crowdC += (1.0 - crowdC.a) * 0.85 * vCrowdInfo.y * vec4(crowdTone(crowdHere.x) * 0.45, 1.0);
-      break;
-    }
-    crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideC, crowdAtC);
-  }
-}
+#define CROWD_ROWS 12.0
+#define CROWD_GAP 0.05
 #else
-vec4 crowdB = crowdA.a > 0.98 ? vec4(0.0) : crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
-// And the rows behind, in the gaps between those two, down to where the ray
-// lands. From above that is one or two; from the field, looking up along the
-// stand, it skims over half a dozen before it comes down to someone's head.
-vec4 crowdC = vec4(0.0), crowdAtC;
-float crowdSideC = 0.0;
-// (Between people a few pixels wide only specks of those behind show: the
-// average of their row does.)
-bool crowdNear = crowdAtA.z < 0.16;
-for (float k = 2.0; k < 9.0; k++) {
-  float gap = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
-  if (gap < 0.01 || vCrowd.y - CROWD_BACK - crowdK - k < 0.0) break;
-  crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, crowdNear || gap > 0.4, crowdSideC, crowdAtC);
-}
+#define CROWD_ROWS 9.0
+#define CROWD_GAP 0.01
 #endif
+for (float k = 0.0; k < CROWD_ROWS; k++) {
+  float gap = 1.0 - crowdSum.a, dv = vCrowd.y - CROWD_BACK - crowdK - k;
+  if (dv < 0.0 || gap < (k < 2.0 ? 0.02 : CROWD_GAP)) break;
+#ifdef CROWD_LITE
+  if (k > 1.5 && (k > 10.5 || dv * CROWD_ROW * crowdClimb * CROWD_M < 0.7)) {
+    crowdSum += gap * 0.85 * vCrowdInfo.y * vec4(crowdTone(crowdHere.x) * 0.45, 1.0);
+    break;
+  }
+  bool person = true;
+#else
+  bool person = k < 1.5 || crowdNear || gap > 0.4;
+#endif
+  vec4 at;
+  float side = 0.0;
+  vec4 card = crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, person, side, at);
+  // For the light and the flashes: which way the front person faces, and where that is.
+  if (k < 0.5) { crowdNear = at.z < 0.16; crowdFront = card.a; crowdAt = at; }
+  else if (k < 1.5 && crowdFront <= 0.02 && card.a > 0.0) { crowdAt = at; crowdFirst = 1.0; }
+  if (k < 1.5) crowdSide += side * (k < 0.5 ? card.a : gap);
+  crowdSum += gap * card;
+}
 // Else the stand itself where the ray meets it: dark behind and between
 // people, the aisles' concrete steps.
-float crowdOpen = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
-vec3 crowdColor = crowdA.rgb + (1.0 - crowdA.a) * (crowdB.rgb + (1.0 - crowdB.a) * crowdC.rgb);
-crowdSide = mix(crowdSideB, crowdSide, crowdA.a);
+float crowdOpen = 1.0 - crowdSum.a;
+vec3 crowdColor = crowdSum.rgb;
 vec2 crowdFP = vec2(fract(crowdOn), fract(vCrowd.y));
 if (crowdOpen > 0.002) {
   vec3 seat = vec3(0.012, 0.012, 0.015);
@@ -481,10 +487,7 @@ crowdColor *= 1.0 + 0.6 * crowdWaveHere;
 // Many rows under one pixel: the average of the house.
 float crowdRows = abs(crowdDV.x) + abs(crowdDV.y);
 if (crowdRows > 1.3) crowdColor = mix(crowdColor, crowdTone(crowdHere.x) * 0.62 * (0.85 + 0.3 * crowdHash(floor(crowdCellP / 6.0))), smoothstep(1.3, 3.2, crowdRows));
-// For the light and the flashes: the front person.
-bool crowdFirst = crowdA.a > 0.02 || crowdB.a <= 0.0;
-vec4 crowdAt = crowdFirst ? crowdAtA : crowdAtB;
-vec2 crowdCell = vec2(floor(crowdAt.x), crowdFirst ? crowdK : crowdK + 1.0);
+vec2 crowdCell = vec2(floor(crowdAt.x), crowdK + crowdFirst);
 float crowdFoot = max(min(crowdAt.z, 2.0), crowdRows);
 diffuseColor.rgb = crowdColor * vCrowdInfo.x;
 `;
@@ -545,6 +548,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v18' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v19' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

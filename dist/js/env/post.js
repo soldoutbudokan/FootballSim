@@ -622,8 +622,10 @@ float hash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// The frame is as large as the picture: its pixels are read as they are.
+vec3 pixel(int x, int y) { return texelFetch(tColor, clamp(ivec2(gl_FragCoord.xy) + ivec2(x, y), ivec2(0), textureSize(tColor, 0) - 1), 0).rgb; }
 void main() {
-  vec3 color = texture2D(tColor, vUv).rgb;
+  vec3 color = pixel(0, 0);
 #ifdef USE_SHARPEN
   // Unsharp mask on luminance, in a compressed range so that a lamp or a
   // glint does not ring. It brightens by at most 0.06 of that range and
@@ -634,8 +636,7 @@ void main() {
   // neighbours differ wildly (the crowd's seat-by-seat colour, the far
   // field's sub-pixel lines), which sharpening would only make fizz.
   // The colour keeps its hue: only its level moves.
-  vec4 ln = vec4(lumaOf(texture2D(tColor, vUv + vec2(texel.x, 0.0)).rgb), lumaOf(texture2D(tColor, vUv - vec2(texel.x, 0.0)).rgb),
-                 lumaOf(texture2D(tColor, vUv + vec2(0.0, texel.y)).rgb), lumaOf(texture2D(tColor, vUv - vec2(0.0, texel.y)).rgb)) * exposure;
+  vec4 ln = vec4(lumaOf(pixel(1, 0)), lumaOf(pixel(-1, 0)), lumaOf(pixel(0, 1)), lumaOf(pixel(0, -1))) * exposure;
   float lc = lumaOf(color) * exposure, la = dot(ln, vec4(0.25));
   float tc = lc / (1.0 + lc), ta = la / (1.0 + la);
   vec4 tn = ln / (1.0 + ln);
