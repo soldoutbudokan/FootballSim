@@ -30,6 +30,10 @@ import { applyBowlShade, applyFieldBounce } from './bowl.js';
 // as the average of the house, so the far stands do not shimmer.
 
 const SEAT = 0.55, ROW = 0.9;   // yards along a row, front to back
+// Each side and corner of the bowl counts its seats from a multiple of this (stadium.js).
+export const SEGMENT = 512;
+// The centres of the corners (stadium.js, STADIUM.inner).
+const CORNER = [20, 4, -124];
 
 // The atlas, in step with scripts/bake-crowd.mjs.
 export const CROWD_ATLAS = { width: 2048, height: 1024, cell: 128, seated: 48, standing: 32, sit: 160, stand: 256, metres: 1.1, foot: -0.35, numbered: [12, 8] };
@@ -60,12 +64,17 @@ varying vec2 vCrowd;
 varying vec4 vCrowdInfo;
 // Feet up per foot out of the stand's slope.
 varying float vCrowdSlope;
+// In a corner of the bowl: how far its first row and the row its seats are
+// counted along are from the corner's centre (0 on the straight sides).
+flat varying vec2 vCrowdFan;
 #define CROWD_SEAT ${SEAT}
 #define CROWD_ROW ${ROW}
 #define CROWD_BACK 0.55
 // Metres a yard, and a seat.
 #define CROWD_M 0.9144
 #define CROWD_SM ${(SEAT * 0.9144).toFixed(4)}
+// The centres of the bowl's corners: x, and z at the near and the far end.
+#define CROWD_CORNER vec3(${CORNER.map(n => n.toFixed(3)).join(', ')})
 // How far the seat is above the slope where the row's people are drawn.
 #define CROWD_LAP 0.13
 // Seats a pixel from which people come from the small picture.
@@ -84,17 +93,28 @@ vec4 crowdHash4(vec2 p) {
   p4 += dot(p4, p4.wzxy + 33.33);
   return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
-// Where seat \`cell\` has its middle, counted in the unstaggered seats of the stand.
-float crowdCentre(vec2 cell) {
-  return cell.x + 0.5 - 0.5 * mod(cell.y, 2.0);
+// Along a row, u counts 26 seats from aisle to aisle: two for the aisle, 24
+// to sit on. In a corner the sections are wedges: every row further up is
+// longer, and has more seats.
+float crowdStretch(float k) {
+  return vCrowdFan.y > 0.0 ? (vCrowdFan.x + (k + 0.5) * CROWD_ROW) / vCrowdFan.y : 1.0;
+}
+float crowdSeats(float k) {
+  return floor(24.0 * crowdStretch(k) + 0.5);
+}
+// Where u is among the seats of row k, alternate rows staggered: 32 numbers
+// for each section, of which the first two are the aisle.
+float crowdSeatAt(float u, float k, float seats) {
+  float section = floor(u / 26.0), local = u - 26.0 * section;
+  return 32.0 * section + (local < 2.0 ? local : 2.0 + (local - 2.0) * seats / 24.0) + 0.5 * mod(k, 2.0);
 }
 // The block a seat is in, aisle to aisle and six rows deep: what kind (0 the
 // home crowd, 1 season tickets, 2 the visitors, a few blocks of the upper
 // deck in the far west corner) and how much thinner than the stand it is
 // (one block in four has more empty seats). Found once per pixel: the people
 // drawn there are all within a few seats of it.
-vec2 crowdBlock(vec2 cell, float upper) {
-  float h = crowdHash(floor(cell / vec2(26.0, 6.0)) + 71.3), seg = floor(cell.x / 512.0), local = cell.x - seg * 512.0;
+vec2 crowdBlock(vec2 uv, float upper) {
+  float h = crowdHash(floor(uv / vec2(26.0, 6.0)) + 71.3), seg = floor(uv.x / 512.0), local = uv.x - seg * 512.0;
   float kind = upper > 0.5 && abs(seg - 5.0) < 0.5 && local > 26.0 && local < 104.0 ? 2.0 : step(h, 0.28);
   return vec2(kind, 0.12 * step(0.78, h));
 }
@@ -154,10 +174,10 @@ float crowdAisleAt(float u) {
 // Whether a seat is taken. Staggered rows leave the seat by the aisle empty;
 // one step in thirty of an aisle has someone on it.
 float crowdTaken(vec2 cell, float fill, float h, float thin, out float steps) {
-  float u = crowdCentre(cell), m = mod(u + 0.25, 26.0);
-  steps = step(m, 2.5) * step(0.75, m) * step(m, 1.75);
-  float there = step(h, fill - thin) * (1.0 - step(m, 2.5)) + steps * step(h, 0.034);
-  return there * (1.0 - crowdPortalAt(u, floor(cell.y) + 0.5).y);
+  float seats = crowdSeats(cell.y), section = floor(cell.x / 32.0), m = cell.x - 32.0 * section + 0.5 - 0.5 * mod(cell.y, 2.0);
+  steps = step(abs(m - 1.0), 0.6);
+  float there = step(h, fill - thin) * step(2.25, m) * step(m, seats + 1.7) + steps * step(h, 0.034);
+  return there * (1.0 - crowdPortalAt(26.0 * section + (m < 2.0 ? m : 2.0 + (m - 2.0) * 24.0 / seats), cell.y + 0.5).y);
 }
 // The spectator of seat \`cell\` at p: metres across from the middle of the
 // seat and up from it, with p's change per pixel across (px) and down (py)
@@ -165,6 +185,8 @@ float crowdTaken(vec2 cell, float fill, float h, float thin, out float steps) {
 // that point faces along the row. \`small\`: a few pixels wide, one look at
 // the atlas's small picture instead of two at the large ones.
 vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 px, vec2 py, bool small, inout float side) {
+  // Before the first of a section: the last of the one before.
+  if (mod(cell.x, 32.0) > 31.5) cell.x -= 30.0 - crowdSeats(cell.y);
   float steps, h0 = crowdHash(cell);
   if (crowdTaken(cell, fill, h0, crowdHere.y, steps) < 0.5) return vec4(0.0);
   vec4 h = crowdHash4(cell + 17.3), g = crowdHash4(cell * 1.7 + 4.1);
@@ -265,12 +287,20 @@ vec4 crowdCard(float k, vec2 uv, float ratio, float climb, vec2 dU, vec2 dV, vec
   float dv = uv.y - CROWD_BACK - k;
   at = vec4(0.0, 0.0, 9.0, 9.0);
   if (dv < 0.0) return vec4(0.0);
-  float u = uv.x - dv * (CROWD_ROW / CROWD_SEAT) * ratio;
+  float stretch = crowdStretch(k), seats = crowdSeats(k), each = seats / 24.0, across = CROWD_ROW / (CROWD_SEAT * stretch);
+  float u = uv.x - dv * across * ratio;
   float h = dv * CROWD_ROW * climb * CROWD_M;
-  vec2 du = dU - (CROWD_ROW / CROWD_SEAT) * (dV * ratio + dv * dRatio);
+  vec2 du = (dU - across * (dV * ratio + dv * dRatio)) * each;
+  // Metres a seat.
+  float metres = CROWD_SM * stretch / each;
   vec2 dh = (CROWD_ROW * CROWD_M) * (dV * climb - dv * dRise);
-  vec2 foot = vec2(abs(du.x) + abs(du.y), abs(dh.x) + abs(dh.y));
-  at = vec4(u + 0.5 * mod(k, 2.0), h, foot);
+  // Nobody is a card in the plane of the row: seen along it (the corners of the
+  // bowl) that would be a sheared sliver. Each turns to the viewer, as wide as
+  // someone 0.6 as deep as they are broad: \`wide\` is the seats of the row
+  // that hides, and \`lean\` how far up the ray moves, per seat, to their card.
+  float wide = min(sqrt(1.0 + 0.36 * ratio * ratio), 2.2), lean = metres * ratio / (1.0 + ratio * ratio) * (vCrowdSlope - climb);
+  vec2 foot = vec2((abs(du.x) + abs(du.y)) / wide, abs(dh.x) + abs(dh.y));
+  at = vec4(crowdSeatAt(u, k, seats), h, foot);
 #ifdef CROWD_LITE
   float w = person ? step(0.6, foot.x) : 1.0;
 #else
@@ -281,14 +311,21 @@ vec4 crowdCard(float k, vec2 uv, float ratio, float climb, vec2 dU, vec2 dV, vec
     // Whoever sits here, and the neighbour on the nearer side, whose arm or
     // shoulder may reach over: every other one sits a little forward.
     float cell = floor(at.x), x = at.x - cell - 0.5, near = x < 0.0 ? -1.0 : 1.0, front = mod(cell, 2.0) < 0.5 ? 0.0 : near;
-    vec2 px = vec2(du.x * CROWD_SM, dh.x), py = vec2(du.y * CROWD_SM, dh.y);
+    vec2 px = vec2(du.x * metres / wide, dh.x - du.x * lean), py = vec2(du.y * metres / wide, dh.y - du.y * lean);
     bool small = foot.x > CROWD_SMALL;
-    result = crowdPerson(vec2(cell + front, k), vec2((x - front) * CROWD_SM, h), fill, px, py, small, side);
+    // Seen along the row they overlap one behind the other, nearest first.
+    bool along = wide > 1.25;
+    float behind = ratio < 0.0 ? -1.0 : 1.0;
+    if (along) front = -behind;
+    result = crowdPerson(vec2(cell + front, k), vec2((x - front) * metres / wide, h - (x - front) * lean), fill, px, py, small, side);
     if (result.a < 0.98) {
-      float back = near - front, turned = 0.0;
-      vec4 other = crowdPerson(vec2(cell + back, k), vec2((x - back) * CROWD_SM, h), fill, px, py, small, turned);
+      float back = along ? 0.0 : near - front, turned = 0.0;
+      vec4 other = crowdPerson(vec2(cell + back, k), vec2((x - back) * metres / wide, h - (x - back) * lean), fill, px, py, small, turned);
       side = mix(turned, side, result.a);
       result += (1.0 - result.a) * other;
+#ifndef CROWD_LITE
+      if (along && result.a < 0.98) result += (1.0 - result.a) * crowdPerson(vec2(cell + behind, k), vec2((x - behind) * metres / wide, h - (x - behind) * lean), fill, px, py, small, turned);
+#endif
     }
   }
   if (w > 0.0) result = mix(result, crowdRow(u, k, h, fill, clamp(foot.y * 0.5, 0.012, 0.4), true), w);
@@ -302,19 +339,28 @@ const DRAW = /* glsl */`
 // The ray in the stand's own frame: along the row, out from the field, up
 // (only its ratios matter, so it is not normalised).
 vec3 crowdRay = -vViewPosition * mat3(viewMatrix), crowdWorld = cameraPosition + crowdRay;
-vec2 crowdOut = -vCrowdInfo.zw;
+vec2 crowdOut = -vCrowdInfo.zw, crowdUV = vCrowd;
+if (vCrowdFan.y > 0.0) {
+  // In a corner the seats are counted by the angle round its centre: the
+  // triangles there would bend the rows and the aisles.
+  float corner = floor(vCrowd.x / ${SEGMENT}.0 + 0.5), from = (corner - 1.0) * 0.78539816;
+  vec2 arm = crowdWorld.xz - vec2(corner < 2.0 || corner > 6.0 ? CROWD_CORNER.x : -CROWD_CORNER.x, corner < 4.0 ? CROWD_CORNER.y : CROWD_CORNER.z);
+  crowdOut = normalize(arm);
+  crowdUV.x = corner * ${SEGMENT}.0 + (mod(atan(arm.y, arm.x) - from + 3.14159265, 6.28318531) - 3.14159265) * vCrowdFan.y / CROWD_SEAT;
+}
 float crowdDO = max(dot(crowdRay.xz, crowdOut), 1e-3);
 float crowdRatio = dot(crowdRay.xz, vec2(-crowdOut.y, crowdOut.x)) / crowdDO;
 float crowdRise = crowdRay.y / crowdDO;
 float crowdClimb = max(vCrowdSlope - crowdRise, 0.04);
-vec2 crowdDU = vec2(dFdx(vCrowd.x), dFdy(vCrowd.x)), crowdDV = vec2(dFdx(vCrowd.y), dFdy(vCrowd.y));
+vec2 crowdDU = vec2(dFdx(crowdUV.x), dFdy(crowdUV.x)), crowdDV = vec2(dFdx(vCrowd.y), dFdy(vCrowd.y));
 #ifdef CROWD_LITE
 vec2 crowdDRatio = vec2(0.0), crowdDRise = vec2(0.0);
 #else
 vec2 crowdDRatio = vec2(dFdx(crowdRatio), dFdy(crowdRatio)), crowdDRise = vec2(dFdx(crowdRise), dFdy(crowdRise));
 #endif
-vec2 crowdCellP = vec2(floor(vCrowd.x + 0.5 * mod(floor(vCrowd.y), 2.0)), floor(vCrowd.y));
-crowdHere = crowdBlock(crowdCellP, step(18.0, crowdWorld.y));
+float crowdFloor = floor(vCrowd.y), crowdOn = crowdSeatAt(crowdUV.x, crowdFloor, crowdSeats(crowdFloor));
+vec2 crowdCellP = vec2(floor(crowdOn), crowdFloor);
+crowdHere = crowdBlock(crowdUV, step(18.0, crowdWorld.y));
 crowdWaveHere = 0.0;
 if (crowdLife.x > 0.0) {
   float d = mod(atan(crowdWorld.z + 60.0, crowdWorld.x) - crowdLife.y + 3.14159, 6.28318) - 3.14159;
@@ -324,23 +370,23 @@ if (crowdLife.x > 0.0) {
 // on their feet with their arms up, reach this many yards. (Somebody on the
 // steps stands even in a quiet house.)
 float crowdStand = max(step(0.17, crowdCheer), step(0.05, crowdWaveHere));
-float crowdTop = mix(1.13, 2.2, max(crowdStand, crowdAisleAt(vCrowd.x)));
+float crowdTop = mix(1.13, 2.2, max(crowdStand, crowdAisleAt(crowdUV.x)));
 float crowdK = max(0.0, ceil(vCrowd.y - CROWD_BACK - crowdTop / (CROWD_ROW * crowdClimb)));
 vec4 crowdAtA, crowdAtB = vec4(0.0, 0.0, 9.0, 9.0);
 float crowdSide = 0.0, crowdSideB = 0.0;
-vec4 crowdA = crowdCard(crowdK, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSide, crowdAtA);
+vec4 crowdA = crowdCard(crowdK, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSide, crowdAtA);
 #ifdef CROWD_LITE
 // Performance: one row of people and the row behind them averaged.
 vec4 crowdB = vec4(0.0), crowdC = vec4(0.0);
 if (crowdA.a < 0.98) {
   float dv = vCrowd.y - CROWD_BACK - crowdK - 1.0;
-  if (dv >= 0.0) crowdB = crowdCard(crowdK + 1.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
+  if (dv >= 0.0) crowdB = crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
   // and the rows behind that, as the block's average.
   float h = (dv - 1.0) * CROWD_ROW * crowdClimb * CROWD_M;
   crowdC = (dv >= 1.0 ? 0.85 * vCrowdInfo.y * (1.0 - smoothstep(0.55, 0.95, h)) : 0.0) * vec4(crowdTone(crowdHere.x) * 0.45, 1.0);
 }
 #else
-vec4 crowdB = crowdA.a > 0.98 ? vec4(0.0) : crowdCard(crowdK + 1.0, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
+vec4 crowdB = crowdA.a > 0.98 ? vec4(0.0) : crowdCard(crowdK + 1.0, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideB, crowdAtB);
 // And the rows behind, in the gaps between those two (four, when people are
 // on their feet: then a ray crosses more of them).
 vec4 crowdC = vec4(0.0), crowdAtC;
@@ -348,7 +394,7 @@ float crowdSideC = 0.0;
 for (float k = 2.0; k < 3.0 + 2.0 * crowdStand; k++) {
   float gap = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
   if (gap < 0.01 || vCrowd.y - CROWD_BACK - crowdK - k < 0.0) break;
-  crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, vCrowd, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideC, crowdAtC);
+  crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, true, crowdSideC, crowdAtC);
 }
 #endif
 // Else the stand itself where the ray meets it: dark behind and between
@@ -356,7 +402,7 @@ for (float k = 2.0; k < 3.0 + 2.0 * crowdStand; k++) {
 float crowdOpen = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
 vec3 crowdColor = crowdA.rgb + (1.0 - crowdA.a) * (crowdB.rgb + (1.0 - crowdB.a) * crowdC.rgb);
 crowdSide = mix(crowdSideB, crowdSide, crowdA.a);
-vec2 crowdFP = vec2(fract(vCrowd.x + 0.5 * mod(crowdCellP.y, 2.0)), fract(vCrowd.y));
+vec2 crowdFP = vec2(fract(crowdOn), fract(vCrowd.y));
 if (crowdOpen > 0.002) {
   vec3 seat = vec3(0.012, 0.012, 0.015);
   float far = smoothstep(0.3, 0.8, dot(crowdDU, crowdDU));
@@ -367,17 +413,17 @@ if (crowdOpen > 0.002) {
   seat = mix(seat, vec3(0.022, 0.042, 0.105) * (0.5 + 0.9 * crowdFP.y * crowdFP.y + 0.9 * smoothstep(0.55, 0.62, crowdFP.y)), fold);
 #endif
   // The steps: worn concrete, dark in the angle of each, a yellow nosing.
-  float step1 = fract(vCrowd.y * 2.0), aisle = crowdAisleAt(vCrowd.x), fineRow = 1.0 - smoothstep(0.12, 0.4, abs(crowdDV.x) + abs(crowdDV.y));
-  vec3 concrete = vec3(0.125, 0.13, 0.135) * (0.82 + 0.3 * crowdHash(floor(vec2(vCrowd.x * 2.0, vCrowd.y * 2.0))) * fineRow);
+  float step1 = fract(vCrowd.y * 2.0), aisle = crowdAisleAt(crowdUV.x), fineRow = 1.0 - smoothstep(0.12, 0.4, abs(crowdDV.x) + abs(crowdDV.y));
+  vec3 concrete = vec3(0.125, 0.13, 0.135) * (0.82 + 0.3 * crowdHash(floor(vec2(crowdUV.x * 2.0, vCrowd.y * 2.0))) * fineRow);
   concrete *= mix(0.82, 0.55 + 0.6 * smoothstep(0.0, 0.5, step1), fineRow);
   concrete = mix(concrete, vec3(0.42, 0.33, 0.06), 0.8 * fineRow * step(0.86, step1) * aisle);
   // Its handrail, down the middle.
-  float rail = aisle * (1.0 - smoothstep(0.04, 0.04 + 1.5 * (abs(crowdDU.x) + abs(crowdDU.y)), abs(mod(vCrowd.x, 26.0) - 1.0)));
+  float rail = aisle * (1.0 - smoothstep(0.04, 0.04 + 1.5 * (abs(crowdDU.x) + abs(crowdDU.y)), abs(mod(crowdUV.x, 26.0) - 1.0)));
   concrete = mix(concrete, vec3(0.3, 0.31, 0.32), 0.8 * rail * (1.0 - far));
   seat = mix(seat, concrete, max(aisle, step(vCrowd.y, 0.3)));
   // The way in: its concrete surround, and the lit passage behind.
-  vec2 portal = crowdPortalAt(vCrowd.x, vCrowd.y);
-  if (portal.y > 0.5) seat = mix(vec3(0.21, 0.215, 0.22), vec3(0.075, 0.062, 0.045) * smoothstep(3.2, 6.2, vCrowd.y) * (0.6 + 0.6 * step(abs(mod(vCrowd.x + 25.0, 52.0) - 26.0), 1.6)), portal.x);
+  vec2 portal = crowdPortalAt(crowdUV.x, vCrowd.y);
+  if (portal.y > 0.5) seat = mix(vec3(0.21, 0.215, 0.22), vec3(0.075, 0.062, 0.045) * smoothstep(3.2, 6.2, vCrowd.y) * (0.6 + 0.6 * step(abs(mod(crowdUV.x + 25.0, 52.0) - 26.0), 1.6)), portal.x);
   crowdColor += crowdOpen * seat;
 }
 float crowdMask = 1.0 - crowdOpen;
@@ -440,14 +486,14 @@ export function crowdMaterial(field, manager) {
   material.userData.uniforms = uniforms;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'attribute vec4 crowdInfo;\nvarying vec2 vCrowd;\nvarying vec4 vCrowdInfo;\nvarying float vCrowdSlope;\n'
-      + inject(shader.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\nvCrowd = uv;\nvCrowdInfo = crowdInfo;\nvCrowdSlope = length(normal.xz) / max(normal.y, 0.2);');
+    shader.vertexShader = 'attribute vec4 crowdInfo;\nattribute vec2 crowdFan;\nvarying vec2 vCrowd;\nvarying vec4 vCrowdInfo;\nvarying float vCrowdSlope;\nflat varying vec2 vCrowdFan;\n'
+      + inject(shader.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\nvCrowd = uv;\nvCrowdInfo = crowdInfo;\nvCrowdFan = crowdFan;\nvCrowdSlope = length(normal.xz) / max(normal.y, 0.2);');
     let fragment = inject(shader.fragmentShader, '#include <map_fragment>', DRAW);
     fragment = inject(fragment, '#include <normal_fragment_maps>', NORMAL);
     shader.fragmentShader = PARS + inject(fragment, '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + EMISSIVE);
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v11' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v12' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

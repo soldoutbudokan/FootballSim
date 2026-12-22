@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { StaticBatch, canvasTexture, sceneZ } from './common.js';
 import { FIELD_GLOW, applyBowlShade, applyFieldBounce, bowlShaded } from './bowl.js';
-import { crowdMaterial } from './crowd.js';
+import { crowdMaterial, SEGMENT } from './crowd.js';
 import { bakeFigure, BENCH_SEAT, FIGURE_BUILDS, FIGURE_POSES } from '../athletes/figures.js';
 import { buildSubstitutes } from './substitutes.js';
 import { figures, fitText, letteredTexture } from './club.js';
@@ -54,10 +54,6 @@ const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-mo
 
 const SEAT = 0.55;        // yards per seat along a row
 const ROW = 0.9;          // yards per row, front to back
-// Each side and corner numbers its seats from a multiple of this. Only the
-// crowd's strips: a textured strip counts from 0, where a float still
-// resolves the texels of a 2048-pixel map.
-const SEGMENT_U = 512;
 
 // A shader chunk replaced, or an error: a three.js update that renamed it
 // must not leave a material silently unchanged.
@@ -104,6 +100,7 @@ class Loft {
     this.normal = [];
     this.uv = [];
     this.info = [];
+    this.fan = [];
     this.index = [];
   }
 
@@ -111,7 +108,10 @@ class Loft {
   // b, the visible side is on the left as seen with the field to the left: a
   // stand rises away from the field, a wall goes up, a ceiling comes back in.
   // u runs along the bowl (yards / uScale, measured at offset dRef), v goes
-  // from v0 at a to v1 at b. `info`: [value at a, value at b, constant].
+  // from v0 at a to v1 at b. `info` (the crowd's strips): [value at a, value
+  // at b, constant]; there u starts from a multiple of SEGMENT on each side
+  // and corner (a textured strip counts from 0, where a float still resolves
+  // the texels of a 2048-pixel map).
   // `wrap` = { repeat, parts } makes u run on round the whole bowl instead of
   // starting again on every side: a whole number of repeats (yards) all the
   // way round, or with `parts` a whole number of a repeat's parts on every
@@ -127,8 +127,8 @@ class Loft {
         for (const [point, v, k] of [[a, v0, 0], [b, v1, 1]]) {
           this.position.push(s.x + s.nx * point[0], point[1], s.z + s.nz * point[0]);
           this.normal.push(-s.nx * dy / length, dd / length, -s.nz * dy / length);
-          this.uv.push(run ? run[s.seg].from + along * run[s.seg].each : (info ? s.seg * SEGMENT_U : 0) + along / uScale, v);
-          if (info) this.info.push(info[k], info[2], -s.nx, -s.nz);
+          this.uv.push(run ? run[s.seg].from + along * run[s.seg].each : (info ? s.seg * SEGMENT : 0) + along / uScale, v);
+          if (info) { this.info.push(info[k], info[2], -s.nx, -s.nz); this.fan.push(...(s.straight ? [0, 0] : [r + a[0], r + dRef])); }
         }
       }
       this.index.push(base, base + 2, base + 1, base + 2, base + 3, base + 1);
@@ -165,7 +165,10 @@ class Loft {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    if (this.info.length) geometry.setAttribute('crowdInfo', new THREE.Float32BufferAttribute(this.info, 4));
+    if (this.info.length) {
+      geometry.setAttribute('crowdInfo', new THREE.Float32BufferAttribute(this.info, 4));
+      geometry.setAttribute('crowdFan', new THREE.Float32BufferAttribute(this.fan, 2));
+    }
     geometry.setIndex(this.index);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
