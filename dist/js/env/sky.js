@@ -37,6 +37,7 @@ uniform float cloudTurn;       // how far they have drifted, in turns
 uniform float cloudAmount;
 uniform vec3 cloudSun;
 uniform vec3 cloudSky;
+uniform float cloudDeep;       // how fast the sun's light falls off into a cloud: over 1, darker folds
 uniform float cloudFar;        // one over the clouds' height over the depth of clear air
 uniform float nightMix;
 uniform vec3 nightZenith;
@@ -76,7 +77,7 @@ vec3 skyLook(vec3 ray) {
     // Finer than the picture: wisps at the edges, a little grain in the body.
     float fine = textureLod(cloudNoise, vec2(turn * 5.0 + cloudTurn * 31.4, rise * 12.0), 0.0).r + 0.5 * textureLod(cloudNoise, vec2(turn * 13.0 + cloudTurn * 81.7, rise * 31.0), 0.0).r - 0.78;
     float cover = clamp(cloud.b + fine * 1.1 * cloud.b * (1.0 - cloud.b), 0.0, 1.0) * cloudAmount;
-    vec3 lit = (cloud.r * 1.6 * cloudSun + cloud.g * cloudSky) * (1.0 + 0.16 * fine);
+    vec3 lit = (pow(cloud.r, cloudDeep) * 1.6 * cloudSun + cloud.g * cloudSky) * (1.0 + 0.16 * fine);
     // Far off, low down, they sink into the haze.
     col = mix(col, mix(col, lit, exp(-cloudFar / max(up, 0.004))), cover);
   }
@@ -133,7 +134,7 @@ export class SkyDome {
       sunPosition: { value: new THREE.Vector3(0, 1, 0) },
       skyAir: { value: blank }, skyHaze: { value: blank }, skyGain: { value: 10 }, skyDisc: { value: new THREE.Color(0, 0, 0) },
       cloudMap: { value: blank }, cloudNoise: { value: noiseTexture(256, 4242, 6, 6) }, cloudTurn: { value: 0 }, cloudAmount: { value: 0 },
-      cloudSun: { value: new THREE.Color(1, 1, 1) }, cloudSky: { value: new THREE.Color(0.5, 0.5, 0.5) }, cloudFar: { value: 0.05 },
+      cloudSun: { value: new THREE.Color(1, 1, 1) }, cloudSky: { value: new THREE.Color(0.5, 0.5, 0.5) }, cloudFar: { value: 0.05 }, cloudDeep: { value: 1 },
       nightMix: { value: 0 }, nightZenith: { value: new THREE.Color('#02050b') }, nightHorizon: { value: new THREE.Color('#1b2433') },
       // Warm sodium and white LED light of the towns, and the way to the nearest (scene x, z).
       nightGlow: { value: new THREE.Color(0.06, 0.038, 0.024) }, nightTown: { value: new THREE.Vector2(0.6, -0.8) },
@@ -192,6 +193,7 @@ export class SkyDome {
     u.cloudSun.value.set(s.cloudSun[0]).multiplyScalar(s.cloudSun[1]);
     u.cloudSky.value.set(s.cloudSky[0]).multiplyScalar(s.cloudSky[1]);
     u.cloudFar.value = s.cloudFar;
+    u.cloudDeep.value = s.cloudDeep ?? 1;
     u.nightMix.value = s.night ? 1 : 0;
     u.hazeColor.value.set(preset.fog);
     u.hazeHeight.value = s.hazeHeight;

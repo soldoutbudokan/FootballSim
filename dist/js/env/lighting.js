@@ -57,7 +57,7 @@ export const PRESETS = {
     grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.0, vibrance: 0.14, shadows: '#e2e9ff', highlights: '#fff6ea', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0', ghost: 0.03 },
     // The sky's colours are those of a sun a little lower than the one that lights the field.
     sky: {
-      elevation: 4, haze: 2.2, gain: 9, clouds: ['low', 0.95], cloudSun: ['#ff9d5c', 0.75], cloudSky: ['#7f7f9e', 0.4], cloudFar: 0.03,
+      elevation: 4, haze: 2.2, gain: 9, clouds: ['low', 0.95], cloudSun: ['#ffa568', 1.05], cloudSky: ['#747ba3', 0.42], cloudFar: 0.03, cloudDeep: 2,
       hazeHeight: 0.045, night: false,
     },
     leaves: ['#a9a7c4', 1.1], air: { sun: 0.0003 },

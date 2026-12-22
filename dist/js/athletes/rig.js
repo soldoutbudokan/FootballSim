@@ -986,6 +986,10 @@ export class Rig {
         _t.set(0, -0.69 * d.ankle, 1.65 * d.ankle).applyQuaternion(eulerQuat(pose.footRot[i], _qb)).add(_vx);
         const dig = 0.02 * d.k - (_t.applyQuaternion(_qc).y + pose.tiltLift);
         if (dig > 0) _vx.addScaledVector(_vy, dig);
+      } else if (pose.footRot[i].x > 0) {
+        // Nor on his feet, when he comes up on the ball of one.
+        _t.set(0, -0.69 * d.ankle, 1.65 * d.ankle).applyQuaternion(eulerQuat(pose.footRot[i], _qb)).add(_vx);
+        _vx.y += Math.max(0, 0.022 * d.k - _t.y);
       }
       _origin.copy(this.thighs[i].position);
       let bend = 0;

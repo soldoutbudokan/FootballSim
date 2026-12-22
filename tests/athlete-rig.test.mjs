@@ -284,6 +284,16 @@ rigTest('a tackle stands a head over a corner and carries a belly; no two men ar
   } finally { dispose(); }
 });
 
+rigTest('the ball of a planted foot stays on the turf when the heel comes up', () => {
+  const { rigs, dispose } = build(['qb', 'ol']);
+  try {
+    for (const rig of rigs) for (const pitch of [0, 0.2, 0.45]) {
+      standing(rig, p => { p.footRot[0].x = pitch; p.footRot[1].x = pitch; });
+      for (const toe of rig.world.toes) assert.ok(toe.y > 0.018 * rig.dims.k && toe.y < 0.045, `pitched ${pitch}: ${toe.y.toFixed(3)} yd up`);
+    }
+  } finally { dispose(); }
+});
+
 rigTest('sideline staff are the athletes\' body in plain clothes: posed, baked, bare-headed under a cap', async () => {
   const { bakeFigure, FIGURE_POSES } = await import('../dist/js/athletes/figures.js');
   const box = new THREE.Box3(), hands = {};

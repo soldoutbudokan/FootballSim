@@ -595,12 +595,12 @@ export const ACTIONS = {
         // not the wrist, meets it.
         const od = rig.dims, depth = (1 + od.torso) / 2, s = -SIDES[i];
         if (offense) _a.set(s * 0.12 * od.torso, 0.21 * od.k, 0.16 * depth);
-        else _a.set(s * 0.2 * od.torso, 0.33 * od.k, 0.12 * depth);
+        else _a.set(s * 0.19 * od.torso, 0.27 * od.k, 0.14 * depth);
         _a.applyMatrix4(rig.chest.matrixWorld);
         anim.worldToChest(pose, _a, _b);
         _c.set(SIDES[i] * d.shoulder[0], d.shoulder[1], d.shoulder[2]);
         _d.subVectors(_b, _c);
-        const len = _d.length(), give = 0.07 + 0.07 * (0.5 + 0.5 * Math.sin(beat + i * 2.4));
+        const len = _d.length(), give = 0.055 + 0.065 * (0.5 + 0.5 * Math.sin(beat + i * 2.4));
         if (len > 0.1) _b.addScaledVector(_d, -give / len);
         if (swim > 0 && i === over) { _b.y += 0.3 * swim; _b.z -= 0.1 * swim; }
         // A man who has got away is let go of, not followed by a stretching arm.
@@ -611,7 +611,8 @@ export const ACTIONS = {
       pose.hands[i].set(data.hands[i].x, data.hands[i].y + 0.015 * Math.sin(ctx.time * 9 + i * 2), data.hands[i].z);
       pose.elbows[i].set(SIDES[i] * (offense ? 0.3 : 0.65), -1, -0.15);
       pose.wrists[i].set(offense ? -1.15 : -0.8, 0, 0);
-      setHand(pose, i, offense ? HAND.PUNCH : HAND.CLAMP, offense ? 1 : 0.6);
+      // They land open and then close on the cloth.
+      setHand(pose, i, HAND.PUNCH); setHand(pose, i, HAND.CLAMP, 0.95 * smoothstep(0.1, 0.35, age) * (1 - (i === over ? swim : 0)));
       aimHand(pose, i, _palm.set(0, 0.1, 1), _point.set(SIDES[i] * 0.2, 1, 0), 0.9);
     }
   },

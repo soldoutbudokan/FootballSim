@@ -146,7 +146,10 @@ vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, 
 // a soft edge, overhung by the green beside it, rather than a crest of white.
 // In the six-foot border there is room for them to stand.
 float tuftWide = step(26.7, abs(local.x)) + step(local.y, -0.05) + step(120.05, local.y);
-fade *= 1.0 - mix(0.82, 0.45, min(tuftWide, 1.0)) * tuftPaintCover(local, false);
+// (Asked at the root and at this end of the card: a tuft beside a line whose
+// blades reach into the paint would stand up white behind its edge.)
+vec2 tuftEnd = local + vec2(cos(tuftOffset.w), -sin(tuftOffset.w)) * position.x;
+fade *= 1.0 - mix(0.86, 0.45, min(tuftWide, 1.0)) * max(tuftPaintCover(local, false), tuftPaintCover(tuftEnd, false));
 // In the stadium's end zones and its mark at midfield each tuft takes the
 // colour sprayed on it (the turf shader's own art, at the same place).
 vTuftArt = vec4(0.0);
@@ -162,7 +165,8 @@ if (tuftVenue > 0.5 && fade > 0.0) {
 bool tuftMid = local.y > 10.0 && local.y < 110.0;
 float tuftOn = tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2) * step(-2.6, local.y) * step(local.y, 122.6);
 vTuftBand = sign(tuftMid ? sin(3.14159265 * (local.y - 10.0) / 5.0) : sin(3.14159265 * (local.x + 26.666667) / 5.333333)) * tuftOn;
-// A shoe on the ground presses down the blades under it and just round it.
+// A shoe on the ground presses down the blades under it and round it (from a
+// low camera those a foot in front of it would hide its toe).
 if (fade > 0.0) {
   float under = 9.0;
   for (int i = 0; i < ${FEET}; i++) {
@@ -170,7 +174,7 @@ if (fade > 0.0) {
     vec2 off = heel - sole * clamp(dot(heel, sole) / max(dot(sole, sole), 1e-5), 0.0, 1.0);
     under = min(under, dot(off, off));
   }
-  fade *= mix(0.12, 1.0, smoothstep(0.1, 0.24, sqrt(under)));
+  fade *= mix(0.12, 1.0, smoothstep(0.13, 0.4, sqrt(under)));
 }
 float h = tuftOffset.z * fade;
 // One faded out altogether is a point: the wind would still give a card of no
@@ -296,7 +300,7 @@ export class GrassTufts {
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v11';
+    material.customProgramCacheKey = () => 'grass-tufts-v13';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
@@ -332,8 +336,9 @@ export class GrassTufts {
       if (!world.toes) return;
       for (let i = 0; i < 2; i++) {
         const heel = world.feet[i], ball = world.toes[i];
-        // (The ankle is 0.09 yd up when the shoe is flat on the ground.)
-        if (Math.min(heel.y - 0.075, ball.y) > 0.07) continue;
+        // (The ankle is 0.09 yd up when the shoe is flat on the ground; one
+        // just off it is in the blades still.)
+        if (Math.min(heel.y - 0.075, ball.y) > 0.13) continue;
         const d = (ball.x - camera.position.x) ** 2 + (ball.z - camera.position.z) ** 2;
         if (d < 200) near.push({ d, heel, ball });
       }
