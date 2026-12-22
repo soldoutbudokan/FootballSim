@@ -447,7 +447,8 @@ function buildSidelines(site) {
     // navy with a silver lid to sit on, and a padded back with a rail along it.
     for (const z of BENCHES) {
       batch.box(matte, side * 33.62, 0.23, z, 0.5, 0.46, 9.5, 0, navy);
-      batch.box(metal, side * 33.6, BENCH_SEAT - 0.02, z, 0.56, 0.05, 9.6);
+      // (Painted: bare metal lying flat mirrors a lamp bank as a white flare.)
+      batch.box(matte, side * 33.6, BENCH_SEAT - 0.02, z, 0.56, 0.05, 9.6, 0, silver);
       batch.box(matte, side * 33.93, 0.79, z, 0.09, 0.44, 9.5, 0, navy);
       batch.box(matte, side * 33.88, 0.79, z, 0.02, 0.05, 9.5, 0, silver);
       batch.tube(metal, [side * 33.95, 1.04, z - 4.8], [side * 33.95, 1.04, z + 4.8], 0.025, { segments: 6 });
