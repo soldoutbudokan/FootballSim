@@ -203,15 +203,12 @@ export class Athletes {
       const d = eye ? Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) : Math.hypot(p.x - controlled.x, p.z - controlled.z) + 11;
       const was = levels[i];
       this.low[i] = this.lodPixels > 0 && perYard / d < this.lodPixels * (this.low[i] ? 1 + LOD_BAND : 1) ? 1 : 0;
+      // Nobody walks through the lens: a man whose body it touches is not drawn.
+      if (eye && eye.y < 2.6 && Math.hypot(p.x - eye.x, Math.max(0, eye.y - 1.9), -p.z - eye.z) < LENS_CLEAR) { levels[i] = LENS; continue; }
       levels[i] = this.low[i];
       if (near > 0 && d * lens.scale < near + HERO_AHEAD) close.push([d * lens.scale, i, was === HERO]);
     }
     if (near > 0) this.chooseHeroes(close, near);
-    // Nobody walks through the lens: a man whose body it touches is not drawn.
-    if (eye && eye.y < 2.6) for (const p of cast) {
-      const i = this.index.get(p.id);
-      if (i !== undefined && Math.hypot(p.x - eye.x, Math.max(0, eye.y - 1.9), -p.z - eye.z) < LENS_CLEAR) levels[i] = LENS;
-    }
     for (const p of cast) {
       const i = this.index.get(p.id);
       if (i === undefined) continue;

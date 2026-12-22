@@ -756,8 +756,8 @@ function sheetOf(rows, cols, at, out = 1) {
 export function capGeometry(far = false) {
   // Round the head from the back; at a seam three columns close together.
   const columns = far ? Array.from({ length: 11 }, (_, i) => [-180 + 36 * i, 1])
-    : Array.from({ length: 6 }, (_, k) => [[-180 + 60 * k, 0.62], [-176.5 + 60 * k, 1], [-160 + 60 * k, 1], [-140 + 60 * k, 1], [-123.5 + 60 * k, 1]]).flat().concat([[180, 0.62]]);
-  const rows = far ? [0, 0.4, 0.75, 1] : [-1, 0, 0.12, 0.28, 0.45, 0.62, 0.77, 0.89, 0.97, 1];
+    : Array.from({ length: 6 }, (_, k) => [[-180 + 60 * k, 0.62], [-176.5 + 60 * k, 1], [-150 + 60 * k, 1], [-123.5 + 60 * k, 1]]).flat().concat([[180, 0.62]]);
+  const rows = far ? [0, 0.4, 0.75, 1] : [-1, 0, 0.2, 0.42, 0.62, 0.79, 0.92, 1];
   const rim = (a, out = 0) => [Math.sin(a) * (0.0808 + out), 0.0525 - 0.0085 * (1 - Math.cos(a)), Math.cos(a) * (0.0915 + out) - 0.0062];
   const crown = sheetOf(rows.length, columns.length, (i, j) => {
     const t = rows[i], a = columns[j][0] * DEG, seam = columns[j][1];
@@ -768,7 +768,7 @@ export function capGeometry(far = false) {
   });
   const button = new THREE.SphereGeometry(0.0058, far ? 4 : 8, far ? 3 : 5).scale(1, 0.55, 1).translate(0, 0.1235, -0.0082);
   // The bill: from the rim over the brow, bent down at both sides.
-  const across = far ? 5 : 13, along = far ? 3 : 7, thick = 0.0032;
+  const across = far ? 5 : 11, along = far ? 3 : 5, thick = 0.0032;
   const face = under => sheetOf(along, across, (i, j) => {
     const u = 2 * j / (across - 1) - 1, v = i / (along - 1), a = u * 66 * DEG, [x, y, z] = rim(a, 0.001);
     const reach = 0.071 * (1 - Math.abs(u) ** 2.4) ** 0.62, wide = x * (1 + 0.04 * v);
@@ -782,7 +782,7 @@ export function capGeometry(far = false) {
 // flat shells, the rim thicker than the hollow inside it.
 export function earGeometry(far = false) {
   return [1, -1].map(side => {
-    const g = new THREE.SphereGeometry(1, far ? 6 : 18, far ? 5 : 14), p = g.attributes.position, shades = [];
+    const g = new THREE.SphereGeometry(1, far ? 6 : 14, far ? 5 : 11), p = g.attributes.position, shades = [];
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i), round = Math.hypot(y, z * (y < 0 ? 1.15 : 1)), outer = x * side > 0 ? 1 : 0;
       // The bowl of the ear, low and forward in it, the groove inside its rim, and the small knob before the canal.
@@ -804,7 +804,7 @@ export function earGeometry(far = false) {
 // the skull from the temples round, down to the nape and the sideburns, full
 // at the back of the head. Its edge runs in under the skin.
 export function hairGeometry(low = false) {
-  const rings = interpolateRings(HEAD_RINGS, 6), rows = low ? 6 : 16, cols = low ? 9 : 33, top = 0.06;
+  const rings = interpolateRings(HEAD_RINGS, 6), rows = low ? 6 : 11, cols = low ? 9 : 25, top = 0.06;
   return sheetOf(rows, cols, (i, j) => {
     const a = (72 + 216 * j / (cols - 1)) * DEG, back = smoothstep(0.1, -0.75, Math.cos(a)), burn = bumpAt(Math.abs(Math.sin(a)), 0.965, 0.03) * smoothstep(-0.2, 0.05, Math.cos(a));
     const hem = lerp(0.012, -0.052, smoothstep(0.12, 0.7, back)) - 0.024 * burn, y = hem + (top - hem) * i / (rows - 1);

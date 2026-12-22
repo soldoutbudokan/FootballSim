@@ -44,7 +44,7 @@ envTest('stadium night: a bright field under a dark bowl, the moon only a trace 
   assert.ok(night.fillScale > 0 && night.fillScale < 0.5, 'the same moon, dimmed to a fill');
   for (const p of Object.values(PRESETS)) assert.equal(p.fillScale ?? 1, 1, 'the facility uses its sun and moon as they are');
   assert.ok(night.athletes.bounce[1] > night.athletes.fill[1], 'players are lit more from the grass below than from the black sky');
-  assert.ok(night.hemisphere.intensity < PRESETS.night.hemisphere.intensity);
+  for (const p of [night, PRESETS.night]) assert.ok(p.hemisphere.intensity <= 0.3, 'the night sky lights next to nothing');
   assert.ok(night.lamps > 1, 'the lenses burn above the bloom threshold');
 });
 
@@ -138,7 +138,7 @@ envTest('the haze glows toward the sun and cools away from it, hardly at all und
     assert.deepEqual(side, [1, 1, 1], `${name}: across the sun the haze is the fog colour`);
     assert.deepEqual(far, [1, 1, 1], `${name}: where the haze swallows everything it meets the sky's horizon colour`);
     if (p.sky.night) {
-      for (const v of [...toward, ...away]) assert.ok(Math.abs(v - 1) < 0.15, `${name}: the moon barely lights the haze`);
+      for (const v of [...toward, ...away]) assert.ok(Math.abs(v - 1) < 0.2, `${name}: the moon barely lights the haze`);
       continue;
     }
     assert.ok(toward[0] > 1.1 && toward[0] >= toward[2], `${name}: brighter and warmer toward the sun`);

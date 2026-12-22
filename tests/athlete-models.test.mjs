@@ -43,20 +43,22 @@ modelTest('full and reduced athlete geometry has finite outward surfaces within 
         if (name !== 'visor') assert.ok(outwardShare(g) > 0.97, `${name} faces outwards (${outwardShare(g).toFixed(3)})`);
       }
     }
-    const total = gs => Object.values(gs).reduce((n, g) => n + g.index.count / 3, 0);
-    assert.ok(total(full) < 14550, `shared full-detail parts: ${total(full)} triangles`);
+    // (What only staff and officials wear is left out.)
+    const plain = ['trouser', 'cap', 'ears', 'hair'], total = gs => Object.entries(gs).reduce((n, [name, g]) => n + (plain.includes(name) ? 0 : g.index.count / 3), 0);
+    assert.ok(total(full) < 17400, `shared full-detail parts: ${total(full)} triangles`);
     assert.ok(total(low) < total(full) * 0.4, 'reduced geometry remains substantially cheaper');
     // One athlete: the limbs count twice, one of the two facemasks is worn,
     // and the reduced level has none of the small detail parts.
     // (The reduced hand is a mitten: it has no separate digits.)
     const tris = (gs, names) => names.reduce((n, k) => n + (gs[k] ? gs[k].index.count / 3 : 0), 0);
-    const limbs = ['pants', 'sock', 'cleat', 'upperArm', 'sleeve', 'forearm', 'glove', 'digit0', 'digit1', 'digit2', 'digit3', 'digit4'], small = ['belt', 'collar', 'tape', 'band', 'backPlate', 'studs', 'strap', 'faceDetails', 'towel', 'eyes', 'lids'];
+    const limbs = ['pants', 'sock', 'cleat', 'upperArm', 'sleeve', 'forearm', 'glove', 'digit0', 'digit1', 'digit2', 'digit3', 'digit4'], small = ['belt', 'collar', 'tape', 'band', 'studs', 'strap', 'faceDetails', 'towel', 'eyes', 'lids'];
     const worn = total(full) + tris(full, limbs) + tris(full, ['studs', 'tape', 'band']) - tris(full, ['hardware']);
     const wornLow = total(low) + tris(low, limbs) - tris(low, ['hardware']) - tris(low, small);
     // Jointed fingers, one-piece pants, a face and rounder limbs and torso took
     // the full level from 13,600 to about 17,000, eyes, lids and a modelled face
-    // a thousand more; the reduced level is as it was.
-    assert.ok(worn < 18750 && wornLow < 3300, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
+    // a thousand more, shaped shoes and the helmet's hardware 2,700; the reduced
+    // level is as it was.
+    assert.ok(worn < 21700 && wornLow < 3400, `triangles per athlete: ${worn} full, ${wornLow} reduced`);
   } finally { for (const g of [...Object.values(full), ...Object.values(low)]) g.dispose(); }
 });
 
@@ -167,7 +169,7 @@ modelTest('jersey numerals are closed block shapes inside their cell, and atlas 
     uniform.drawNumber(ctx, n, 0, 0, 14, '#fff');
     const digits = String(n).length;
     assert.ok(moves >= digits && closed === moves, `${n}: every outline is closed`);
-    const width = digits * 10 + (digits - 1) * 2.3;
+    const width = digits * 10 + (digits - 1) * uniform.GLYPH_GAP;
     for (const [x, y] of points) assert.ok(x >= -1e-9 && x <= width + 1e-9 && y >= -1e-9 && y <= 14 + 1e-9, `${n}: (${x}, ${y}) inside the cell`);
   }
   const own = ['torso', 'sleeveL', 'sleeveR'], shared = ['white', 'leg', 'hips', 'sock'];

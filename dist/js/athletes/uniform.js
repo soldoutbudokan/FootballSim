@@ -92,7 +92,7 @@ const GLYPHS = {
 };
 // A numeral on a jersey is a good deal taller than it is wide.
 const GLYPH_WIDTH = 0.84;
-const GLYPH_GAP = 2.9;
+export const GLYPH_GAP = 2.9;
 
 // Draws `text` centred at (cx, cy) with glyph height h (px). `squeeze` scales
 // horizontally to compensate for the texture's unequal u/v densities.

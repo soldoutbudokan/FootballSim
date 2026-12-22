@@ -395,6 +395,16 @@ export function createGeometries({ low = false, hero = false } = {}) {
     neck: loft([
       { y: 0.235, w: 0.13, d: 0.122 }, { y: 0.3, w: 0.114, d: 0.1 }, { y: 0.35, w: 0.09, d: 0.077, z: -0.004 }, { y: 0.39, w: 0.077, d: 0.072, z: -0.004 }, { y: 0.47, w: 0.067, d: 0.067 },
     ], { ...L(14, 1, 10), capBottom: false, ao: AO.neck }),
+    // The lower leg of a pair of long trousers (staff, officials): straight
+    // down from over the knee, breaking on the shoe.
+    trouser: loft([
+      { y: 0.03, w: 0.054, d: 0.056 }, { y: 0.0, w: 0.066, d: 0.07 }, { y: -0.05, w: 0.0685, d: 0.0745 }, { y: -0.12, w: 0.0675, d: 0.0735, z: -0.003 },
+      { y: -0.24, w: 0.065, d: 0.0715, z: -0.005 }, { y: -0.34, w: 0.064, d: 0.07, z: -0.003 }, { y: -0.375, w: 0.0665, d: 0.0725, z: -0.001 }, { y: -0.405, w: 0.0635, d: 0.0705, z: 0.001 }, { y: -0.44, w: 0.067, d: 0.0745, z: 0.002 }, { y: -0.46, w: 0.0645, d: 0.073, z: 0.004 }, { y: -0.478, w: 0.0665, d: 0.076, z: 0.006 },
+    ], {
+      ...L(16, 1, 12), capTop: false, capBottom: false, ao: AO.sock,
+      // Folds round the ankle and behind the knee, a crease down the front and the back.
+      sculpt: (y, t) => 0.0035 * Math.sin(-y * 60 + 2 * Math.sin(t + 0.6)) * bumpAt(y, -0.415, 0.05) + 0.003 * Math.sin(-y * 70 + t) * bumpAt(y, -0.06, 0.05) + 0.0028 * Math.cos(2 * (t - FRONT)) ** 8 * smoothstep(-0.06, -0.16, y),
+    }),
     // The lower leg in its sock: calf high at the back, shin to the front, a
     // slim ankle.
     sock: loft([
@@ -871,7 +881,8 @@ export class Rig {
         return list;
       };
       body(thigh, geometry.pants, { scale: legScale, surface: SURFACE.pants, grain: grain(GRAIN.knit, 0.62 * limb, 0.64), uv: (u, v, n) => (seatUV.getX(n) >= 0 ? hipsPanel(seatUV.getX(n), seatUV.getY(n)) : legPanel(u, v)), blend: [knee(shin)], weights: hip, warp: pantsFit, ...dress('trousers') });
-      body(shin, geometry.sock, { scale: legScale, surface: SURFACE.sock, grain: grain(GRAIN.rib, 0.34 * limb, 0.45, 0.7), uv: region('sock', { shared: true, flipV: true }), blend: [knee(thigh), [foot, 0.05]], warp: ankleFit, ...dress('trousers') });
+      if (staff) body(shin, geometry.trouser, { scale: legScale, surface: SURFACE.pants, grain: grain(GRAIN.knit, 0.4 * limb, 0.5), uv: plain, blend: [knee(thigh), [foot, 0.03]], ...dress('trousers') });
+      else body(shin, geometry.sock, { scale: legScale, surface: SURFACE.sock, grain: grain(GRAIN.rib, 0.34 * limb, 0.45, 0.7), uv: region('sock', { shared: true, flipV: true }), blend: [knee(thigh), [foot, 0.05]], warp: ankleFit });
       // The shoe bends at the ball of the foot.
       const ball = { bone: 'toe' + i, radius: 0.026 * k, dir: FORWARD };
       body(foot, geometry.cleat, { scale: shoe, color: look.cleat, surface: SURFACE.cleat, grain: [GRAIN.leather, 12, 8, 0.25], uv: staff ? plain : region('shoe', { shared: true }), blend: [[shin, 0.04], ball] });
