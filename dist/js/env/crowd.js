@@ -424,12 +424,13 @@ vec4 crowdB = crowdA.a > 0.98 ? vec4(0.0) : crowdCard(crowdK + 1.0, crowdUV, cro
 // stand, it skims over half a dozen before it comes down to someone's head.
 vec4 crowdC = vec4(0.0), crowdAtC;
 float crowdSideC = 0.0;
-// (Of people a few pixels wide only specks of the third row show: its average does.)
+// (Between people a few pixels wide only specks of those behind show: the
+// average of their row does.)
 bool crowdNear = crowdAtA.z < 0.16;
 for (float k = 2.0; k < 9.0; k++) {
   float gap = (1.0 - crowdA.a) * (1.0 - crowdB.a) * (1.0 - crowdC.a);
   if (gap < 0.01 || vCrowd.y - CROWD_BACK - crowdK - k < 0.0) break;
-  crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, crowdNear, crowdSideC, crowdAtC);
+  crowdC += (1.0 - crowdC.a) * crowdCard(crowdK + k, crowdUV, crowdRatio, crowdClimb, crowdDU, crowdDV, crowdDRatio, crowdDRise, vCrowdInfo.y, crowdNear || gap > 0.4, crowdSideC, crowdAtC);
 }
 #endif
 // Else the stand itself where the ray meets it: dark behind and between
@@ -525,6 +526,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v15' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v16' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

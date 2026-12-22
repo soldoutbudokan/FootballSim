@@ -298,7 +298,7 @@ vec3 suiteRoom(vec2 g, vec2 s, float aa) {
     // The back wall: a counter with a pale top, screens above it.
     float tv = fract(h * 13.0), at = 1.2 + 1.2 * tv;
     float screen = suiteBelow(min(abs(p.x - at), abs(p.x - at - 2.3) + (tv < 0.5 ? 9.0 : 0.0)), 0.52, aa) * suiteBelow(abs(p.y - 2.25), 0.3, aa);
-    color = mix(wall * lit, mix(vec3(0.06, 0.13, 0.055), vec3(0.17, 0.19, 0.25), smoothstep(2.28, 2.34, p.y)) * (0.85 + 0.5 * tv), screen);
+    color = mix(wall * lit, mix(vec3(0.055, 0.085, 0.052), vec3(0.15, 0.17, 0.22), smoothstep(2.28, 2.34, p.y)) * (0.85 + 0.5 * tv), screen);
     color = mix(color, vec3(0.07, 0.045, 0.03), suiteBelow(p.y, 1.12, aa) * suiteBelow(abs(p.x - 3.0), 2.4, aa));
     color = mix(color, vec3(0.5, 0.45, 0.38), suiteBelow(abs(p.y - 1.14), 0.025, aa) * suiteBelow(abs(p.x - 3.0), 2.45, aa));
   }
