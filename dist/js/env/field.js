@@ -486,12 +486,12 @@ const PAINT = '#f2f1ea';
 export const TURF_LOOK = {
   stadium: {
     day: { color: '#4f6630', specTint: [0.9, 1, 0.62], stripe: 0.34 },
-    sunset: { color: '#3f6130', specTint: [0.85, 1, 0.65], stripe: 0.3, paint: 0.95, raked: 0.2 },
+    sunset: { color: '#456030', specTint: [0.85, 1, 0.65], stripe: 0.26, paint: 0.95, raked: 0.2, light: [1.2, 1.2] },
     night: { color: '#46602b', specTint: [0.9, 1, 0.7], stripe: 0.3, paint: 0.66 },
   },
   facility: {
     day: { color: '#435a2a', specTint: [0.9, 1, 0.66], stripe: 0.3, paint: 0.74, light: [1.28, 0.68] },
-    sunset: { color: '#405f2b', specTint: [0.85, 1, 0.65], stripe: 0.24, raked: 0.3 },
+    sunset: { color: '#405f2b', specTint: [0.85, 1, 0.65], stripe: 0.22, raked: 0.3, light: [1.25, 1.35] },
     night: { color: '#41562a', specTint: [0.92, 1, 0.7], stripe: 0.3, paint: 0.6 },
   },
 };

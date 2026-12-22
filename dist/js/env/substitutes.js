@@ -10,8 +10,9 @@ import { buildJerseyAtlas, helmetTexture, CLUBS, SKIN_TONES } from '../athletes/
 // pose baked once (athletes/figures.js) and drawn as instances: a draw call
 // per pose for the bodies and one for the helmets, however many men there
 // are. Their jerseys come from an atlas of their own, painted by the squad's
-// painter at half its scale: fourteen men in navy on the home side and fourteen
-// of the visitors across the field, each number worn by two at most.
+// painter at half its scale: fourteen numbers in navy on the home side and
+// fourteen of the visitors' across the field, each worn by three at most, well
+// apart.
 //
 // A man who stands less than a fourteenth of the picture tall, as nearly all
 // do from the game camera, is drawn from a coarse copy of his pose: its
@@ -52,11 +53,11 @@ export function lineup(benches) {
         add(side * BENCH_X, centre + seat + (random() - 0.5) * 0.3, toField + (random() - 0.5) * 0.5, random() < 0.6 ? 'seated' : 'waiting');
       }
     }
-    for (let group = 0, tries = 0; group < 9 && tries < 80; tries++) {
-      const x = side * (30.5 + random() * 1.5), z = sceneZ(36 + random() * 48);
-      if (!clear(x, z, 1.7)) continue;
+    for (let group = 0, tries = 0; group < 15 && tries < 200; tries++) {
+      const x = side * (30.4 + random() * 1.8), z = sceneZ(35 + random() * 50);
+      if (!clear(x, z, 1.5)) continue;
       group++;
-      const n = 1 + Math.floor(random() * 2.6);
+      const n = 1 + Math.floor(random() * 3.2);
       for (let i = 0; i < n; i++) {
         const mx = x + side * (i === 1 ? 0.25 : 0) + (random() - 0.5) * 0.3, mz = z + (i - (n - 1) / 2) * (0.85 + random() * 0.25);
         if (!clear(mx, mz, 0.72)) continue;

@@ -148,6 +148,8 @@ const VERTEX = /* glsl */`
   vec2 treeToField = clamp(treeFoot.xz, treeSpillArea.xy, treeSpillArea.zw) - treeFoot.xz;
   float treeOff = length(treeToField);
   vTreeGlow = vec4(treeLobes(treeToField / max(treeOff, 1e-3), treeFront, treeRight), 1.0 / (1.0 + treeOff * treeOff / 900.0));
+  // The banks point down: a crown's top stands above most of their light.
+  vTreeGlow.a *= mix(1.3, 0.22, smoothstep(1.0, 17.0, position.y * treeSize.y));
   vTreeAt = vec4(treeSize.w, position.y, max(0.0, -dot(treeSunward, treeFront)), dot(treeRight, treeSunward));
   vTreeSide = position.x * abs(treeSize.x);
 `;
@@ -271,7 +273,7 @@ export function buildTrees(parent, { manager, centre, ground, onLoad = () => {} 
       ['#include <lights_fragment_end>', ''],
     ]);
   };
-  material.customProgramCacheKey = () => 'trees-v7';
+  material.customProgramCacheKey = () => 'trees-v8';
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'trees';
   mesh.matrixAutoUpdate = false;

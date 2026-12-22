@@ -185,7 +185,8 @@ export function buildTeamBuilding(parent, shadows, glass = standard('#1b242c', 0
   const roofFront = front - B.overhang;
   batch.block(roof, cx + 1, B.height, (roofFront + back) / 2, width + 4, 0.45, back - roofFront + 0.5);
   // Light metal soffit under the overhang so it does not read as a black slab.
-  batch.block(standard('#b9bdc0', 0.6, 0.3), cx + 1, B.height - 0.04, roofFront + B.overhang / 2 + 0.1, width + 3.8, 0.05, B.overhang + 0.3);
+  // (Warm grey: it hangs over a lawn and takes its green.)
+  batch.block(standard('#cdbcbd', 0.9, 0), cx + 1, B.height - 0.04, roofFront + B.overhang / 2 + 0.1, width + 3.8, 0.05, B.overhang + 0.3);
   batch.block(silver, cx + 1, B.height - 0.05, roofFront - 0.25, width + 4, 0.6, 0.12);
   for (let x = glassX0 + 2; x < B.east - 3; x += 8) {
     batch.tube(silver, [x, 0, roofFront + 0.6], [x, B.height, roofFront + 0.6], 0.13, { segments: 10 });
