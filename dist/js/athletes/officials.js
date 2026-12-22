@@ -99,12 +99,20 @@ export class Crew {
     for (const m of this.men) {
       this.aim(m, state, to);
       let dx = to.x - m.x, dz = to.z - m.z;
-      // Give the players room.
+      // Give the players room, and step out of the way of one who is coming:
+      // to the side his path leaves open (off the field, if it is dead on).
+      let hurry = 0;
       for (const p of state.players) {
-        const ax = m.x - p.x, az = m.z - p.z, gap = Math.hypot(ax, az);
+        const ax = m.x - p.x, az = m.z - p.z, gap = Math.hypot(ax, az), vx = p.vx || 0, vz = p.vz || 0, pace = Math.hypot(vx, vz);
         if (gap < 3 && gap > 1e-3) { dx += ax / gap * (3 - gap) * 1.6; dz += az / gap * (3 - gap) * 1.6; }
+        if (pace < 2 || gap > 14) continue;
+        const ahead = (ax * vx + az * vz) / pace, aside = (ax * vz - az * vx) / pace, when = ahead / pace;
+        if (when < 0 || when > 1.3 || Math.abs(aside) > 2) continue;
+        const side = Math.abs(aside) > 0.35 ? Math.sign(aside) : Math.sign(vz * (m.x || 1)) || 1, step = (2 - Math.abs(aside)) * 4;
+        dx += side * vz / pace * step; dz -= side * vx / pace * step;
+        hurry = Math.max(hurry, 1 - when / 1.3);
       }
-      const far = Math.hypot(dx, dz), want = far < 0.25 ? 0 : Math.min(to.pace, 1.6 * far + 0.3), k = 1 - Math.exp(-dt * 3.2);
+      const far = Math.hypot(dx, dz), want = far < 0.25 ? 0 : Math.min(to.pace + 2 * hurry, 1.6 * far + 0.3), k = 1 - Math.exp(-dt * (3.2 + 6 * hurry));
       m.vx += ((far > 1e-3 ? dx / far : 0) * want - m.vx) * k;
       m.vz += ((far > 1e-3 ? dz / far : 0) * want - m.vz) * k;
       m.speed = Math.hypot(m.vx, m.vz);

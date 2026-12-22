@@ -365,3 +365,31 @@ poseTest('a hurry-up lineup: the pile gets up, everybody runs to the line and ta
   for (const p of s.players) assert.equal(action(p.id), 'ready', p.id);
   assert.ok(athletes.rigs.get('LT').world.head.y < 1.45, 'the left tackle is in his three-point stance');
 });
+
+poseTest('the passer\'s palms lie on the ball, one on each side, the throwing hand on the laces', async () => {
+  const { PASSER } = await import('../dist/js/athletes/hands.js');
+  const { ballRadiusAt } = await import('../dist/js/athletes/geometry.js');
+  const outs = PASSER.hands.map(h => {
+    const palm = h.wrist.clone().addScaledVector(h.point, 0.072).sub(PASSER.centre), along = palm.dot(PASSER.axis);
+    const out = palm.addScaledVector(PASSER.axis, -along);
+    assert.ok(Math.abs(along) < 0.09, 'within the fat of the ball');
+    const gap = out.length() - ballRadiusAt(along);
+    assert.ok(gap > 0 && gap < 0.045, `a palm's thickness from the leather (${gap.toFixed(3)} yd)`);
+    assert.ok(h.palm.dot(out) < 0, 'the palm faces the ball');
+    return out.normalize();
+  });
+  assert.ok(outs[0].dot(outs[1]) < -0.7, 'from opposite sides');
+  // The laces are under his right hand (the second), and its fingers run over them.
+  assert.ok(outs[1].dot(PASSER.laces) > 0.6 && PASSER.hands[1].point.dot(PASSER.laces) > 0.4);
+});
+
+poseTest('after a sack the man who got him flexes and those near him join in; the offense does not', async () => {
+  const { celebration } = await import('../dist/js/athletes/actions.js');
+  const ctx = { dead: true, state: { result: { kind: 'sack' } }, tackle: { tackler: 'E1' }, ball: { x: 0, z: 30 } };
+  const man = (id, team, seed, x = 4) => celebration({ spec: { team }, seed }, { id, x, z: 30 }, ctx);
+  assert.equal(man('E1', 'defense', 0.1), 'flex');
+  assert.equal(man('T1', 'defense', 0.9), 'pump');
+  assert.equal(man('FS', 'defense', 0.9, 25), null, 'too far off');
+  assert.equal(man('LT', 'offense', 0.9), null);
+  assert.equal(celebration({ spec: { team: 'defense' }, seed: 0.9 }, { id: 'E1', x: 0, z: 30 }, { ...ctx, dead: false }), null, 'not before the whistle');
+});

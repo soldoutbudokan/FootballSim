@@ -217,7 +217,9 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 pixel, float lod, bool smal
   float excited = crowdCheer * (kind > 1.5 ? 0.25 : 1.0), rise = 0.17 + 0.72 * g.x;
   float up = max(max(smoothstep(rise, rise + 0.07, excited), smoothstep(0.1 + 0.4 * h.y, 0.4 + 0.4 * h.y, crowdWaveHere)), steps);
   bool stands = up > 0.5;
-  float pick = floor(g.y * (stands ? 32.0 : 48.0)), jump = 0.0;
+  // Every third seat (standing, every other) draws from the same pictures: no
+  // two side by side are one person twice, or wear one number.
+  float apart = stands ? 2.0 : 3.0, pick = mod(floor(cell.x) + floor(cell.y), apart) + apart * floor(g.y * 16.0), jump = 0.0;
   bool towel = false;
   if (steps > 0.5) pick = 28.0 + floor(g.y * 3.0);
   else if (stands) {
@@ -526,6 +528,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v16' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v17' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }
