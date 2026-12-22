@@ -59,6 +59,14 @@ export function weathered(material, scale = 6, amount = 0.3) {
   return material;
 }
 
+// With multisampling, a triangle that covers only a corner of a pixel is shaded
+// for the pixel's middle, which can lie well outside it: its vertex colours are
+// then carried on past their ends, below black. Two hues of one shoe gave a
+// bright green dot that way. Centroid colours are read inside the triangle.
+for (const key of ['color_pars_vertex', 'color_pars_fragment']) {
+  if (!THREE.ShaderChunk[key].includes('centroid')) THREE.ShaderChunk[key] = THREE.ShaderChunk[key].replaceAll('varying vec', 'centroid varying vec');
+}
+
 export function canvasTexture(width, height, draw, { srgb = true } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = width;

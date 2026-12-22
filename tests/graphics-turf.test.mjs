@@ -104,6 +104,18 @@ turfTest('the turf look has an entry for every venue and time of day, applied fr
   assert.equal(uniforms.turfColor.value.getHexString(), new THREE.Color(field.TURF_LOOK.facility.day.color).getHexString());
 });
 
+turfTest('the numbers\u2019 outline map holds the true distance to a shape\u2019s edge, inside and out', () => {
+  // A band 20 texels wide whose lower edge covers 40% of its row of texels.
+  const w = 48, h = 48, cover = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) cover[y * w + x] = y > 10 && y <= 30 ? 1 : y === 10 ? 0.4 : 0;
+  const distance = field.outlineDistance(cover, w, h);
+  // Row y's middle lies y + 0.5 down; the edges at 10.6 and 31.
+  for (const y of [0, 4, 9, 11, 15, 20, 25, 30, 32, 40]) {
+    const expected = Math.min(y + 0.5 - 10.6, 31 - y - 0.5);
+    assert.ok(Math.abs(distance[y * w + 24] - expected) < 0.55, `row ${y}: ${distance[y * w + 24].toFixed(2)} for ${expected.toFixed(2)}`);
+  }
+});
+
 turfTest('the turf and tuft shader patches find their chunks and use no reserved names', () => {
   const turf = patched(turfMaterial());
   for (const name of ['turfMarks', 'turfSpecTint', 'textureGrad(turfNumbers', 'textureGrad(turfDirt']) assert.ok(turf.fragmentShader.includes(name), name);

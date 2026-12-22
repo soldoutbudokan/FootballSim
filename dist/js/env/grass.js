@@ -83,10 +83,10 @@ float tuftPaintCover(vec2 p, bool numerals) {
   float kn = clamp(floor(zl / 10.0 + 0.5), 1.0, 9.0), zc = 10.0 + 10.0 * kn;
   float side = p.x < 0.0 ? -1.0 : 1.0, v = -side * (p.x - side * (HW - 13.0));
   vec2 cell = vec2((side * (p.y - zc) + BW) / (2.0 * BW), (v + 1.0) * 0.5);
-  if (numerals && cell.x > 0.0 && cell.x < 1.0 && cell.y > 0.0 && cell.y < 1.0) {
+  if (numerals && abs(cell.x - 0.5) < 0.55 && abs(cell.y - 0.5) < 0.58) {
     float value = 5.0 - abs(5.0 - kn);
     vec2 atlas = vec2((value - 1.0 + (17.0 + cell.x * 266.0) / 300.0) / 5.0, (16.0 + cell.y * 168.0) / 200.0);
-    cover = max(cover, textureLod(tuftNumbers, atlas, 1.0).a);
+    cover = max(cover, textureLod(tuftNumbers, atlas, 1.0).g);
   }
   float du = (p.y - zc) * (kn < 5.0 ? -1.0 : 1.0);
   float arrowHalf = 0.25 * (1.0 - clamp((du - (BW + 0.2)) / 0.97, 0.0, 1.0));
@@ -106,16 +106,19 @@ uniform float tuftStripe;
 uniform float tuftFocal;     // pixels per yard of height at one yard from the lens
 attribute vec4 tuftOffset;   // tile x, tile z (scene), height, yaw
 attribute float tuftShade;
-varying float vTuftShade;
-varying float vTuftHeight;
-varying float vTuftBand;
-varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
-varying vec2 vTuftAcross;    // the card's direction along the ground (scene x, z)
+centroid varying float vTuftShade;
+centroid varying float vTuftHeight;
+centroid varying float vTuftFar;      // 0 near the lens, 1 where the last blades stand
+centroid varying float vTuftBand;
+centroid varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
+centroid varying vec2 vTuftAcross;    // the card's direction along the ground (scene x, z)
 uniform vec4 tuftFeet[${FEET}]; // shoes on the ground: heel and ball (scene x, z of each)
 uniform sampler2D tuftArt;   // the stadium's painted end zones and mark (premultiplied, field.js)
-varying vec4 vTuftArt;       // the paint of that this tuft stands in
+centroid varying vec4 vTuftArt;       // the paint of that this tuft stands in
 `;
 
+// (Centroid: a card seen nearly edge on covers a sliver of a pixel, and at the
+// pixel's middle its values would be those of a point far off the card.)
 const FRAGMENT_PARS = /* glsl */`
 uniform vec3 tuftColor;
 uniform vec3 tuftPaint;
@@ -123,12 +126,13 @@ uniform vec3 tuftSpecTint;
 uniform vec3 tuftRaked;
 uniform vec2 tuftLight;
 uniform float tuftStripe;
-varying float vTuftShade;
-varying float vTuftHeight;
-varying float vTuftBand;
-varying vec3 vTuftField;
-varying vec2 vTuftAcross;
-varying vec4 vTuftArt;
+centroid varying float vTuftShade;
+centroid varying float vTuftHeight;
+centroid varying float vTuftFar;
+centroid varying float vTuftBand;
+centroid varying vec3 vTuftField;
+centroid varying vec2 vTuftAcross;
+centroid varying vec4 vTuftArt;
 `;
 
 const BEGIN_VERTEX = /* glsl */`
@@ -136,8 +140,14 @@ vec2 rel = tuftOffset.xy - tuftFocus.xz;
 vec2 site = tuftFocus.xz + rel - tuftTile * floor(rel / tuftTile + 0.5);
 // Fade with distance from the camera: tufts only read as blades up close,
 // and one under two pixels tall is a smudge, not a blade.
-float fade = 1.0 - smoothstep(8.0, 14.0, length(site - cameraPosition.xz));
-fade *= 1.0 - smoothstep(0.8, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile));
+// Each goes at a distance of its own, or from a low camera, where those few
+// yards are a finger's breadth of the picture, the blades would end in a line.
+float tuftAway = length(site - cameraPosition.xz), tuftReach = mix(10.5, 14.5, fract(tuftShade * 91.7));
+float fade = 1.0 - smoothstep(0.7, 1.0, tuftAway / tuftReach);
+// Before that they dissolve into the ground (see the coverage below), which is
+// lighter than them in one mown band and darker in the next.
+vTuftFar = clamp((tuftAway - 4.0) / 8.0 + 0.24 * (fract(tuftShade * 53.9) - 0.5), 0.0, 1.0);
+fade *= 1.0 - smoothstep(0.75, 1.0, length(site - tuftFocus.xz) / (0.5 * tuftTile) + 0.3 * fract(tuftShade * 37.3));
 fade *= smoothstep(1.5, 3.0, tuftOffset.z * tuftFocal / max(distance(vec3(site.x, 0.0, site.y), cameraPosition), 0.1));
 vec2 sim = vec2(site.x, -site.y);
 vec2 local = (tuftVenue < 0.5 && sim.x > 31.666667) ? vec2(sim.x - tuftSecondX, sim.y) : sim;
@@ -281,10 +291,10 @@ export class GrassTufts {
         '#include <map_fragment>',
         /* glsl */`
         vec4 tuft = texture2D(map, vMapUv);
-        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.92 + 0.14 * vTuftShade) * (0.36 + 1.36 * tuft.r);
+        vec3 tuftAlbedo = tuftColor * (1.0 + 0.5 * tuftStripe * vTuftBand) * (0.92 + 0.14 * vTuftShade) * mix(0.36 + 1.36 * tuft.r, 1.16, 0.7 * vTuftFar);
         // Blade by blade from blue-green to straw; the thatch at the roots is brown.
         tuftAlbedo *= mix(vec3(0.86, 1.0, 1.02), vec3(1.26, 1.07, 0.78), tuft.b * tuft.b + 0.12 * vTuftShade);
-        tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), smoothstep(0.0, 0.4, vTuftHeight));
+        tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), max(vTuftFar, smoothstep(0.0, 0.4, vTuftHeight)));
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
         // In the border there is so much of it that the roots are white too: a
@@ -298,9 +308,13 @@ export class GrassTufts {
         diffuseColor = vec4(tuftAlbedo, tuft.a);
         `,
       );
+      // Far blades cover fewer of a pixel's samples. All the blades in a pixel
+      // leave the same ones open, so the ground shows through however many
+      // stand behind each other.
+      shader.fragmentShader = replaceOnce(shader.fragmentShader, '#include <alphatest_fragment>', '#include <alphatest_fragment>\n diffuseColor.a *= 1.0 - 0.9 * vTuftFar;');
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v13';
+    material.customProgramCacheKey = () => 'grass-tufts-v17';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

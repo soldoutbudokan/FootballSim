@@ -55,8 +55,50 @@ function roundedRect(c, x, y, w, h, r) {
 // a gap for the yard line through the middle: 9.5 ft x 6 ft.
 export const NUMBER_BLOCK = { widthFt: 9.5, heightFt: 6, gapFt: 1.5 };
 const ATLAS = { cellW: 300, cellH: 200, scale: 28, cells: 5 };
+const REACH = 16;   // texels either side of an outline that its distance is kept for
+
+// Squared distance to the nearest set texel, along one line of the grid
+// (Felzenszwalb and Huttenlocher's lower envelope of parabolas).
+function envelope(grid, start, stride, n, f, v, z) {
+  for (let q = 0; q < n; q++) f[q] = grid[start + q * stride];
+  let k = 0;
+  v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s;
+    do {
+      const r = v[k];
+      s = (f[q] - f[r] + q * q - r * r) / (2 * (q - r));
+    } while (s <= z[k] && --k >= 0);
+    k++;
+    v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  for (let q = 0, i = 0; q < n; q++) {
+    while (z[i + 1] < q) i++;
+    grid[start + q * stride] = f[v[i]] + (q - v[i]) ** 2;
+  }
+}
+
+// From coverage (0..1 per texel) to the signed distance to its outline, in
+// texels, positive inside.
+export function outlineDistance(cover, w, h) {
+  const FAR = 1e9, inside = new Float64Array(w * h), outside = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const a = cover[i];
+    outside[i] = a >= 1 ? 0 : a <= 0 ? FAR : Math.max(0, 0.5 - a) ** 2;
+    inside[i] = a >= 1 ? FAR : a <= 0 ? 0 : Math.max(0, a - 0.5) ** 2;
+  }
+  const n = Math.max(w, h), f = new Float64Array(n), v = new Uint16Array(n), z = new Float64Array(n + 1);
+  for (const grid of [inside, outside]) {
+    for (let x = 0; x < w; x++) envelope(grid, x, w, h, f, v, z);
+    for (let y = 0; y < h; y++) envelope(grid, y * w, 1, w, f, v, z);
+  }
+  return Float32Array.from(inside, (d, i) => Math.sqrt(d) - Math.sqrt(outside[i]));
+}
+// Red holds the distance to the outline, for edges as clean as the lines'
+// however near or slanted they are seen; green how much of the texel is
+// painted, whose mips serve the numbers far away.
 function numberAtlas() {
-  const texture = canvasTexture(ATLAS.cellW * ATLAS.cells, ATLAS.cellH, (c, w, h) => {
+  const drawn = canvasTexture(ATLAS.cellW * ATLAS.cells, ATLAS.cellH, (c, w, h) => {
     c.clearRect(0, 0, w, h);
     c.fillStyle = c.strokeStyle = '#ffffff';
     c.lineWidth = STROKE;
@@ -75,9 +117,23 @@ function numberAtlas() {
       });
     }
   }, { srgb: false });
-  texture.generateMipmaps = true;
+  const w = ATLAS.cellW * ATLAS.cells, h = ATLAS.cellH, data = new Uint8Array(w * h * 2), cover = new Float32Array(w * h);
+  const pixels = drawn.image.getContext('2d').getImageData(0, 0, w, h)?.data;
+  drawn.dispose();
+  // (Rows are stored bottom first, as the shader counts them.)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) cover[(h - 1 - y) * w + x] = (pixels?.[(y * w + x) * 4 + 3] ?? 0) / 255;
+  const distance = outlineDistance(cover, w, h);
+  for (let i = 0; i < w * h; i++) {
+    data[i * 2] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + distance[i] / (2 * REACH))));
+    data[i * 2 + 1] = Math.round(255 * cover[i]);
+  }
+  const texture = new THREE.DataTexture(data, w, h, THREE.RGFormat);
+  texture.unpackAlignment = 1;
+  texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.anisotropy = 8;
+  texture.needsUpdate = true;
   return texture;
 }
 
@@ -207,7 +263,10 @@ float fieldPaint(vec2 p, vec2 fw) {
   float v = -side * (p.x - xc);           // up = toward the middle of the field
   const float BW = 1.583333;              // half block width (9.5 ft)
   vec2 cell = vec2((u + BW) / (2.0 * BW), (v + 1.0) * 0.5);
-  float inside = step(0.0, cell.x) * step(cell.x, 1.0) * step(0.0, cell.y) * step(cell.y, 1.0);
+  // (The digits fill the block: a margin round it holds the soft outer half of
+  // their edges.)
+  vec2 beyond = abs(cell - 0.5) - vec2(0.55, 0.58);
+  float inside = step(beyond.x, 0.0) * step(beyond.y, 0.0);
   float value = 5.0 - abs(5.0 - kn);      // 1..5 -> 10..50
   vec2 atlas = vec2((value - 1.0 + (17.0 + cell.x * 266.0) / 300.0) / 5.0, (16.0 + cell.y * 168.0) / 200.0);
   // The numbers cover a few per cent of the field, so the atlas is read only
@@ -223,7 +282,18 @@ float fieldPaint(vec2 p, vec2 fw) {
   atlasDx *= sharpen;
   atlasDy *= sharpen;
 #endif
-  if (inside > 0.0) paint = max(paint, textureGrad(turfNumbers, atlas, atlasDx, atlasDy).a);
+  if (inside > 0.0) {
+    // The outline's distance (yards) and which way it runs give the same box
+    // filter as the lines have. Where a pixel is as wide as a stroke that no
+    // longer holds, and the painted share of the footprint takes over.
+    const vec2 texel = vec2(1.0 / ${ATLAS.cellW * ATLAS.cells}.0, 1.0 / ${ATLAS.cellH}.0);
+    float ink = textureLod(turfNumbers, atlas, 0.0).r - 0.5;
+    vec2 slope = vec2(textureLod(turfNumbers, atlas + vec2(1.5 * texel.x, 0.0), 0.0).r, textureLod(turfNumbers, atlas + vec2(0.0, 1.5 * texel.y), 0.0).r) - 0.5 - ink;
+    slope = abs(slope) / max(length(slope), 1e-4);
+    float footing = max(dot(slope, fw.yx), 0.006);
+    float cover = clamp(ink * ${(2 * REACH / (3 * ATLAS.scale)).toFixed(5)} / footing + 0.5, 0.0, 1.0);
+    paint = max(paint, mix(cover, textureGrad(turfNumbers, atlas, atlasDx, atlasDy).g, smoothstep(0.1, 0.24, footing)));
+  }
 
   // Directional arrows beside every number except the 50, toward the nearer goal.
   float goalward = kn < 5.0 ? -1.0 : 1.0;
@@ -386,7 +456,7 @@ float turfCoat = paint;   // how much of the grass is under paint (for its sheen
 vec3 albedo = mix(grass, turfPaint * paintTone * (1.0 + 0.16 * turfStripe * clamp(nap, -1.0, 1.0)), paint);
 // Under the drawn blades it is the floor between them: in their shade and
 // without their gloss.
-float turfUnder = turfBlades * (1.0 - smoothstep(8.0, 14.0, eyeDistance)) * onField;
+float turfUnder = turfBlades * (1.0 - smoothstep(5.0, 12.5, eyeDistance)) * onField;
 diffuseColor.rgb = albedo * (1.0 - 0.12 * turfUnder * (1.0 - turfCoat));
 // Blades are glossy; painted and worn grass less so. Far away the blade
 // normals average out, so the surface is rougher there (no sparkle).
@@ -466,7 +536,7 @@ export function createTurfMaterial(textures) {
     shader.fragmentShader = fragment;
     applyBowlShade(shader);
   };
-  material.customProgramCacheKey = () => 'turf-v11-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
+  material.customProgramCacheKey = () => 'turf-v13-' + ('TURF_HQ' in material.defines ? 'hq' : 'lq') + ('TURF_ANISO' in material.defines ? '-af' : '') + ('TURF_STADIUM' in material.defines ? '-stadium' : '');
   return material;
 }
 
