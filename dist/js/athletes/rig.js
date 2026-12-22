@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { loft, mounds, angleBetween, shadeBy, helmetShell, helmetHardware, chinStrap, helmetVisor, glove, digits, HAND_DIGITS, pants, PANTS, cleat, cleatStuds, athleteFace, eyeballs, eyelids, faceDetails, HELMET_UV } from './geometry.js';
+import { loft, mounds, angleBetween, shadeBy, helmetShell, helmetHardware, chinStrap, helmetVisor, glove, digits, HAND_DIGITS, pants, PANTS, cleat, cleatStuds, athleteFace, eyeballs, eyelids, faceDetails, capGeometry, earGeometry, hairGeometry, mergeGeometries, HELMET_UV } from './geometry.js';
 import { solveTwoBone } from './ik.js';
 import { eulerQuat, SPINE_SPLIT } from './pose.js';
 import { hashString, SIDES, smoothstep, clamp, lerp, bump } from './math.js';
@@ -457,6 +457,8 @@ export function createGeometries({ low = false, hero = false } = {}) {
     face: athleteFace({ low, hero }),
     eyes: eyeballs(), lids: eyelids(),
     faceDetails: faceDetails(),
+    // A bare head's (the officials').
+    cap: mergeGeometries(capGeometry(low)), ears: mergeGeometries(earGeometry(low)), hair: hairGeometry(low),
     // A hand towel, curved around the front of the thigh.
     towel: (() => {
       const g = new THREE.BoxGeometry(0.085, 0.2, 0.006, 3, 6, 1);
@@ -731,7 +733,8 @@ export class Rig {
     const primary = texel('primary', 0.5, 0.5, atlas.shared || atlas.offset), trim = texel('torso', 0.4, 0.985, atlas.offset);
     const paint = color => (color === TEAM.navy ? { color: '#ffffff', uv: primary } : { color, uv: plain });
     // Staff wear plain colours, not the uniform atlas.
-    const staff = !!look.staff, dress = kind => (staff ? { color: look.dress[kind], uv: plain } : null);
+    // (An official's shirt is the atlas's: his stripes.)
+    const staff = !!look.staff, dress = kind => (staff && look.dress[kind] ? { color: look.dress[kind], uv: plain } : null);
     // Takes `share` of every entry of a weight list for another bone.
     const give = (list, bone, share) => {
       if (share <= 0) return list;
@@ -783,6 +786,8 @@ export class Rig {
       const low = 1 - smoothstep(-0.06, 0.1, v.y);
       v.x *= lerp(1, d.belly ** 0.2, low); v.z *= lerp(1, d.belly ** 0.5, low);
       v.z += 0.6 * paunch * front(v.z) * low / depth;
+      // No pads under a shirt: narrower across the top, the chest flatter.
+      if (look.cap) { const up = smoothstep(0.02, 0.2, v.y); v.x *= 1 - 0.1 * up; v.z *= 1 - 0.16 * up; }
     };
     body('pelvis', geometry.belt, { scale: hips, color: TEAM.belt, surface: SURFACE.belt, grain: grain(GRAIN.leather, 1, 0.04, 0.6), uv: plain, blend: [['abdomen', 0.06]], warp: beltFit, detail: true });
     // The lower jersey takes the bottom row of the torso panel (its side
@@ -817,6 +822,11 @@ export class Rig {
     body('head', geometry.eyes, { pos: faceAt, scale: helmetScale, surface: SURFACE.eye, uv: plain, detail: true });
     body('head', geometry.lids, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, uv: plain, detail: true });
     if (!atlas.faces) body('head', geometry.faceDetails, { pos: faceAt, scale: helmetScale, surface: SURFACE.skin, uv: plain, detail: true });
+    if (look.cap) {
+      body('head', geometry.cap, { color: look.cap, surface: SURFACE.cap, uv: plain });
+      body('head', geometry.ears, { pos: faceAt, scale: helmetScale, color: look.skin, surface: SURFACE.skin, uv: plain, detail: true });
+      body('head', geometry.hair, { pos: faceAt, scale: helmetScale, color: '#1c1613', surface: SURFACE.cap, uv: plain });
+    }
     if (!staff) {
       helmet('head', geometry.helmet, { pos: shell, scale: helmetScale, surface: SURFACE.shell });
       helmet('head', look.cage ? geometry.hardwareCage : geometry.hardware, { pos: shell, scale: helmetScale, surface: SURFACE.facemask, uv: whiteTexel });
@@ -830,7 +840,7 @@ export class Rig {
       const thigh = 'thigh' + i, shin = 'shin' + i, foot = 'foot' + i, upper = 'upper' + i, fore = 'fore' + i, hand = 'hand' + i;
       // Right-hand limbs are mirror images of the left.
       // (Staff wear a polo's short sleeve, not a cap over a shoulder pad, and trousers cut straight.)
-      const cap = staff ? 0.84 * limb ** 0.7 : 1.02 * limb ** 0.7, loose = staff ? 1.12 : 1;
+      const cap = staff ? 0.84 * limb ** 0.7 : 1.02 * limb ** 0.7, loose = staff ? (look.cap ? 1.3 : 1.12) : 1;
       const arms = 1 + (limb - 1) * 0.6, legScale = [s * limb * loose, k, limb * loose], armScale = [s * arms, k, arms], capScale = [s * cap, k, cap];
       // Muscle scales with the build, more in the legs than the arms; wrists and ankles much less.
       const slim = limb ** -0.5, wristFit = v => { const w = lerp(1, arms ** -0.5, smoothstep(-0.18, -0.33, v.y)); v.x *= w; v.z *= w; };
@@ -884,7 +894,9 @@ export class Rig {
       if (look.band && !look.armSleeve) body(upper, geometry.band, { scale: armScale, ...paint(look.band), surface: SURFACE.tape, grain: grain(GRAIN.rib, 0.46, 0.03, 0.7), chain: arm, detail: true });
       if (look.tape) body(fore, geometry.tape, { scale: armScale, color: '#ebe9e2', surface: SURFACE.tape, grain: grain(GRAIN.weave, 0.22, 0.09), uv: plain, blend: [[hand, 0.03]], chain: turn, warp: wristFit, detail: true });
       const gloveScale = [s * gs[0], gs[1], gs[2]], glove = { scale: gloveScale, ...paint(look.glove), surface: SURFACE.glove, grain: [GRAIN.leather, 4, 5, 0.22] };
-      body(hand, geometry.glove, { ...glove, blend: [{ bone: 'foreTwist' + i, radius: 0.03, pivot: hand, ownIsChild: true }] });
+      // (A bare hand has no cuff.)
+      const bare = staff ? v => { const w = lerp(1, 0.84, smoothstep(-0.05, 0, v.y)); v.x *= w; v.z *= w; } : null;
+      body(hand, geometry.glove, { ...glove, warp: bare, blend: [{ bone: 'foreTwist' + i, radius: 0.03, pivot: hand, ownIsChild: true }] });
       // Each digit is rigid between its joints and shared across them. The
       // reduced hand is a mitten with no digits.
       HAND_DIGITS.forEach(({ joints: [j1, j2] }, n) => {

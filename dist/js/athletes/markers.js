@@ -92,7 +92,7 @@ export class Markers {
 
   update(ctx, athletes, controlled, ball, menu) {
     let i = 0, f = 0;
-    for (const p of ctx.state.players) {
+    for (const p of athletes.cast ? athletes.cast(ctx.state) : ctx.state.players) {
       const rig = athletes.rigs.get(p.id);
       if (!rig) continue;
       const W = rig.world;

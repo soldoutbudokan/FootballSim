@@ -726,6 +726,48 @@ export function faceDetails() {
 }
 
 // ---------------------------------------------------------------------------
+// What a head without a helmet wears: the sideline staff (figures.js) and the
+// officials (officials.js).
+
+export function capGeometry(far = false) {
+  // A crown over the top of the head and a bill out in front, in the head's frame.
+  const crown = new THREE.SphereGeometry(1, far ? 8 : 14, far ? 4 : 7, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  crown.scale(0.092, 0.075, 0.103); crown.translate(0, 0.137, -0.004);
+  const bill = far ? new THREE.BoxGeometry(0.15, 0.012, 0.1, 2, 1, 2) : new THREE.BoxGeometry(0.15, 0.012, 0.1, 4, 1, 3), p = bill.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setZ(i, z - 2.6 * x * x * (z > 0 ? 1 : 0)); p.setY(i, p.getY(i) - 0.5 * x * x - 0.12 * Math.max(0, z)); }
+  bill.rotateX(0.1); bill.translate(0, 0.137, 0.122);
+  return [crown, bill];
+}
+
+// Ears, in the face's frame (faceFrame): only a helmet hides that a head has none. Two
+// flat shells, the rim thicker than the hollow inside it.
+export function earGeometry(far = false) {
+  return [1, -1].map(side => {
+    const g = new THREE.SphereGeometry(1, far ? 6 : 12, far ? 5 : 9), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), round = Math.hypot(y, z), hollow = x * side > 0 ? 0.75 * Math.exp(-((round / 0.5) ** 2)) : 0;
+      // Narrower at the lobe, its top leaning back and out.
+      p.setXYZ(i, side * (0.079 + 0.006 * (Math.abs(x) - hollow) * Math.sign(x * side) + 0.006 * Math.max(0, y) + 0.005 * Math.max(0, -z)), 0.033 * y, -0.008 + (y < 0 ? 0.0165 + 0.005 * (1 + y) : 0.0215) * z - 0.008 * y);
+    }
+    return g;
+  });
+}
+
+// Cropped hair for a bare head under a cap, in the face's frame: a shell round
+// the back and down to the sideburns.
+export function hairGeometry(low = false) {
+  const g = new THREE.SphereGeometry(1, low ? 8 : 18, low ? 4 : 8, 0.12, Math.PI - 0.24, 0.3 * Math.PI, 0.37 * Math.PI), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = -p.getX(i), y = p.getY(i), z = -p.getZ(i);
+    // Down to the nape behind, to the top of the ear at the sides.
+    const back = Math.min(1, -z / 0.7);
+    p.setXYZ(i, 0.0818 * x, 0.022 + (y < 0 ? 0.062 + 0.055 * back : 0.075) * y, 0.004 + 0.098 * z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// ---------------------------------------------------------------------------
 // Hands and feet
 
 // Left glove: palm faces +X, thumb on the -Z side, fingers along -Y. The

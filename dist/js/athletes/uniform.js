@@ -260,6 +260,22 @@ function paintJersey(ctx, x0, y0, spec, index = 0, game = false) {
   }
 }
 
+// The officials' shirt: black and white stripes down the body and the
+// sleeves, a black collar, cuffs and side panels, and a small flash on the chest.
+function paintStripes(ctx, x0, y0) {
+  const white = '#eceae4', black = '#17181b', p = painter(ctx, x0, y0, 'torso');
+  p.rect(0, 0, 1, 1, white, 5 * PX);
+  const pairs = 12;
+  for (let i = 0; i < pairs; i++) p.rect((i + 0.25) / pairs, -0.02, (i + 0.75) / pairs, 1.02, black);
+  p.rect(-0.01, 0.955, 1.01, 1.03, black);
+  for (const name of ['sleeveL', 'sleeveR']) {
+    const s = painter(ctx, x0, y0, name);
+    s.rect(0, 0, 1, 1, white, 5 * PX);
+    for (let i = 0; i < 6; i++) s.rect((i + 0.25) / 6, -0.02, (i + 0.75) / 6, 1.02, black);
+    s.rect(-0.02, -0.03, 1.02, 0.09, black);
+  }
+}
+
 // A side's cell: white, its first colour, the pant leg, the hips and the sock.
 function paintShared(ctx, x0, y0, club) {
   const cellW = ATLAS.cellW * PX, cellH = ATLAS.cellH * PX;
@@ -355,10 +371,16 @@ function paintFaces(ctx, x0, y0) {
 // match (jerseyFor); atlas.dress(game) changes everybody's clothes.
 export function buildJerseyAtlas(players, { scale: px = 2, defer = false, game = false } = {}) {
   const { cols, rows } = ATLAS;
-  if (players.length >= cols * rows - 2) throw new Error('Jersey atlas holds ' + (cols * rows - 3) + ' players');
   const last = cols * rows - 1, offsets = new Map();
   const origin = (col, row) => [(col * ATLAS.cellW + ATLAS.pad) / (cols * ATLAS.cellW), 1 - ((row + 1) * ATLAS.cellH - ATLAS.pad) / (rows * ATLAS.cellH)];
+  // Those who bring a cell of their own (`cell`: the officials' stripes) share
+  // one, after everybody's.
+  const guests = players.filter(p => p.cell);
+  players = players.filter(p => !p.cell);
+  if (guests.length && players.length >= cols * rows - 3) throw new Error('Jersey atlas has no cell left for the officials');
   players.forEach((spec, i) => offsets.set(spec.id, origin(i % cols, Math.floor(i / cols))));
+  for (const g of guests) offsets.set(g.id, origin((last - 3) % cols, Math.floor((last - 3) / cols)));
+  if (players.length >= cols * rows - 2) throw new Error('Jersey atlas holds ' + (cols * rows - 3) + ' players');
   let ctx = null, pending = false;
   const paint = () => {
     const cellW = ATLAS.cellW * px, cellH = ATLAS.cellH * px;
@@ -370,6 +392,7 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false, game =
       ctx.restore();
     });
     for (const [cell, club] of [[last, CLUBS.home], [last - 2, game ? CLUBS.visitors : CLUBS.home]]) paintShared(ctx, (cell % cols) * cellW, Math.floor(cell / cols) * cellH, club);
+    if (guests.length) paintStripes(ctx, ((last - 3) % cols) * cellW, Math.floor((last - 3) / cols) * cellH);
     paintFaces(ctx, ((last - 1) % cols) * cellW, Math.floor((last - 1) / cols) * cellH);
     PX = 1;
   };
@@ -675,7 +698,7 @@ function leatherNormal() {
 export const SURFACE = {
   cloth: [0.76, 0, 0.2], pants: [0.7, 0, 0.17], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.5, 0, 0.1],
   eye: [0.12, 0, 0], sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
-  collar: [0.85, 0, 0.2],
+  collar: [0.85, 0, 0.2], cap: [0.9, 0, 0.1],
   shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.5, 0, 0], visor: [0.05, 0.85, 0],
 };
 

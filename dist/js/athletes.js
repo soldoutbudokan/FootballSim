@@ -10,6 +10,7 @@ import { Markers } from './athletes/markers.js';
 import { tackleContext, inferTackle, contactThreats, recentMiss } from './athletes/tackle.js';
 import { handoffMesh } from './athletes/ballskills.js';
 import { Wear } from './athletes/wear.js';
+import { OFFICIALS, Crew, signalPose } from './athletes/officials.js';
 
 // Everything that moves: the athletes, the ball, the control indicator and
 // the contact shadows. Scene units are yards; simulation +z maps to scene -z.
@@ -59,8 +60,11 @@ export const HELMET_REFLECTION = 1.6;
 export class Athletes {
   // options.camera: the scene camera, for the distance level of detail
   // (without it the controlled player stands in for the camera);
-  // options.quality: the graphics profile it starts with.
-  constructor(scene, players, options = {}) {
+  // options.quality: the graphics profile it starts with; options.officials:
+  // whether the crew in stripes is built (it shows only in a match).
+  constructor(scene, squad, options = {}) {
+    const players = options.officials ? [...squad, ...OFFICIALS] : squad;
+    this.crew = options.officials ? new Crew(OFFICIALS) : null;
     this.scene = scene;
     this.camera = options.camera || null;
     this.handheld = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
@@ -143,6 +147,8 @@ export class Athletes {
   // Dressed for a match (the stadium: the club in navy, the visitors in white
   // and crimson) or for practice (all of them the club's).
   setGame(game) {
+    this.game = !!game;
+    if (this.crew) this.crew.placed = false;
     this.materials.atlas.dress(game);
     const shells = helmetTexture(game);
     for (const helmet of this.squad.variants('helmet')) if (helmet.map !== shells) { helmet.map = shells; helmet.needsUpdate = true; }
@@ -186,11 +192,12 @@ export class Athletes {
     const fresh = this.fresh ||= new Uint8Array(levels.length);
     close.length = 0;
     here.fill(0); fresh.fill(0);
-    for (const p of state.players) { const i = this.index.get(p.id); if (i !== undefined) here[i] = 1; }
+    const cast = this.cast(state);
+    for (const p of cast) { const i = this.index.get(p.id); if (i !== undefined) here[i] = 1; }
     for (let i = 0; i < levels.length; i++) if (!here[i]) levels[i] = HIDDEN; else if (levels[i] === HIDDEN) { levels[i] = 0; fresh[i] = 1; }
     // A new shot (a cut, a change of lens) starts with everybody at his level.
     const cut = !eye || !this.lastEye || this.lastEye.distanceToSquared(eye) > 9 || Math.abs(lens.fov - this.lastFov) > 8;
-    for (const p of state.players) {
+    for (const p of cast) {
       const i = this.index.get(p.id);
       if (i === undefined) continue;
       const d = eye ? Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) : Math.hypot(p.x - controlled.x, p.z - controlled.z) + 11;
@@ -201,11 +208,11 @@ export class Athletes {
     }
     if (near > 0) this.chooseHeroes(close, near);
     // Nobody walks through the lens: a man whose body it touches is not drawn.
-    if (eye && eye.y < 2.6) for (const p of state.players) {
+    if (eye && eye.y < 2.6) for (const p of cast) {
       const i = this.index.get(p.id);
       if (i !== undefined && Math.hypot(p.x - eye.x, Math.max(0, eye.y - 1.9), -p.z - eye.z) < LENS_CLEAR) levels[i] = LENS;
     }
-    for (const p of state.players) {
+    for (const p of cast) {
       const i = this.index.get(p.id);
       if (i === undefined) continue;
       // Nobody fades into a close-up, onto the field, or across a jump of
@@ -257,6 +264,7 @@ export class Athletes {
       if (eye) anim.rig.setFingers(Math.hypot(p.x - eye.x, 1.1 - eye.y, -p.z - eye.z) * lens.scale < (anim.rig.fingersOn ? 26 : 22));
       anim.rig.apply(anim.update(p, ctx), p.x, p.z, anim.yaw);
     }
+    if (this.crew && this.game) this.workOfficials(state, ctx, menu, eye, lens);
     // Stains build up in live play only, never on the title screen or in a
     // replay; a new session (leaving the title screen) starts clean.
     if (this.inMenu && !menu) this.wear.reset();
@@ -271,6 +279,28 @@ export class Athletes {
     // are current when update() returns, whatever the scene's auto-update.
     this.group.updateMatrixWorld(true);
     return controlled;
+  }
+
+  // Everybody drawn this frame: the players, and in a match the officials.
+  cast(state) {
+    if (!this.crew || !this.game) return state.players;
+    const all = this.castList ||= [];
+    all.length = 0;
+    all.push(...state.players, ...this.crew.men);
+    return all;
+  }
+
+  // The officials walk by the players' animator: for them the play is always
+  // on (no stances, no tackles, nothing of a dead ball's posture but its ease).
+  workOfficials(state, ctx, menu, eye, lens) {
+    const own = Object.assign(this.crewContext ||= {}, ctx, { presnap: false, lining: false, dead: true, phase: 'dead', holderId: null, carrierId: null, tackle: null, miss: null, mesh: null, brace: 0 });
+    for (const m of this.crew.update(state, ctx.dt, ctx.reset)) {
+      const anim = this.animators.get(m.id);
+      if (eye) anim.rig.setFingers(Math.hypot(m.x - eye.x, 1.1 - eye.y, -m.z - eye.z) * lens.scale < (anim.rig.fingersOn ? 26 : 22));
+      const pose = anim.update(m, own);
+      signalPose(pose, m.signal, m, anim.rig.dims);
+      anim.rig.apply(pose, m.x, m.z, anim.yaw);
+    }
   }
 
   // Per-frame facts shared by every animator.
@@ -386,6 +416,7 @@ export class Athletes {
       const rig = this.rigs.get(id);
       if (rig) visit(rig.world, rig.dims);
     }
+    if (this.crew && this.game) for (const m of this.crew.men) { const rig = this.rigs.get(m.id); visit(rig.world, rig.dims); }
     return true;
   }
 

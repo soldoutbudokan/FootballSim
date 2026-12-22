@@ -57,7 +57,7 @@ export class FieldScene {
     this.environment = new Environment(this.scene, this.renderer, this.assetManager);
     // The procedural athletes, swapped for skinned characters when a model is
     // published (dist/models/player.glb) or ?athletes= asks for them.
-    this.athletes = new AthletesLayer(this.scene, players, { Athletes, camera: this.camera, quality: this.profile, manager: this.assetManager });
+    this.athletes = new AthletesLayer(this.scene, players, { Athletes, camera: this.camera, quality: this.profile, manager: this.assetManager, officials: true });
     this.athletes.setLighting(this.environment.lighting.preset);
     // Helmets mirror the venue more strongly than cloth and skin do.
     this.environment.onEnvironment = (texture, preset) => this.athletes.setEnvironment(texture, preset);

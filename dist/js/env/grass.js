@@ -28,10 +28,10 @@ const HIGH_CAMERA = 6, HIGH_SHARE = 0.3;
 function tuftTexture() {
   const random = makeRandom(902), W = 256, H = 128, data = new Uint8Array(W * H * 4);
   for (let i = 0; i < W * H; i++) data.set([96, 128, 90, 0], i * 4);
-  const BLADES = 54;
+  const BLADES = 70;
   for (let n = 0; n < BLADES; n++) {
     const x = 14 + random() * (W - 28), tall = H * (0.42 + random() * 0.56) * (0.8 + 0.2 * n / BLADES), lean = (random() - 0.5) * 58;
-    const width = 5 + random() * 4.5, shade = 0.5 + 0.5 * random() * (0.5 + 0.5 * n / BLADES) + 0.12 * n / BLADES, turn = random(), hue = random();
+    const width = 3.8 + random() * 3.6, shade = 0.5 + 0.5 * random() * (0.5 + 0.5 * n / BLADES) + 0.12 * n / BLADES, turn = random(), hue = random();
     for (let y = 0; y < tall; y++) {
       const t = y / tall, middle = x + lean * t * t, half = 0.5 * width * (1 - t ** 1.7) + 0.25;
       for (let i = Math.max(0, Math.floor(middle - half - 1)); i <= Math.min(W - 1, Math.ceil(middle + half + 1)); i++) {
@@ -265,17 +265,20 @@ export class GrassTufts {
         tuftAlbedo *= mix(vec3(1.12, 0.92, 0.8), vec3(1.0), smoothstep(0.0, 0.4, vTuftHeight));
         // Paint is sprayed from above: it coats the tips and only partly the roots.
         float tuftCoat = tuftPaintCover(vTuftField.xy, true) * vTuftField.z;
-        tuftCoat *= mix(0.55, 1.0, vTuftHeight);
+        // In the border there is so much of it that the roots are white too: a
+        // dark foot to every tuft drew a net of cracks over it.
+        float tuftDeep = step(26.63, abs(vTuftField.x)) + step(vTuftField.y, 0.03) + step(119.97, vTuftField.y);
+        tuftCoat *= mix(mix(0.55, 0.97, min(tuftDeep, 1.0)), 1.0, vTuftHeight);
         float tuftSprayed = mix(0.7, 1.0, vTuftHeight);
         tuftAlbedo = tuftAlbedo * (1.0 - tuftSprayed * vTuftArt.a) + tuftSprayed * vTuftArt.rgb * (0.55 + 0.5 * tuft.r);
-        tuftAlbedo = mix(tuftAlbedo, tuftPaint * (0.6 + 0.4 * tuft.r), tuftCoat);
+        tuftAlbedo = mix(tuftAlbedo, tuftPaint * mix(mix(0.6, 0.84, min(tuftDeep, 1.0)) + 0.1 * tuft.r, 0.62 + 0.4 * tuft.r, smoothstep(0.0, 0.6, vTuftHeight)), tuftCoat);
         tuftCoat = max(tuftCoat, tuftSprayed * vTuftArt.a);
         diffuseColor = vec4(tuftAlbedo, tuft.a);
         `,
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v8';
+    material.customProgramCacheKey = () => 'grass-tufts-v9';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
