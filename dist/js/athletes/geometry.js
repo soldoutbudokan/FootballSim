@@ -683,7 +683,7 @@ function eyePatch(radius, rows, azimuths, at, shade) {
 export function eyeballs() {
   const parts = [], c = new THREE.Color();
   // Rings round the axis of sight: angle, colour.
-  const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#5e5650'], [46, '#5a5049'], [70, '#3a2c27'], [88, '#2a1d19']];
+  const rings = [[0, '#050404'], [9.5, '#050404'], [10, '#3c2415'], [22, '#4a2d1a'], [25, '#180d08'], [28, '#8e857d'], [46, '#867a71'], [70, '#5c463d'], [88, '#2a1d19']];
   for (const s of [-1, 1]) {
     const positions = [], colors = [], indices = [], around = 10, toe = -s * 0.05;
     for (const [deg, hex] of rings) for (let j = 0; j <= around; j++) {

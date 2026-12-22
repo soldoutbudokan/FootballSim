@@ -426,15 +426,18 @@ export function createGeometries({ low = false, hero = false } = {}) {
     // Upper arm: biceps to the front (-Z), triceps behind.
     upperArm: flushed(loft([
       { y: 0.05, w: 0.064, d: 0.066 }, { y: -0.02, w: 0.077, d: 0.082 }, { y: -0.12, w: 0.075, d: 0.085, z: -0.003 },
-      { y: -0.21, w: 0.07, d: 0.08, z: -0.004 }, { y: -0.3, w: 0.059, d: 0.064, z: -0.001 }, { y: -0.36, w: 0.052, d: 0.055 }, { y: -0.4, w: 0.045, d: 0.047 },
+      { y: -0.21, w: 0.069, d: 0.079, z: -0.004 }, { y: -0.3, w: 0.055, d: 0.0585, z: -0.002 }, { y: -0.36, w: 0.051, d: 0.0505 }, { y: -0.4, w: 0.045, d: 0.045 },
     ], {
       ...L(18, 2, 14), capTop: false, capBottom: false, ao: AO.upperArm,
       sculpt: mounds([
         { y: -0.205, t: BACK, sy: 0.055, st: 0.55, a: 0.0125 },    // -Z is the front of the arm: the biceps
         { y: -0.17, t: FRONT - 0.45, sy: 0.075, st: 0.42, a: 0.0095 }, { y: -0.18, t: FRONT + 0.5, sy: 0.06, st: 0.36, a: 0.007 }, // the two heads of the triceps
         { y: -0.2, t: OUT, sy: 0.08, st: 0.24, a: -0.0045 }, { y: -0.2, t: IN, sy: 0.08, st: 0.24, a: -0.0045 }, // the grooves between
-        { y: -0.372, t: FRONT, sy: 0.022, st: 0.34, a: 0.007 },     // the point of the elbow
-        { y: -0.31, t: OUT, sy: 0.05, st: 0.5, a: -0.003 }, { y: -0.31, t: IN, sy: 0.05, st: 0.5, a: -0.003 },
+        // The point of the elbow, the flat tendon that runs down to it, and the hollows on both sides.
+        { y: -0.368, t: FRONT, sy: 0.026, st: 0.3, a: 0.012 }, { y: -0.3, t: FRONT, sy: 0.045, st: 0.3, a: 0.003 },
+        { y: -0.345, t: FRONT - 0.72, sy: 0.034, st: 0.26, a: -0.0055 }, { y: -0.345, t: FRONT + 0.72, sy: 0.034, st: 0.26, a: -0.0055 },
+        // The bone's inner knob, and the forearm muscle that starts above the elbow on the outside.
+        { y: -0.365, t: OUT + 0.1, sy: 0.02, st: 0.3, a: 0.004 }, { y: -0.35, t: IN + 0.45, sy: 0.055, st: 0.4, a: 0.007 },
       ]),
     }), -0.37),
     // The shoulder-pad cap under the jersey, and the tight sleeve that ends
@@ -447,9 +450,9 @@ export function createGeometries({ low = false, hero = false } = {}) {
     ], { ...L(22, 2, 18), capBottom: false, ao: AO.sleeve }),
     // Forearm: full below the elbow, tapering to a narrow wrist.
     forearm: flushed(loft([
-      { y: 0.035, w: 0.047, d: 0.049 }, { y: -0.012, w: 0.055, d: 0.056, z: -0.002 },
-      { y: -0.07, w: 0.065, d: 0.065, z: -0.005 }, { y: -0.13, w: 0.06, d: 0.058, z: -0.004 },
-      { y: -0.2, w: 0.049, d: 0.046 }, { y: -0.27, w: 0.035, d: 0.032, z: 0.002 },
+      { y: 0.035, w: 0.047, d: 0.047 }, { y: -0.012, w: 0.0525, d: 0.051, z: -0.001 },
+      { y: -0.075, w: 0.063, d: 0.062, z: -0.006 }, { y: -0.13, w: 0.058, d: 0.055, z: -0.005 },
+      { y: -0.2, w: 0.046, d: 0.042 }, { y: -0.27, w: 0.035, d: 0.032, z: 0.002 },
       { y: -0.33, w: 0.03, d: 0.027, z: 0.002 }, { y: -0.36, w: 0.03, d: 0.026 },
     ], {
       ...L(18, 2, 14), capTop: false, capBottom: false, ao: AO.forearm,
@@ -457,12 +460,14 @@ export function createGeometries({ low = false, hero = false } = {}) {
         { y: -0.075, t: OUT + 2.6, sy: 0.065, st: 0.5, a: 0.0085 }, { y: -0.095, t: BACK, sy: 0.07, st: 0.42, a: 0.0055 },   // the outer mass, the flexors
         { y: -0.1, t: FRONT - 0.3, sy: 0.08, st: 0.35, a: 0.0045 }, { y: -0.12, t: OUT + 2.1, sy: 0.09, st: 0.2, a: -0.0035 },
         { y: -0.12, t: BACK - 0.75, sy: 0.09, st: 0.2, a: -0.0035 },
-        { y: 0.0, t: FRONT, sy: 0.03, st: 0.36, a: 0.006 }, { y: -0.2, t: FRONT + 0.2, sy: 0.14, st: 0.14, a: 0.0025 },   // the elbow, and the edge of the bone below it
+        { y: -0.045, t: IN + 0.55, sy: 0.06, st: 0.4, a: 0.008 },      // the muscle that crosses the elbow
+        { y: 0.002, t: FRONT, sy: 0.028, st: 0.3, a: 0.012 }, { y: -0.14, t: FRONT + 0.1, sy: 0.12, st: 0.16, a: 0.0035 },   // the point of the elbow, and the edge of the bone below it
+        { y: -0.02, t: FRONT - 0.72, sy: 0.034, st: 0.26, a: -0.005 }, { y: -0.03, t: FRONT + 0.6, sy: 0.034, st: 0.2, a: -0.005 },
       ]),
     }), 0),
     // A sweatband around the biceps, below the sleeve.
     band: loft([{ y: -0.232, w: 0.074, d: 0.087, z: -0.004 }, { y: -0.247, w: 0.0735, d: 0.086, z: -0.004 }, { y: -0.262, w: 0.07, d: 0.081, z: -0.003 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
-    tape: loft([{ y: -0.25, w: 0.042, d: 0.038 }, { y: -0.29, w: 0.038, d: 0.0345 }, { y: -0.34, w: 0.0345, d: 0.031 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
+    tape: loft([{ y: -0.25, w: 0.0428, d: 0.0392 }, { y: -0.28, w: 0.0395, d: 0.036 }, { y: -0.34, w: 0.0345, d: 0.031 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
     glove: glove({ low, hero }),
     // Thumb and fingers (digit0..digit4); the reduced hand is a mitten.
     ...(low ? {} : Object.fromEntries(digits({ hero }).map((g, n) => ['digit' + n, g]))),
@@ -879,7 +884,7 @@ export class Rig {
       // Knee and elbow fold on one side and turn about a helper bone that
       // goes half way, so the joint keeps its girth when it is bent double.
       const knee = other => ({ bone: other, radius: 0.09, crease: { side: -1, radius: 0.03 }, helper: 'knee' + i });
-      const elbow = other => ({ bone: other, radius: 0.06, crease: { side: -1, radius: 0.035 }, helper: 'elbow' + i });
+      const elbow = other => ({ bone: other, radius: 0.042, crease: { side: -1, radius: 0.03 }, helper: 'elbow' + i });
       // What is not the thigh's is the pelvis's, and above the waist joint the abdomen's.
       // Between the legs the cloth belongs to neither thigh: the gusset goes
       // half way with each, so it follows both into a crouch and stays put
