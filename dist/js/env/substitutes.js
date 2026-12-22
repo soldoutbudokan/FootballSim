@@ -41,7 +41,7 @@ export function lineup(benches) {
   for (const side of [1, -1]) {
     const numbers = side > 0 ? NAVY : WHITE;
     const add = (x, z, yaw, pose) => men.push({
-      side, x, z, yaw, pose, number: numbers[(men.length * 5 + 3) % numbers.length],
+      side, x, z, yaw, pose, number: 0,
       skin: SKIN_TONES[Math.floor(random() * SKIN_TONES.length)], build: BUILDS[Math.floor(random() * BUILDS.length)],
       phase: random() * 6.283, glove: random() < 0.6, cleat: random() < 0.55,
     });
@@ -65,6 +65,8 @@ export function lineup(benches) {
         add(mx, mz, toField + turn, n === 1 && random() < 0.45 ? 'kneeling' : STANDING[Math.floor(random() * STANDING.length)]);
       }
     }
+    // Numbers down the line: the two men who share one stand far apart.
+    men.filter(m => m.side === side).sort((a, b) => a.z - b.z).forEach((m, i) => { m.number = numbers[(i * 5 + 3) % numbers.length]; });
   }
   return men;
 }
@@ -180,7 +182,7 @@ export function buildSubstitutes(parent, benches, { shadowOnly, caster }) {
   parent.add(group);
 
   const specs = [...NAVY.map(n => ['offense', n]), ...WHITE.map(n => ['defense', n])]
-    .map(([team, number]) => ({ id: 'sub' + team[0] + number, number, team, role: 'lb' }));
+    .map(([team, number]) => ({ id: 'sub' + team[0] + number, number, team, role: 'lb', substitute: true }));
   const atlas = buildJerseyAtlas(specs, { scale: 0.5, game: true });
   atlas.texture.anisotropy = 4;
   const uniforms = {

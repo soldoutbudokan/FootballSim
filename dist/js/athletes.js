@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { GRAVITY } from './sim.js';
 import { smoothstep } from './athletes/math.js';
-import { Squad, Rig, createGeometries, HIDDEN, HERO } from './athletes/rig.js';
+import { Squad, Rig, createGeometries, HIDDEN, HERO, LENS } from './athletes/rig.js';
 import { setCharacterLight } from './athletes/skin.js';
 import { Animator } from './athletes/motion.js';
 import { createMaterials, helmetTexture } from './athletes/uniform.js';
@@ -32,6 +32,7 @@ import { Wear } from './athletes/wear.js';
 // fades from one to the other over LOD_FADE seconds (a dither, skin.js) instead
 // of popping. FIGURE is a player's height (yards) for the projection.
 export const LOD_PIXELS = { performance: 84, balanced: 64, high: 90, ultra: 120 };
+const LENS_CLEAR = 0.9;   // yards from the lens to the middle of a man
 const LOD_BAND = 0.1, LOD_FADE = 0.25, FIGURE = 2.1;
 // Fingers and close-ups go by distance (yards) seen through the game
 // camera's lens (REFERENCE_FOV); a longer lens brings them nearer.
@@ -199,6 +200,11 @@ export class Athletes {
       if (near > 0 && d * lens.scale < near + HERO_AHEAD) close.push([d * lens.scale, i, was === HERO]);
     }
     if (near > 0) this.chooseHeroes(close, near);
+    // Nobody walks through the lens: a man whose body it touches is not drawn.
+    if (eye && eye.y < 2.6) for (const p of state.players) {
+      const i = this.index.get(p.id);
+      if (i !== undefined && Math.hypot(p.x - eye.x, Math.max(0, eye.y - 1.9), -p.z - eye.z) < LENS_CLEAR) levels[i] = LENS;
+    }
     for (const p of state.players) {
       const i = this.index.get(p.id);
       if (i === undefined) continue;
@@ -207,7 +213,7 @@ export class Athletes {
       const target = levels[i] === HERO ? 0 : this.low[i], jump = Math.hypot(p.x - this.lastX[i], p.z - this.lastZ[i]) > 2;
       if (levels[i] === HERO || cut || fresh[i] || jump || !(dt > 0)) this.fade[i] = target;
       else this.fade[i] += Math.max(-dt / LOD_FADE, Math.min(dt / LOD_FADE, target - this.fade[i]));
-      if (levels[i] !== HERO) levels[i] = this.fade[i] >= 0.5 ? 1 : 0;
+      if (levels[i] < HIDDEN) levels[i] = this.fade[i] >= 0.5 ? 1 : 0;
       this.lastX[i] = p.x; this.lastZ[i] = p.z;
     }
     if (eye) { (this.lastEye ||= new THREE.Vector3()).copy(eye); this.lastFov = lens.fov; }

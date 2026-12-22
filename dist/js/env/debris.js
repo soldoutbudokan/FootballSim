@@ -2,10 +2,17 @@ import * as THREE from '../../vendor/three.module.js';
 
 // Turf spray: the crumbs of grass and soil a tackle or a ball hitting the
 // ground kicks up. One small pool of points, moved on the CPU (a burst is a
-// few dozen specks that live half a second).
+// few dozen specks that live half a second). Each is a crumb of its own size,
+// colour and outline: soil, torn blades, the pale roots.
 
 const COUNT = 220;
 const GRAVITY = 10.7;   // yards / s^2
+const CRUMBS = ['#33261a', '#4a3a28', '#2c3d16', '#4c6a26', '#68803a', '#7d7350'].map(hex => new THREE.Color(hex));
+
+function swap(source, search, replacement) {
+  if (!source.includes(search)) throw new Error('Debris shader chunk not found: ' + search);
+  return source.replace(search, replacement);
+}
 
 export class Debris {
   constructor(scene) {
@@ -19,7 +26,19 @@ export class Debris {
     geometry.setAttribute('position', new THREE.BufferAttribute(this.position, 3));
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
     for (let i = 0; i < COUNT; i++) this.position[i * 3 + 1] = -5;
-    const material = new THREE.PointsMaterial({ color: '#2f3d1f', size: 0.055, sizeAttenuation: true });
+    const crumb = new Float32Array(COUNT * 4);   // colour, size
+    for (let i = 0; i < COUNT; i++) { const c = CRUMBS[Math.floor(this.random() * CRUMBS.length)]; crumb.set([c.r, c.g, c.b, 0.35 + 0.9 * this.random() ** 2], i * 4); }
+    geometry.setAttribute('crumb', new THREE.BufferAttribute(crumb, 4));
+    const material = new THREE.PointsMaterial({ color: '#ffffff', size: 0.05, sizeAttenuation: true });
+    material.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute vec4 crumb;\nvarying vec4 vCrumb;\n' + swap(shader.vertexShader, 'gl_PointSize = size;', 'gl_PointSize = size * crumb.w;\nvCrumb = vec4(crumb.rgb, fract(crumb.w * 91.7) * 6.283);');
+      shader.fragmentShader = 'varying vec4 vCrumb;\n' + swap(shader.fragmentShader, '#include <color_fragment>', `
+        // A ragged crumb, longer than it is wide, lit from above.
+        vec2 at = gl_PointCoord - 0.5; float c = cos(vCrumb.w), s = sin(vCrumb.w);
+        vec2 q = vec2(c * at.x - s * at.y, s * at.x + c * at.y) * vec2(2.1, 3.6);
+        if (length(q) + 0.22 * sin(atan(q.y, q.x) * 3.0 + vCrumb.w * 5.0) > 0.8) discard;
+        diffuseColor.rgb *= vCrumb.rgb * (1.25 - at.y);`);
+    };
     this.points = new THREE.Points(geometry, material);
     this.points.name = 'debris';
     this.points.frustumCulled = false;
@@ -27,6 +46,9 @@ export class Debris {
     scene.add(this.points);
     this.enabled = true;
   }
+
+  // How brightly the grass is lit (the points take no light of their own).
+  setLight(level) { this.points.material.color.setScalar(level); }
 
   random() {
     this.seed = (this.seed * 16807) % 2147483647;

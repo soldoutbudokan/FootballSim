@@ -147,7 +147,7 @@ const HOT = new Set([MESSAGE.first, MESSAGE.touchdown, MESSAGE.good, MESSAGE.win
 function drawRibbon(c, w, h) {
   const row = h / RIBBON.rows;
   c.textBaseline = 'middle'; c.textAlign = 'center';
-  const chevrons = (x, y, turn, fill, edge) => { for (const dx of [0, 58]) { c.save(); c.translate(x + dx * turn, y); c.rotate(turn * Math.PI / 2); drawMark(c, 0, 0, 78, fill, edge); c.restore(); } };
+  const chevrons = (x, y, turn, fill, edge) => { for (const dx of [0, 50]) { c.save(); c.translate(x + dx * turn, y); c.rotate(turn * Math.PI / 2); drawMark(c, 0, 0, 78, fill, edge); c.restore(); } };
   for (const [name, i] of Object.entries(MESSAGE)) {
     const y = i * row, mid = y + row / 2, s = sponsor(name);
     if (s) {
@@ -161,9 +161,9 @@ function drawRibbon(c, w, h) {
     c.fillStyle = g; c.fillRect(0, y, w, row);
     [w * 0.25, w * 0.75].forEach((x, k) => {
       c.fillStyle = hot ? CLUB.navy : CLUB.white; c.font = lettering(102);
-      fitText(c, words[k % words.length], x, mid + 5, w * 0.34);
-      chevrons(x - w * 0.205, mid, 1, hot ? '#28548f' : CLUB.silver, hot ? CLUB.navy : '#eef0f2');
-      chevrons(x + w * 0.205, mid, -1, hot ? '#28548f' : CLUB.silver, hot ? CLUB.navy : '#eef0f2');
+      fitText(c, words[k % words.length], x, mid + 5, w * 0.315);
+      chevrons(x - w * 0.219, mid, 1, hot ? '#28548f' : CLUB.silver, hot ? CLUB.navy : '#eef0f2');
+      chevrons(x + w * 0.219, mid, -1, hot ? '#28548f' : CLUB.silver, hot ? CLUB.navy : '#eef0f2');
     });
   }
 }

@@ -33,6 +33,9 @@ const SEAT = 0.55, ROW = 0.9;   // yards along a row, front to back
 
 // The atlas, in step with scripts/bake-crowd.mjs.
 export const CROWD_ATLAS = { width: 2048, height: 1024, cell: 128, seated: 48, standing: 32, sit: 160, stand: 256, metres: 1.1, foot: -0.35, numbered: [12, 8] };
+// Who wears a hat (a cap either way round, a beanie), a bit for each: the
+// first and the last 24 of the seated, the standing.
+export const CROWD_HATS = [8987274, 3187856, 1717110034];
 
 function inject(source, search, replacement) {
   if (!source.includes(search)) throw new Error('Crowd shader chunk not found: ' + search);
@@ -128,12 +131,15 @@ vec3 crowdTone(float kind) {
 vec3 crowdSkinTone(float h) {
   return h < 0.62 ? mix(vec3(0.62, 0.37, 0.26), vec3(0.45, 0.25, 0.155), h / 0.62) : mix(vec3(0.27, 0.13, 0.075), vec3(0.085, 0.043, 0.028), (h - 0.62) / 0.38);
 }
-// Hair, or the hat where the picture has one: navy, or anything.
-vec3 crowdCrown(float h, float skin, vec3 shirt) {
-  if (h < 0.24) return vec3(0.02, 0.04, 0.11);
-  if (h < 0.3) return shirt * 0.9;
-  if (h < 0.62 || skin > 0.62) return vec3(0.02, 0.0145, 0.011);
-  return h < 0.8 ? vec3(0.085, 0.046, 0.024) : h < 0.94 ? vec3(0.34, 0.225, 0.095) : vec3(0.33, 0.32, 0.31);
+bool crowdHat(float pick, bool stands) {
+  int bits = stands ? ${CROWD_HATS[2]} : pick < 24.0 ? ${CROWD_HATS[0]} : ${CROWD_HATS[1]};
+  return ((bits >> int(stands || pick < 24.0 ? pick : pick - 24.0)) & 1) == 1;
+}
+// Hair, or the hat: the club's navy, the shirt's colour, or anything.
+vec3 crowdCrown(float h, float skin, vec3 shirt, bool hat) {
+  if (hat) return h < 0.42 ? vec3(0.02, 0.04, 0.11) : h < 0.56 ? shirt * 0.9 : h < 0.72 ? vec3(0.02, 0.02, 0.024) : h < 0.84 ? vec3(0.36, 0.355, 0.34) : h < 0.92 ? vec3(0.15, 0.155, 0.165) : vec3(0.2, 0.15, 0.09);
+  if (h < 0.42 || skin > 0.62) return vec3(0.02, 0.0145, 0.011);
+  return h < 0.7 ? vec3(0.085, 0.046, 0.024) : h < 0.88 ? vec3(0.34, 0.225, 0.095) : vec3(0.33, 0.32, 0.31);
 }
 // The vomitory under every other aisle, three rows deep; u in unstaggered
 // seats: 1 in the opening, and in y 1 on the concrete round it.
@@ -206,7 +212,7 @@ vec4 crowdPerson(vec2 cell, vec2 p, float fill, vec2 px, vec2 py, bool small, in
   float cover = small ? tiny.a : min(dot(cloth, vec4(1.0)), 1.0);
   // Their clothes. The lower half of the picture's third region is trousers.
   vec3 shirt = steps > 0.5 && h0 < 0.017 ? vec3(0.40, 0.33, 0.04) : crowdShirt(h.x, fan ? 1.0 : 0.0, kind);
-  vec3 skin = crowdSkinTone(h.z), crown = crowdCrown(h.w, h.z, shirt);
+  vec3 skin = crowdSkinTone(h.z), crown = crowdCrown(h.w, h.z, shirt, crowdHat(pick, stands));
   vec3 legs = h.y < 0.5 ? vec3(0.032, 0.05, 0.095) : h.y < 0.8 ? vec3(0.018, 0.018, 0.021) : vec3(0.23, 0.18, 0.115);
   vec3 accent = dot(shirt, vec3(0.3333)) < 0.18 ? vec3(0.45) : kind > 1.5 ? vec3(0.24, 0.02, 0.022) : vec3(0.018, 0.032, 0.075);
   float below = stands ? 0.74 : 0.33;
@@ -442,6 +448,6 @@ export function crowdMaterial(field, manager) {
     applyBowlShade(shader);
     applyFieldBounce(shader, field);
   };
-  material.customProgramCacheKey = () => 'crowd-v10' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
+  material.customProgramCacheKey = () => 'crowd-v11' + (material.defines?.CROWD_LITE !== undefined ? '-lite' : '');
   return material;
 }

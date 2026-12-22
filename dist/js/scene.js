@@ -9,6 +9,8 @@ import { Confetti, Debris, Pyro } from './env/debris.js';
 
 // The fountains: six along the back of the end zone the offense drives at
 // (scene x, z), between the end line and the wall.
+// How bright the grass is, for the crumbs a tackle kicks up out of it.
+const CRUMB_LIGHT = { day: 1.3, sunset: 0.6, night: 0.8 };
 const PYRO_SITES = [-25, -15, -5, 5, 15, 25].map(x => [x, -132]);
 
 // Orchestrates the renderer, the camera, the two visual layers (Environment:
@@ -65,6 +67,7 @@ export class FieldScene {
     this.helmetPoint = new THREE.Vector3();
     // The moments of contact: turf spray, and a jolt of the low cameras.
     this.debris = new Debris(this.scene);
+    this.debris.setLight(CRUMB_LIGHT[this.environment.lighting.mode] ?? 1);
     this.pyro = new Pyro(this.scene);
     this.pyroFired = false;
     this.confetti = new Confetti(this.scene);
@@ -150,6 +153,7 @@ export class FieldScene {
 
   setLighting(mode) {
     this.environment.setLighting(mode);
+    this.debris.setLight(CRUMB_LIGHT[mode] ?? 1);
     this.athletes.setLighting(this.environment.lighting.preset);
     this.post?.setGrade(this.environment.grade);
     this.post?.setAir(this.environment.lighting.air);

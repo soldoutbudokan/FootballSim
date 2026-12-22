@@ -109,7 +109,7 @@ function scissorLift(parent, shadows) {
   const body = standard('#24384f', 0.55, 0.35), arm = standard('#8f979d', 0.45, 0.6), rubber = materials.rubber();
   const rail = materials.galvanized(), black = standard('#16191c', 0.45, 0.35);
   frame(batch, spot);
-  batch.box(body, 0, 0.62, 0, 1.3, 0.55, 2.7);
+  batch.box(body, 0, 0.51, 0, 1.3, 0.76, 2.7);
   batch.box(standard('#c9ccd1', 0.4, 0.6), 0, 0.92, 0, 1.2, 0.06, 2.5);
   for (const [x, z] of [[-0.55, -1.0], [0.55, -1.0], [-0.55, 1.0], [0.55, 1.0]]) {
     batch.place(rubber, new THREE.CylinderGeometry(0.27, 0.27, 0.22, 14).rotateX(Math.PI / 2).rotateY(Math.PI / 2), x * 1.12, 0.27, z);

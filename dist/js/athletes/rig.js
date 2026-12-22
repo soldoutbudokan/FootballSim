@@ -45,7 +45,7 @@ export const BONE_STRIDE = 72;
 // handful of draw calls instead of one, and no vertex work for the others.
 
 // The level of an athlete who is not drawn at all (no mesh has it).
-export const HIDDEN = 2;
+export const HIDDEN = 2, LENS = 4;   // LENS: at the camera's very nose, only his shadow is drawn
 // The level of an athlete drawn close up: his body from a finer mesh of his
 // own (Squad.addHero), his helmet from the squad's full mesh.
 export const HERO = 3;
@@ -447,20 +447,6 @@ export function createGeometries({ low = false, hero = false } = {}) {
     }), 0),
     // A sweatband around the biceps, below the sleeve.
     band: loft([{ y: -0.232, w: 0.074, d: 0.087, z: -0.004 }, { y: -0.247, w: 0.0735, d: 0.086, z: -0.004 }, { y: -0.262, w: 0.07, d: 0.081, z: -0.003 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
-    // The back plate hanging from the shoulder pads over the small of the
-    // back: a padded shell, curved to the body and narrower at the bottom.
-    backPlate: (() => {
-      const g = new THREE.BoxGeometry(0.2, 0.15, 0.014, 6, 4, 1), p = g.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), taper = 1 - 0.28 * smoothstep(0.02, -0.075, y);
-        const round = Math.abs(y) > 0.07 ? 0.9 : 1;
-        p.setX(i, x * taper * round);
-        p.setZ(i, p.getZ(i) + 2.6 * (x * taper) ** 2 - (p.getZ(i) < 0 ? 0.004 * Math.cos(x * 15) * Math.cos(y * 20) : 0));
-      }
-      g.computeVertexNormals();
-      // Darker grooves between its four pads.
-      return shadeBy(g, (x, y) => (Math.abs(x) < 0.006 || Math.abs(y + 0.005) < 0.004 ? 0.6 : 1));
-    })(),
     tape: loft([{ y: -0.25, w: 0.042, d: 0.038 }, { y: -0.29, w: 0.038, d: 0.0345 }, { y: -0.34, w: 0.0345, d: 0.031 }], { ...L(18, 1, 14), capTop: false, capBottom: false }),
     glove: glove({ low, hero }),
     // Thumb and fingers (digit0..digit4); the reduced hand is a mitten.
@@ -810,7 +796,6 @@ export class Rig {
     body('chest', geometry.collar, { scale: [torso ** 0.6, k, depth ** 0.6], surface: SURFACE.collar, grain: grain(GRAIN.rib, 0.66, 0.04, 0.8), uv: trim, detail: true, ...dress('shirt') });
     // The neck is modelled from the chest joint up; it rides the neck bone.
     body('neck', geometry.neck, { pos: [0, -NECK_BASE * d.neck, 0], scale: [torso ** 0.6, k, depth ** 0.6], color: look.skin, surface: SURFACE.skin, grain: grain(GRAIN.skin, 0.48, 0.17, 0.3), uv: plain, blend: [['chest', 0.04], ['head', 0.05]] });
-    if (look.backPlate) body('abdomen', geometry.backPlate, { pos: [0, 0.07 * k, -(0.136 * depth * d.belly ** 0.5 + 0.012)], rot: [0.1, 0, 0], scale: [torso ** 0.6, k, 1], ...paint(this.spec.team === 'defense' ? TEAM.navy : '#e8e8e4'), surface: SURFACE.plate, grain: [GRAIN.leather, 8, 6, 0.3], blend: [['chest', 0.1]], detail: true });
     // The towel tucked into the front of the pants hangs over the right thigh
     // and swings with it.
     if (look.towel) body('pelvis', geometry.towel, { pos: [-0.1 * torso, 0.125 * k, 0.128 * depth * d.belly ** 0.3], rot: [-0.1, 0.25, 0.04], color: '#ecebe6', surface: SURFACE.towel, grain: [GRAIN.weave, 3, 7, 1], uv: plain, blend: [['thigh1', 0.1]], detail: true });

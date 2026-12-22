@@ -1038,6 +1038,8 @@ export class PostPipeline {
     }
     u.grain.value = g.grain;
     u.bloomStrength.value = g.bloom;
+    // Only what is near a preset's white glows: a white shoe under the lights is lit, not a lamp.
+    this.prefilterMaterial.uniforms.threshold.value = Math.max(1, 0.62 * g.white);
     u.aoStrength.value = g.ao;
   }
 

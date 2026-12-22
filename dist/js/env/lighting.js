@@ -24,7 +24,7 @@ export const PRESETS = {
   day: {
     sun: { elevation: 38, azimuth: 276, color: '#fff1dc', intensity: 4.6 },
     hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.25 },
-    athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#9aae6c', 0.55], rim: ['#fff4e0', 0.3], backRim: 0.25 },
+    athletes: { fill: ['#cfe0f7', 1.0], bounce: ['#98a07a', 0.5], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'hdr', intensity: 0.45 },
     exposure: 0.79,
     fog: '#a9c3df', fogDensity: 0.00028,
@@ -46,19 +46,19 @@ export const PRESETS = {
     // Golden hour: a low sun, as orange as nine degrees of air make it (redder,
     // the grass goes brown), with long shadows, a dimmer cool
     // fill from the darkening sky, warm haze, lights coming on indoors.
-    sun: { elevation: 14, azimuth: 292, color: '#ffc78c', intensity: 4.2 },
-    hemisphere: { sky: '#959ac0', ground: '#5a4230', intensity: 0.98 },
+    sun: { elevation: 14, azimuth: 292, color: '#ffcf9e', intensity: 4.2 },
+    hemisphere: { sky: '#8a9cda', ground: '#5a4a3c', intensity: 1.6 },
     athletes: { fill: ['#a7abd0', 0.5], bounce: ['#8a6a42', 0.35], rim: ['#ffb37a', 0.4], backRim: 0.5 },
     environment: { source: 'sky', intensity: 0.8 },
-    exposure: 1.32,
-    fog: '#c9a184', fogDensity: 0.00042,
-    grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.08, vibrance: 0.26, shadows: '#e9eeff', highlights: '#fff2e0', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0', ghost: 0.03 },
+    exposure: 1.25,
+    fog: '#c9a184', fogDensity: 0.0003,
+    grade: { white: 3, local: 0.15, key: 0.062, contrast: 1.18, saturation: 1.0, vibrance: 0.14, shadows: '#e2e9ff', highlights: '#fff6ea', vignette: 0.26, grain: 0.014, bloom: 0.2, ao: 0.9, sharpen: 0.65, streak: 0.16, streakTint: '#ffd2a0', ghost: 0.03 },
     // The sky's colours are those of a sun a little lower than the one that lights the field.
     sky: {
       elevation: 4, haze: 2.2, gain: 9, clouds: ['low', 0.95], cloudSun: ['#ff9d5c', 0.75], cloudSky: ['#7f7f9e', 0.4], cloudFar: 0.03,
       hazeHeight: 0.045, night: false,
     },
-    leaves: ['#a9a7c4', 1.1], air: { sun: 0.00042 },
+    leaves: ['#a9a7c4', 1.1], air: { sun: 0.0003 },
     poles: 0, windows: 0.7, lamps: 0.3,
   },
   night: {
@@ -66,19 +66,21 @@ export const PRESETS = {
     // own shadow of every player (from the players' limbs, env/floodshadow.js);
     // the directional light is only a dim, shadowless fill for the stretch
     // between their pools.
-    sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.42, skyElevation: -9 },
-    hemisphere: { sky: '#2b3c5c', ground: '#0b100a', intensity: 0.45 },
+    sun: { elevation: 52, azimuth: 300, color: '#e4ecff', intensity: 0.6, skyElevation: -9 },
+    hemisphere: { sky: '#26344f', ground: '#141b10', intensity: 0.3 },
     athletes: { fill: ['#5b6f96', 0.45], bounce: ['#38482c', 0.35], rim: ['#dfe8ff', 0.16], backRim: 0.35 },
     environment: { source: 'sky', intensity: 1.0 },
-    exposure: 1.28,
-    fog: '#18222f', fogDensity: 0.0016,
-    grade: { white: 4, local: 0, key: 0.17, contrast: 1.2, saturation: 1, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.65, streak: 0.3, streakTint: '#b9d0ff', ghost: 0.06 },
+    exposure: 1.12,
+    // Dark air: a veil of it over the field took all the blacks out.
+    fog: '#141c28', fogDensity: 0.0007,
+    grade: { white: 4, local: 0, key: 0.17, contrast: 1.28, saturation: 1, vibrance: 0.2, shadows: '#e4ecff', highlights: '#fffdf6', vignette: 0.3, grain: 0.02, bloom: 0.24, ao: 1, sharpen: 0.65, streak: 0.3, streakTint: '#b9d0ff', ghost: 0.06 },
     sky: {
       haze: 1.2, gain: 0, clouds: ['low', 0.6], cloudSun: ['#000000', 0], cloudSky: ['#2a3140', 0.12], cloudFar: 0.03,
       hazeHeight: 0.1, night: true,
     },
-    leaves: ['#5b6f96', 0.12], air: { lamp: 0.0035 },
-    poles: 6000, windows: 1.0, lamps: 1,
+    leaves: ['#5b6f96', 0.05], air: { lamp: 0.0011 },
+    // Wide, soft pools that run into one another down the field.
+    poles: 8200, cone: [52, 1], lampColor: '#fff9ee', windows: 1.0, lamps: 1,
   },
 };
 
@@ -93,15 +95,16 @@ const STADIUM_LIGHT = {
   day: {
     // The sunlit stands and grass light what the roof shades: more comes
     // from all round than on an open field.
-    hemisphere: { sky: '#c6daf5', ground: '#55603a', intensity: 0.4 },
+    hemisphere: { sky: '#c6daf5', ground: '#6a6f58', intensity: 0.62 },
+    athletes: { fill: ['#cfe0f7', 1.35], bounce: ['#98a07a', 0.6], rim: ['#fff4e0', 0.3], backRim: 0.25 },
     environment: { source: 'sky', intensity: 0.7 },
     // Clear air: the bowl closes the horizon, so there is nothing far away
     // to dissolve. Haze only veils the stands and lifts every dark in the
     // picture; there is just enough of it to set the far end back a little.
     fogDensity: 0.00014,
-    exposure: 0.98,
+    exposure: 1.06,
     // Half the field and the west stand lie in the roof's shade, the upper deck in the sun.
-    grade: { ...PRESETS.day.grade, white: 2.4, local: 0.2, key: 0.13, contrast: 1.24, saturation: 1.0, vibrance: 0.12 },
+    grade: { ...PRESETS.day.grade, white: 2.4, local: 0.26, key: 0.16, contrast: 1.17, saturation: 1.0, vibrance: 0.12 },
     air: { sun: 0.00013 },
     stadium: { spill: '#6f7683', flashes: 0, signs: 1.15, suites: 0.07, bounce: 0.15, field: '#2a2d27' },
   },
@@ -131,7 +134,7 @@ const STADIUM_LIGHT = {
     // moon's fill and at the lower exposure the grass would lose a quarter
     // of its light with the bowl, so the banks are brighter (15000 before):
     // the field keeps its brightness, and only the stands and roof go dark.
-    exposure: 1.1, poles: 18500, turfReflection: 0.45, fillScale: 0.25, lamps: 1.35,
+    exposure: 1.1, poles: 18500, cone: null, lampColor: null, turfReflection: 0.45, fillScale: 0.18, lamps: 1.35,
     hemisphere: { sky: '#1d2a44', ground: '#1a2414', intensity: 0.3 },
     // The air in a lit bowl glows a very little; the darks stay dark.
     fog: '#1b2331', fogDensity: 0.0003,
@@ -326,6 +329,9 @@ export class Lighting {
     for (const spot of this.spots) {
       spot.visible = p.poles > 0;
       spot.intensity = p.poles;
+      const [half, soft] = p.cone || [POLE_CONE, 0.7];
+      spot.angle = THREE.MathUtils.degToRad(half); spot.penumbra = soft;
+      spot.color.set(p.lampColor || '#eef3ff');
     }
     this.applyEnvironment();
     this.followFocus(this.focus, true);

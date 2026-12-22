@@ -511,7 +511,7 @@ const OCCLUSION = `
 // colour, so a navy or red jersey does not wear a whitish edge; white stays white.
 const SHEEN = `
 #ifdef USE_SHEEN
-material.sheenColor *= vAthSurface.z * mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3)), 0.6);
+material.sheenColor *= vAthSurface.z * mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3)), 0.92);
 #ifdef ATH_WEAR
 material.sheenColor *= 1.0 - 0.7 * athStain;
 #endif

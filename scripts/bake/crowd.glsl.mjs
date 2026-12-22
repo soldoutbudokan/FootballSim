@@ -118,8 +118,8 @@ vec2 map(vec3 p) {
   if (uHair.w > 0.0) face = max(face, -ball(f - vec3(0, -0.062, 0.088), vec3(0.022, 0.012 + 0.012 * uHair.w, 0.03)));
   r = pick(r, vec2(smin(face, neck, 0.03), 2.0));
   float beard = uHair.y > 0.5 ? max(max(jaw - 0.010, f.y + 0.030), -(length(vec2(f.x, f.y + 0.052)) - 0.018)) : 1e3;
-  r = pick(r, vec2(beard, 3.0));
-  if (uHair.y > 0.5) r = pick(r, vec2(ball(f - vec3(0, -0.036, 0.082), vec3(0.030, 0.007, 0.012)), 3.0));
+  r = pick(r, vec2(beard, 7.0));
+  if (uHair.y > 0.5) r = pick(r, vec2(ball(f - vec3(0, -0.036, 0.082), vec3(0.030, 0.007, 0.012)), 7.0));
   // Hair and hats.
   float h = 1e3;
   float tuft = 0.006 * (noise(f * 60.0) - 0.5) + 0.006 * (noise(f * 24.0) - 0.5);
@@ -263,6 +263,8 @@ void main() {
     // A cap's button, its brim's underside.
     if (m == 3 && hair == 4 && n.y < -0.3) shade *= 0.6;
     if (m == 6) shade *= 0.35;
+    // A beard goes with the face, not with the hat: dark skin.
+    if (m == 7) { shade *= 0.2; m = 2; }
     shade = clamp(shade, 0.0, 1.0);
     if (m == 6) m = 3 - 0;
     // Dark things ride with the hair above the neck and with the trousers below.

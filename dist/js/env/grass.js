@@ -159,12 +159,15 @@ bool tuftMid = local.y > 10.0 && local.y < 110.0;
 float tuftOn = tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2) * step(-2.6, local.y) * step(local.y, 122.6);
 vTuftBand = sign(tuftMid ? sin(3.14159265 * (local.y - 10.0) / 5.0) : sin(3.14159265 * (local.x + 26.666667) / 5.333333)) * tuftOn;
 float h = tuftOffset.z * fade;
+// One faded out altogether is a point: the wind would still give a card of no
+// height some width, and it would lie on the paint as a green sliver.
+float tuftStands = step(0.02, fade);
 float c = cos(tuftOffset.w), s = sin(tuftOffset.w);
-vec2 across = vec2(c, s) * position.x;
-float sway = sin(tuftTime * 2.1 + site.x * 0.41 + site.y * 0.29 + tuftShade * 9.0) * tuftWind * position.y * position.y;
+vec2 across = vec2(c, s) * position.x * tuftStands;
+float sway = sin(tuftTime * 2.1 + site.x * 0.41 + site.y * 0.29 + tuftShade * 9.0) * tuftWind * position.y * position.y * fade * tuftStands;
 // Each card leans its own way, some nearly down: a lawn, not rows of fences.
 float lean = (fract(tuftShade * 57.31 + tuftOffset.w * 3.7) - 0.5) * 2.2 * h * position.y;
-vec3 transformed = vec3(site.x + across.x - s * lean + sway * 0.06, position.y * h, site.y + across.y + c * lean + sway * 0.03);
+vec3 transformed = vec3(site.x + across.x - s * lean + sway * 0.06, position.y * h * tuftStands, site.y + across.y + c * lean + sway * 0.03);
 vTuftShade = tuftShade;
 vTuftAcross = vec2(c, s);
 vTuftHeight = position.y;
@@ -272,7 +275,7 @@ export class GrassTufts {
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v7';
+    material.customProgramCacheKey = () => 'grass-tufts-v8';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;

@@ -10,7 +10,8 @@ import { FACES, FACE_LOOKS, paintFace } from './face.js';
 // field both sides are the club: offense in navy jerseys, defense in white,
 // the quarterback in a red non-contact jersey.
 export const TEAM = {
-  navy: '#0e2440',
+  // (As cloth and paint in the light: a step above the navy of the print.)
+  navy: '#132b50',
   white: '#eeeeea',
   // The white jersey's cloth is a step below paint white, so its sunlit side
   // keeps its folds instead of clipping flat (numbers and trim stay white).
@@ -21,7 +22,7 @@ export const TEAM = {
   numberLight: '#f2f2ee',
   numberDark: '#0e2440',
   belt: '#0a121d',
-  sock: '#10233c',
+  sock: '#142a4c',
 };
 const CRIMSON = '#861222';
 
@@ -63,8 +64,6 @@ export function accessoriesFor(spec, index) {
     // Compression arm sleeves on some players (mostly linemen).
     armSleeve: (h * 7.31) % 1 < (line ? 0.45 : 0.18) ? (h2 < 0.5 ? '#121720' : TEAM.navy) : null,
     towel: spec.role === 'qb' || spec.role === 'rb' || (spec.role === 'wr' && h3 < 0.4),
-    // A back plate hanging below the pads on some skill players.
-    backPlate: skilled && h3 > 0.45,
     // A sweatband on the biceps of some skill players.
     band: skilled && (h3 * 3.7) % 1 > 0.55 ? (h < 0.5 ? '#ecebe6' : TEAM.navy) : null,
   };
@@ -77,21 +76,23 @@ export function accessoriesFor(spec, index) {
 // rest are counters cut out with the even-odd rule).
 
 const turn = path => path.map(([x, y]) => [10 - x, 14 - y]);
-const SIX = [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 4.4], [6.9, 4.4], [6.9, 3.1], [3.1, 3.1], [3.1, 5.2], [8.5, 5.2], [10, 6.7], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[3.1, 8.2], [6.9, 8.2], [6.9, 10.9], [3.1, 10.9]]];
+const SIX = [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 3.7], [7.1, 3.7], [7.1, 2.7], [2.9, 2.7], [2.9, 6], [8.5, 6], [10, 7.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[2.9, 8.6], [7.1, 8.6], [7.1, 11.3], [2.9, 11.3]]];
 const GLYPHS = {
-  0: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[3.1, 3.1], [6.9, 3.1], [6.9, 10.9], [3.1, 10.9]]],
-  1: [[[1.2, 2.9], [4.1, 0], [7.1, 0], [7.1, 10.9], [9.2, 10.9], [9.2, 14], [1.6, 14], [1.6, 10.9], [3.9, 10.9], [3.9, 4.4], [1.2, 4.4]]],
-  2: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 6.6], [8.5, 8.1], [3.1, 8.1], [3.1, 10.9], [10, 10.9], [10, 14], [0, 14], [0, 6.5], [1.5, 5], [6.9, 5], [6.9, 3.1], [3.1, 3.1], [3.1, 4.6], [0, 4.6], [0, 1.5]]],
-  3: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.7], [8.7, 7], [10, 8.3], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 9.6], [3.1, 9.6], [3.1, 10.9], [6.9, 10.9], [6.9, 8.5], [3.6, 8.5], [3.6, 5.5], [6.9, 5.5], [6.9, 3.1], [3.1, 3.1], [3.1, 4.4], [0, 4.4], [0, 1.5]]],
-  4: [[[0, 0], [3.1, 0], [3.1, 6.4], [6.3, 6.4], [6.3, 0], [9.4, 0], [9.4, 14], [6.3, 14], [6.3, 9.5], [0, 9.5]]],
+  0: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[2.9, 2.7], [7.1, 2.7], [7.1, 11.3], [2.9, 11.3]]],
+  1: [[[1.2, 2.9], [4.1, 0], [7.1, 0], [7.1, 11.3], [9.2, 11.3], [9.2, 14], [1.6, 14], [1.6, 11.3], [4, 11.3], [4, 4.4], [1.2, 4.4]]],
+  2: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [9.1, 7.3], [4.4, 11.3], [10, 11.3], [10, 14], [0, 14], [0, 11.2], [6.5, 5.7], [7.1, 4.8], [7.1, 2.7], [2.9, 2.7], [2.9, 4.2], [0, 4.2], [0, 1.5]]],
+  3: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [8.6, 7], [10, 8.4], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 10.1], [2.9, 10.1], [2.9, 11.3], [7.1, 11.3], [7.1, 8.3], [4.1, 8.3], [4.1, 5.7], [7.1, 5.7], [7.1, 2.7], [2.9, 2.7], [2.9, 3.9], [0, 3.9], [0, 1.5]]],
+  4: [[[0, 0], [2.9, 0], [2.9, 6.7], [6.4, 6.7], [6.4, 0], [9.3, 0], [9.3, 14], [6.4, 14], [6.4, 9.4], [0, 9.4]]],
   // (Square at the top, where an S is round.)
-  5: [[[0, 0], [9.7, 0], [9.7, 3.1], [3.1, 3.1], [3.1, 5], [8.5, 5], [10, 6.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 9.8], [3.1, 9.8], [3.1, 10.9], [6.9, 10.9], [6.9, 8.1], [0, 8.1]]],
+  5: [[[0.2, 0], [9.6, 0], [9.6, 2.7], [3.1, 2.7], [3.1, 4.8], [8.5, 4.8], [10, 6.3], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 10.2], [2.9, 10.2], [2.9, 11.3], [7.1, 11.3], [7.1, 7.5], [0.2, 7.5]]],
   6: SIX,
-  7: [[[0, 0], [10, 0], [10, 3.3], [5.9, 14], [2.5, 14], [6.5, 3.1], [3.1, 3.1], [3.1, 4.6], [0, 4.6]]],
-  8: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.7], [8.7, 7], [10, 8.3], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 8.3], [1.3, 7], [0, 5.7], [0, 1.5]], [[3.1, 3.1], [6.9, 3.1], [6.9, 5.5], [3.1, 5.5]], [[3.1, 8.5], [6.9, 8.5], [6.9, 10.9], [3.1, 10.9]]],
+  7: [[[0, 0], [10, 0], [10, 3.1], [5.8, 14], [2.6, 14], [6.7, 2.7], [2.9, 2.7], [2.9, 4.2], [0, 4.2]]],
+  8: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [8.6, 7], [10, 8.4], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 8.4], [1.4, 7], [0, 5.6], [0, 1.5]], [[2.9, 2.7], [7.1, 2.7], [7.1, 5.7], [2.9, 5.7]], [[2.9, 8.3], [7.1, 8.3], [7.1, 11.3], [2.9, 11.3]]],
   9: SIX.map(turn),
 };
-const GLYPH_GAP = 2.3;
+// A numeral on a jersey is a good deal taller than it is wide.
+const GLYPH_WIDTH = 0.84;
+const GLYPH_GAP = 2.9;
 
 // Draws `text` centred at (cx, cy) with glyph height h (px). `squeeze` scales
 // horizontally to compensate for the texture's unequal u/v densities.
@@ -102,7 +103,7 @@ export function drawNumber(ctx, text, cx, cy, h, color, squeeze = 1, outlines = 
   const total = digits.length * 10 + (digits.length - 1) * GLYPH_GAP;
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.scale(squeeze * unit, unit);
+  ctx.scale(squeeze * unit * GLYPH_WIDTH, unit);
   ctx.translate(-total / 2, -7);
   ctx.lineJoin = 'miter';
   ctx.miterLimit = 3;
@@ -152,10 +153,12 @@ export const ATLAS = { cols: 4, rows: 8, cellW: 512, cellH: 256, pad: 4 };
 // the memory and of the texture reads' bandwidth).
 let PX = 1;
 
-// Invented surnames for the nameplates, picked by the player's id.
-const SURNAMES = ['HOLLIS', 'BRANDT', 'OKAFOR', 'MERCER', 'DELANEY', 'VOSS', 'TILLMAN', 'REYES', 'KOWALSKI', 'BANKS', 'STROUD', 'AMADI', 'LINDQVIST', 'PRUITT', 'CASTELLO', 'WHITAKER', 'NAKASHIMA', 'DUPREE', 'HARGROVE', 'ODUYA', 'FENWICK', 'SALAZAR', 'MCALLEN', 'TRASK', 'BOYETTE', 'IRONS', 'KEALOHA', 'RADFORD', 'SUMNER', 'ABARA', 'COLTER', 'VANCE'];
+// Invented surnames for the nameplates: no two men of an atlas share one,
+// and the substitutes' atlas starts in the second half of the list.
+const SURNAMES = ['HOLLIS', 'BRANDT', 'OKAFOR', 'MERCER', 'DELANEY', 'VOSS', 'TILLMAN', 'REYES', 'KOWALSKI', 'BANKS', 'STROUD', 'AMADI', 'LINDQVIST', 'PRUITT', 'CASTELLO', 'WHITAKER', 'NAKASHIMA', 'DUPREE', 'HARGROVE', 'ODUYA', 'FENWICK', 'SALAZAR', 'MCALLEN', 'TRASK', 'BOYETTE', 'IRONS', 'KEALOHA', 'RADFORD', 'SUMNER', 'ABARA', 'COLTER', 'VANCE',
+  'ASHBY', 'BECKFORD', 'CALLOWAY', 'DRUMM', 'EASLEY', 'FALEOLO', 'GRADY', 'HOLLOWAY', 'IBEKWE', 'JESSUP', 'KIRKLAND', 'LOFTON', 'MACKEY', 'NORWOOD', 'OSBORNE', 'PELL', 'QUARLES', 'RENFROW', 'STANCIL', 'TAUFUA', 'UNDERHILL', 'VICKERS', 'WADLEY', 'YARBROUGH', 'ZELLER', 'ARCENEAUX', 'BIGELOW', 'CROWELL', 'DEVEREAUX', 'ENOS', 'FULCHER', 'GAITHER', 'HUXLEY', 'KINCAID'];
 export function surnameFor(spec, index = 0) {
-  return SURNAMES[(Math.floor(hashString(spec.id + '#' + spec.number) * 997) + index * 7) % SURNAMES.length];
+  return SURNAMES[((index * 7 + 19) % 32) + (spec.substitute ? 32 : 0)];
 }
 
 // Regions [x, y, w, h] as fractions of a cell inside its padding, y up.
@@ -439,12 +442,20 @@ function paintHelmet(ctx, club) {
     ctx.fillStyle = deep; ctx.beginPath(); ctx.ellipse(0, 0, wide, long, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   };
-  // A line pressed along the shell through points (theta, phi).
+  // A ridge moulded into the shell along points (theta, phi): the shell's own
+  // colour, a shade darker on one side and lighter on the other. (A dark line
+  // looked like a crack.)
+  const under = '#' + new THREE.Color(club.shell).multiplyScalar(0.62).getHexString();
   const seam = (points, side) => {
-    for (const [dx, color, width] of [[0.9, lip, 1.3], [0, deep, 1.5]]) {
-      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); points.forEach(([th, ph], i) => { const [x, y] = at(side * th, ph); if (i) ctx.lineTo(x + dx, y + dx); else ctx.moveTo(x + dx, y + dx); }); ctx.stroke();
+    const line = points.map(([th, ph]) => at(side * th, ph));
+    ctx.lineCap = 'round';
+    for (const [d, color, width] of [[1.6, under, 2.6], [0, lip, 1.5]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.globalAlpha = d ? 0.8 : 0.42;
+      ctx.beginPath(); ctx.moveTo(line[0][0] + d, line[0][1] + d);
+      for (let i = 1; i < line.length - 1; i++) ctx.quadraticCurveTo(line[i][0] + d, line[i][1] + d, (line[i][0] + line[i + 1][0]) / 2 + d, (line[i][1] + line[i + 1][1]) / 2 + d);
+      ctx.lineTo(line.at(-1)[0] + d, line.at(-1)[1] + d); ctx.stroke();
     }
+    ctx.globalAlpha = 1;
   };
   const screw = (th, ph, r = 3) => {
     const [x, y] = at(th, ph);
@@ -636,9 +647,9 @@ function leatherNormal() {
 // Roughness, metalness and sheen per kind of surface; baked per vertex because
 // the squad's cloth, skin, rubber and metal share one material.
 export const SURFACE = {
-  cloth: [0.76, 0, 0.2], pants: [0.68, 0, 0.26], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.5, 0, 0.1],
+  cloth: [0.76, 0, 0.2], pants: [0.7, 0, 0.17], belt: [0.5, 0, 0], sock: [0.86, 0, 0.2], skin: [0.5, 0, 0.1],
   eye: [0.12, 0, 0], sleeve: [0.55, 0, 0.3], glove: [0.6, 0, 0.1], grip: [0.82, 0, 0], cleat: [0.36, 0, 0], sole: [0.6, 0, 0], tape: [0.9, 0, 0.15], towel: [1, 0, 0.3],
-  collar: [0.85, 0, 0.2], plate: [0.45, 0, 0],
+  collar: [0.85, 0, 0.2],
   shell: [0.2, 0.08, 0], padding: [0.9, 0, 0], facemask: [0.36, 0.55, 0], strap: [0.5, 0, 0], visor: [0.05, 0.85, 0],
 };
 
