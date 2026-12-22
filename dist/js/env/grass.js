@@ -18,6 +18,8 @@ const MAX_TUFTS = 60000;
 // side, frames with all, a third and none of the tufts cannot be told apart
 // there). From there a third of them is drawn, for a third of the cost.
 const HIGH_CAMERA = 6, HIGH_SHARE = 0.3;
+// The shoes that press blades down: those of the players nearest the camera.
+export const FEET = 16;
 
 // A cluster of blades, drawn back to front. Not a picture but what the shader
 // needs: how light a point is (r: dark at the roots, each blade its own
@@ -109,6 +111,7 @@ varying float vTuftHeight;
 varying float vTuftBand;
 varying vec3 vTuftField;     // field-local (x, simulation z) of the blade, and whether it is on a field
 varying vec2 vTuftAcross;    // the card's direction along the ground (scene x, z)
+uniform vec4 tuftFeet[${FEET}]; // shoes on the ground: heel and ball (scene x, z of each)
 uniform sampler2D tuftArt;   // the stadium's painted end zones and mark (premultiplied, field.js)
 varying vec4 vTuftArt;       // the paint of that this tuft stands in
 `;
@@ -159,6 +162,16 @@ if (tuftVenue > 0.5 && fade > 0.0) {
 bool tuftMid = local.y > 10.0 && local.y < 110.0;
 float tuftOn = tuftVenue > 0.5 ? 1.0 : step(abs(local.x), 29.2) * step(-2.6, local.y) * step(local.y, 122.6);
 vTuftBand = sign(tuftMid ? sin(3.14159265 * (local.y - 10.0) / 5.0) : sin(3.14159265 * (local.x + 26.666667) / 5.333333)) * tuftOn;
+// A shoe on the ground presses down the blades under it and just round it.
+if (fade > 0.0) {
+  float under = 9.0;
+  for (int i = 0; i < ${FEET}; i++) {
+    vec2 heel = site - tuftFeet[i].xy, sole = tuftFeet[i].zw - tuftFeet[i].xy;
+    vec2 off = heel - sole * clamp(dot(heel, sole) / max(dot(sole, sole), 1e-5), 0.0, 1.0);
+    under = min(under, dot(off, off));
+  }
+  fade *= mix(0.12, 1.0, smoothstep(0.1, 0.24, sqrt(under)));
+}
 float h = tuftOffset.z * fade;
 // One faded out altogether is a point: the wind would still give a card of no
 // height some width, and it would lie on the paint as a green sliver.
@@ -222,6 +235,7 @@ export class GrassTufts {
       tuftSecondX: { value: 63.333333 },
       tuftVenue: { value: 0 },
       tuftFocal: { value: 600 },
+      tuftFeet: { value: Array.from({ length: FEET }, () => new THREE.Vector4(1e4, 1e4, 1e4, 1e4)) },
       tuftStripe: turfUniforms.turfStripe,
       tuftColor: turfUniforms.turfColor,
       tuftPaint: turfUniforms.turfPaint,
@@ -282,7 +296,7 @@ export class GrassTufts {
       );
       applyBowlShade(shader);
     };
-    material.customProgramCacheKey = () => 'grass-tufts-v10';
+    material.customProgramCacheKey = () => 'grass-tufts-v11';
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'grass-tufts';
     this.mesh.frustumCulled = false;
@@ -306,6 +320,31 @@ export class GrassTufts {
 
   setVenue(stadium) {
     this.uniforms.tuftVenue.value = stadium ? 1 : 0;
+  }
+
+  // The shoes on the ground this frame, nearest the camera first. `skeletons`:
+  // whoever has an eachSkeleton (athletes.js).
+  press(skeletons, camera) {
+    if (!this.enabled || !this.mesh.visible) return;
+    const near = this.near ||= [];
+    near.length = 0;
+    skeletons.eachSkeleton?.(world => {
+      if (!world.toes) return;
+      for (let i = 0; i < 2; i++) {
+        const heel = world.feet[i], ball = world.toes[i];
+        // (The ankle is 0.09 yd up when the shoe is flat on the ground.)
+        if (Math.min(heel.y - 0.075, ball.y) > 0.07) continue;
+        const d = (ball.x - camera.position.x) ** 2 + (ball.z - camera.position.z) ** 2;
+        if (d < 200) near.push({ d, heel, ball });
+      }
+    });
+    near.sort((a, b) => a.d - b.d);
+    this.uniforms.tuftFeet.value.forEach((at, i) => {
+      const f = near[i];
+      // On to the end of the shoe, past the joint at the ball of the foot.
+      if (f) at.set(f.heel.x, f.heel.z, f.ball.x + 0.4 * (f.ball.x - f.heel.x), f.ball.z + 0.4 * (f.ball.z - f.heel.z));
+      else at.set(1e4, 1e4, 1e4, 1e4);
+    });
   }
 
   // `camera` and `height` (the drawing buffer's, in pixels) size the blades

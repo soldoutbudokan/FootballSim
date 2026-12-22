@@ -211,6 +211,7 @@ export class FieldScene {
     const low = menu || replay || this.director.mode === 'game';
     this.environment.update(state, dt, { menu, focus: this.tuftFocus(), grass: low, camera: this.camera });
     this.athletes.update(state, dt, { menu, replay, height: this.drawingSize.y });
+    this.environment.grass.press(this.athletes, this.camera);
     this.contacts(state, dt, menu, replay);
     this.renderer.info.reset();
     this.environment.floodShadow.draw(this.athletes);
