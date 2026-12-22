@@ -92,6 +92,30 @@ export function makeCloud(seed, { wide, tall, towers = 3, cell = 0.018, sunRise,
   return cloud;
 }
 
+// A bank of evening cloud: a flat bar, long along x (the wind), torn into
+// lumps and wisps, thin enough for a low sun to shine through its edges.
+export function makeBank(seed, { wide, deep, tall, cell = 0.03, sunRise, thick = 16, ragged = 0.8 }) {
+  const random = makeRandom(seed), sx = random() * 40, sz = random() * 40, shear = (random() - 0.5) * 0.3;
+  const reach = [wide / 2 + 0.3, tall * 1.5 + 0.1, deep / 2 + 0.3], n = [Math.ceil(2 * reach[0] / cell), Math.ceil(2 * reach[1] / cell), Math.ceil(2 * reach[2] / cell)], lo = reach.map(v => -v);
+  const density = new Float32Array(n[0] * n[1] * n[2]);
+  for (let k = 0; k < n[2]; k++) for (let i = 0; i < n[0]; i++) {
+    const x = lo[0] + (i + 0.5) * cell, z = lo[2] + (k + 0.5) * cell, v = z - shear * x;
+    // How thick the layer is here: full in the middle, tapering to the ends,
+    // broken by lumps drawn out along the wind.
+    const round = 1 - (2 * x / wide) ** 2 - (2 * v / deep) ** 2;
+    const broken = roughness(sx + x * 0.16, 3.1, sz + v * 0.4) * 3.4 + roughness(sx + x * 0.62, 8.7, sz + v * 1.2) * 2.2;
+    const h = tall * Math.min(1, round * 0.8 - 0.08 + broken);
+    if (h < -0.06) continue;
+    for (let j = 0; j < n[1]; j++) {
+      const y = lo[1] + (j + 0.5) * cell, d = h - Math.abs(y - 0.3 * h) * (y > 0 ? 1 : 1.7) + ragged * tall * roughness(sx + x * 0.8, y * 1.6, sz + z);
+      if (d > 0) density[(k * n[1] + j) * n[0] + i] = smooth(0, 0.16, d) * (0.35 + 0.65 * smooth(0.02, 0.22, d));
+    }
+  }
+  const cloud = { n, lo, cell, density, radius: Math.hypot(reach[0], reach[2], reach[1]), high: reach[1] };
+  light(cloud, sunRise, thick);
+  return cloud;
+}
+
 function read(field, cloud, x, y, z) {
   const { n, lo, cell } = cloud, fx = (x - lo[0]) / cell - 0.5, fy = (y - lo[1]) / cell - 0.5, fz = (z - lo[2]) / cell - 0.5;
   const i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);

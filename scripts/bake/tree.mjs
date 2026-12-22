@@ -33,6 +33,9 @@ const normalize = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[
 // between them; that is what gives a broadleaf its bright clumps and dark
 // clefts.
 function crownMasses(random, s) {
+  // `crown`: the masses themselves, [x, y, z, radius], for a tree with a shape
+  // of its own (a fork, a lopsided spread, limbs with sky between them).
+  if (s.crown) return s.crown.map(([x, y, z, r]) => ({ x, y, z, r }));
   const masses = [];
   const cy = (s.base + s.height) / 2, ry = (s.height - s.base) / 2, rx = s.width / 2;
   const count = s.masses ?? 13;
@@ -204,8 +207,8 @@ export function growPine(seed, s) {
     const t = (y - s.base) / (H - s.base), limbs = 3 + Math.floor(random() * 2.4), turn = random() * TAU;
     for (let b = 0; b < limbs; b++) {
       const a = turn + (b + random.range(-0.25, 0.25)) * TAU / limbs, c = Math.cos(a), z = Math.sin(a);
-      const wide = s.width / 2 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + 0.8 * (1 - t) ** 0.8)), 0.55) * Math.min(1, 1.15 - 0.62 * t);
-      const long = Math.max(0.35, wide * random.range(0.55, 1.12)), climb = 0.06 + 0.75 * t * t + random.normal() * 0.05, tone = random.range(0.85, 1.15);
+      const wide = s.width / 2 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + 0.8 * (1 - t) ** 0.8)), 0.55) * (1 - 0.88 * smooth(0.42, 1, t));
+      const long = Math.max(0.35, wide * random.range(0.42, 1.18)), climb = 0.04 + 0.62 * t * t + random.normal() * 0.1, tone = random.range(0.85, 1.15);
       let was = [sway(y), y, 0.5 * sway(y + 3)];
       const root = was, steps = Math.max(2, Math.ceil(long / 0.4));
       for (let k = 1; k <= steps; k++) {

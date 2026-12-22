@@ -13,7 +13,7 @@ export const SPECIES = {
   edge2: { x: 384, y: 512, w: 384, h: 512, yards: 10, height: 9.4, tint: '#86a254' },
   edge: { x: 768, y: 512, w: 512, h: 512, yards: 10, height: 9, tint: '#93ad5c' },
   spruce: { x: 1280, y: 512, w: 256, h: 512, yards: 16, height: 15.4, tint: '#587850' },
-  pine: { x: 1536, y: 512, w: 256, h: 512, yards: 16, height: 15.2, tint: '#64804c' },
+  pine: { x: 1536, y: 512, w: 256, h: 512, yards: 16, height: 14.6, tint: '#64804c' },
   brush: { x: 1792, y: 512, w: 256, h: 256, yards: 8, height: 3.7, tint: '#7f9a50' },
   brush2: { x: 1792, y: 768, w: 256, h: 256, yards: 8, height: 3.6, tint: '#8aa257' },
 };

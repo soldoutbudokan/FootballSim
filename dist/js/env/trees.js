@@ -22,7 +22,7 @@ export const TREE_LEVELS = 3;
 const WOODS = ['oak', 'oak2', 'maple', 'linden', 'ash', 'ash', 'oak', 'maple', 'linden', 'oak2', 'poplar', 'spruce', 'pine'];
 const DEEP = ['oak', 'oak2', 'maple', 'linden', 'ash', 'spruce', 'maple', 'linden', 'oak', 'oak2', 'pine'];
 // Along the edges: low crowns mostly, among them young trees of the wood.
-const EDGES = ['edge', 'edge2', 'edge2', 'edge', 'maple', 'linden', 'oak2', 'spruce'];
+const EDGES = ['edge', 'edge2', 'edge2', 'oak2', 'maple', 'linden', 'ash', 'oak2', 'spruce', 'poplar'];
 const CONIFERS = new Set(['spruce', 'pine']);
 
 const inFieldhouse = site => {
@@ -223,14 +223,15 @@ export function buildTrees(parent, { manager, centre, ground, onLoad = () => {} 
   const n = sites.length, foot = new Float32Array(n * 4), size = new Float32Array(n * 4), cell = new Float32Array(n * 4), tint = new Float32Array(n * 3);
   const color = new THREE.Color(), casts = [], castEnds = [];
   sites.forEach((site, i) => {
-    const kind = SPECIES[site.kind], scale = site.scale, tall = kind.yards * scale * (0.93 + random() * 0.14), wide = kind.yards * scale * kind.w / kind.h;
+    const kind = SPECIES[site.kind], scale = site.scale, squat = 0.88 + random() * 0.26, tall = kind.yards * scale / squat ** 0.6, wide = kind.yards * scale * kind.w / kind.h * squat ** 0.6;
     const x = site.x, z = sceneZ(site.z), y = site.y ?? -0.05;
     foot.set([x, y, z, random() * 6.28], i * 4);
     const deep = kind.height > 9.5 ? (site.far ? 0.75 : 0.85) : 0.25;
     size.set([wide / 2 * (random() < 0.5 ? -1 : 1), tall, deep, wide * 0.53], i * 4);
     cell.set([kind.x / ATLAS.width, kind.y / ATLAS.height, kind.w / ATLAS.width, kind.h / ATLAS.height], i * 4);
-    // No two of a kind are quite the same green, and some stands are lighter.
-    const warm = random() - 0.5, stand = 0.5 + 0.5 * Math.sin(x * 0.045 + 1.3) * Math.sin(z * 0.038);
+    // No two of a kind are quite the same green, some stands are lighter, and
+    // now and then one is well off the rest: dusky, or already yellowing.
+    const odd = random(), warm = odd < 0.12 ? -1.1 : odd > 0.9 ? 1 : random() - 0.5, stand = 0.5 + 0.5 * Math.sin(x * 0.045 + 1.3) * Math.sin(z * 0.038);
     color.set(kind.tint).multiplyScalar((CONIFERS.has(site.kind) ? 0.62 : 0.52) * (0.84 + 0.2 * random() + 0.18 * stand));
     tint.set([color.r * (1 + 0.24 * warm), color.g, color.b * (1 - 0.2 * warm)], i * 3);
     // What it casts into the baked sun shadow: two crossed cards.

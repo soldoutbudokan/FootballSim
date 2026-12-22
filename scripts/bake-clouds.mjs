@@ -1,7 +1,7 @@
 // Bakes the clouds into panoramas in dist/art/ (scripts/bake/cloud.mjs says
 // how, dist/js/env/sky.js reads them):
 //   clouds-day.png  fair-weather cumulus and a little ice cloud, sun high
-//   clouds-low.png  scattered low cloud under streaks of ice cloud, sun low
+//   clouds-low.png  torn banks of low cloud under streaks of ice cloud, sun low
 // Red is the sun's light on the cloud, green the sky's, blue how much of the
 // sky it covers. The picture goes once round, starting at the sun.
 // node scripts/bake-clouds.mjs [preview] [day|low]
@@ -9,7 +9,7 @@ import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { cirrus, drawSky, makeCloud, CURVE } from './bake/cloud.mjs';
+import { cirrus, drawSky, makeBank, makeCloud, CURVE } from './bake/cloud.mjs';
 import { makeRandom } from './bake/tree.mjs';
 import { encodePng } from './bake/png.mjs';
 
@@ -21,14 +21,17 @@ const SKIES = {
     sheet: { amount: 0.34, wind: 0.9, cover: 0.5 },
   },
   low: {
-    sunRise: 9 * RAD, seed: 34, count: 90, base: 1.7, clear: 6,
-    shapes: [[2.8, 0.55, 2], [3.4, 0.6, 3], [2, 0.42, 1], [4, 0.75, 3], [1.5, 0.35, 1], [2.4, 0.9, 2]],
+    // Evening banks: [length, depth, thickness], all lying along the wind.
+    sunRise: 9 * RAD, seed: 34, count: 84, base: 2.2, clear: 7.5, banks: true,
+    shapes: [[7, 2.2, 0.2], [5, 1.5, 0.15], [9, 2.8, 0.24], [3.4, 1.2, 0.11], [6, 3, 0.2], [4.4, 2.2, 0.17], [8, 1.6, 0.14]],
     sheet: { amount: 0.72, wind: 0.35, cover: 0.42 },
   },
 };
 
 function shapeOf(sky, i) {
-  const [wide, tall, towers] = sky.shapes[i], shape = makeCloud(sky.seed * 100 + i, { wide, tall, towers, sunRise: sky.sunRise, cell: Math.max(0.016, wide / 150) });
+  const [wide, a, b] = sky.shapes[i], seed = sky.seed * 100 + i;
+  const shape = sky.banks ? makeBank(seed, { wide, deep: a, tall: b, sunRise: sky.sunRise, cell: Math.max(0.022, wide / 240) })
+    : makeCloud(seed, { wide, tall: a, towers: b, sunRise: sky.sunRise, cell: Math.max(0.016, wide / 150) });
   // Shared between the threads that draw the sky.
   const share = a => { const b = new Float32Array(new SharedArrayBuffer(a.byteLength)); b.set(a); return b; };
   return { ...shape, density: share(shape.density), lit: { ...shape.lit, sun: share(shape.lit.sun), sky: share(shape.lit.sky) } };

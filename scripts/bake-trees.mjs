@@ -13,14 +13,22 @@ import { encodePng } from './bake/png.mjs';
 
 const RECIPES = {
   oak: { seed: 11, grow: growBroadleaf, height: 13, base: 2.3, width: 13.4, masses: 19, lump: 0.42, wants: 3000, leaves: 76, leaf: 0.115 },
-  oak2: { seed: 29, grow: growBroadleaf, height: 12.4, base: 2, width: 12.6, masses: 14, lump: 0.48, wants: 2800, leaves: 76, leaf: 0.115 },
+  // Wide and lopsided, a shoulder on one side and a low limb on the other.
+  oak2: { seed: 29, grow: growBroadleaf, height: 12.4, base: 2, width: 12.6, wants: 2500, leaves: 76, leaf: 0.115, kill: 0.46,
+    crown: [[-3.7, 6.0, 0.5, 2.0], [-2.3, 8.7, -0.6, 1.9], [0.5, 10.3, 0.4, 1.8], [3.0, 8.3, 0.2, 2.0], [4.6, 5.6, -0.5, 1.5], [1.3, 6.0, 1.6, 1.8], [-1.2, 5.2, 1.2, 1.5], [0, 7.4, -1.5, 1.8], [-5.2, 4.2, 0, 0.9], [2.6, 4.2, 0.4, 1.1]] },
   maple: { seed: 37, grow: growBroadleaf, height: 14.4, base: 1.9, width: 10.6, masses: 17, lump: 0.46, wants: 2900, leaves: 76, leaf: 0.12, vase: -0.12 },
-  linden: { seed: 41, grow: growBroadleaf, height: 15, base: 2, width: 9.4, masses: 20, lump: 0.48, wants: 2900, leaves: 80, leaf: 0.11, vase: -0.18 },
-  ash: { seed: 59, grow: growBroadleaf, height: 15.4, base: 4.2, width: 10.4, masses: 15, lump: 0.42, wants: 2300, leaves: 66, leaf: 0.11, vase: 0.2 },
-edge2: { seed: 73, grow: growBroadleaf, height: 9.4, base: 0.1, width: 7.4, masses: 15, lump: 0.5, wants: 2600, leaves: 66, leaf: 0.095, floor: 0.1, fork: 0.8, vase: -0.22, spread: 0.24 },
+  // Two leaders, one the taller, and the cleft between them.
+  linden: { seed: 41, grow: growBroadleaf, height: 15, base: 2, width: 9.4, wants: 2700, leaves: 80, leaf: 0.11, kill: 0.46,
+    crown: [[-1.5, 13.0, 0, 1.3], [-2.3, 11.6, 0.5, 1.3], [-1.0, 11.0, -0.4, 1.4], [-2.9, 9.6, 0.2, 1.5], [-2.7, 7.4, 0, 1.7], [1.7, 11.0, 0.2, 1.1], [2.6, 9.8, -0.2, 1.3], [2.2, 8.2, 0.3, 1.6], [3.0, 6.6, 0, 1.3], [2.0, 5.0, 0.5, 1.4], [0, 8.6, 0.6, 1.4], [0.2, 6.6, 1.2, 1.6], [-1.6, 5.3, 0.6, 1.4], [0.2, 4.2, -0.4, 1.0], [-3.4, 5.6, -0.2, 0.8]] },
+  // Open: each limb holds up its own cloud of leaves, with sky between them.
+  ash: { seed: 59, grow: growBroadleaf, height: 15.4, base: 4.2, width: 10.4, wants: 2300, leaves: 66, leaf: 0.11, spread: 0.3, kill: 0.44,
+    crown: [[0.6, 14.2, 0, 0.9], [-0.4, 13.2, 0.3, 1.1], [1.7, 13.0, -0.2, 1.0], [-2.2, 12.3, 0.4, 1.1], [-1.0, 11.3, -0.4, 1.3], [0.9, 11.4, 0.7, 1.2], [3.0, 11.6, -0.3, 1.0], [2.5, 10.3, 0.3, 1.1], [-3.3, 10.6, 0, 1.0], [-3.9, 9.1, 0.2, 0.9], [-2.4, 9.3, 0.6, 1.2], [0, 9.4, 0.9, 1.2], [4.1, 9.0, 0.3, 0.8], [3.0, 8.4, -0.3, 1.1], [1.3, 7.8, 0.5, 1.1], [-1.4, 7.5, 0.7, 1.0], [-3.3, 7.3, -0.2, 0.7], [3.6, 6.9, 0.2, 0.6], [2.2, 6.3, 0.1, 0.7]] },
+  // A young tree of the wood's edge: one leader off to a side, low limbs reaching for the light.
+  edge2: { seed: 73, grow: growBroadleaf, height: 9.4, base: 0.1, width: 7.4, wants: 2600, leaves: 66, leaf: 0.095, floor: 0.1, fork: 0.8, spread: 0.26, kill: 0.42,
+    crown: [[0.9, 8.3, 0, 0.8], [0.6, 7.2, 0.2, 1.1], [1.5, 6.2, -0.2, 1.1], [-0.5, 5.9, 0.4, 1.2], [-1.9, 5.3, 0, 0.9], [0.8, 4.6, 0.7, 1.4], [2.4, 4.3, 0, 1.0], [-1.4, 3.6, 0.6, 1.4], [-2.8, 3.1, 0, 0.8], [1.9, 2.6, 0.5, 1.3], [0, 2.2, 0.9, 1.4], [-2.1, 1.5, 0.4, 1.1], [2.9, 1.2, 0.2, 0.8]] },
   edge: { seed: 71, grow: growBroadleaf, height: 9, base: 0.2, width: 9.4, masses: 17, lump: 0.44, wants: 3000, leaves: 66, leaf: 0.095, floor: 0.1, fork: 0.9, vase: -0.14, spread: 0.24 },
   spruce: { seed: 83, grow: growSpruce, height: 15.4, base: 0.45, width: 7.2, leaves: 6, leaf: 0.16 },
-  pine: { seed: 97, grow: growPine, height: 15.2, base: 2.6, width: 7.6, leaves: 5, leaf: 0.19 },
+  pine: { seed: 97, grow: growPine, height: 14.6, base: 3.4, width: 7.6, leaves: 5, leaf: 0.19 },
   poplar: { seed: 101, grow: growBroadleaf, height: 15.6, base: 1.2, width: 5.6, masses: 24, lump: 0.7, wants: 2600, leaves: 92, leaf: 0.105, trunk: 0.2 },
   brush: { seed: 113, grow: growBroadleaf, height: 3.7, base: -0.9, width: 7.4, masses: 13, lump: 0.7, wants: 2200, leaves: 44, leaf: 0.075, floor: 0.05, fork: 0.2, stems: 7, step: 0.2, kill: 0.26, spread: 0.17, trunk: 0.05 },
   brush2: { seed: 127, grow: growBroadleaf, height: 3.6, base: -1.1, width: 7.2, masses: 10, lump: 0.64, wants: 2000, leaves: 46, leaf: 0.08, floor: 0.05, fork: 0.2, stems: 6, step: 0.2, kill: 0.26, spread: 0.17, trunk: 0.05 },
