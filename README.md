@@ -248,11 +248,17 @@ Difficulty is how smart the defense is, not how fast or strong it is. Bodies, re
 
 ## Front end
 
-The title screen sits over a slow cinematic pass across the venue, whose name is under the wordmark: the FOOTBALLSIM wordmark, a vertical **Practice / Comeback / Playbook / Settings / Controls** menu (keyboard, mouse, touch or controller), and a thin bar with the graphics tier, frame rate and input device.
+The menus are a coordinator's laminated call sheet: white card, black rules, coloured bands, and yellow highlighter on whatever is live.
 
-In play, a broadcast-style score bug shows field position and rep (or down, distance and yards to go when moving the chains). In a comeback it carries the score (the offense is Navy, the defense White), the game clock (gold while it runs, red inside 0:30), the timeouts left and, below, the play clock and the kick from the spot. Badges with each receiver's pass key (his jersey number on touch screens) ride above the receivers' helmets in their route colours, a pass meter appears beside the quarterback while a throw charges, the play call sits in a small card at the lower left, and each result slides in as a lower-third banner. An optional field strip (Settings, off by default) shows the whole field with the line of scrimmage, the line to gain and every player. Playbook, Hot routes, Audible, Settings, Controls and Paused share one dialog style; Pause can return to the title menu.
+- **Title screen.** The sheet lies over a slow cinematic pass across the venue: along the left on a wide screen, across the bottom on a phone. **Practice** says the down and spot it starts from. **Comeback** says the situation that is waiting, which is the one it starts, and your record. **Playbook**, **Settings** and **Controls** follow, then sound and full screen. Keyboard, mouse, touch and controller all work.
+- **Playbook.** The play that is on comes first with its diagram and read, then the coordinator's favourites for this down, then the rest of the book by kind. A play's row calls it; the arrow beside it opens its read. Each play keeps one number. Search and the formation filter are in a row at the top, behind *Find a play* on a phone.
+- **Comeback briefing.** One sentence (*Down 4 with 1:01 left*), what you need, and the whole field with the ball, the line to gain and the way to the end zone.
+- **Settings.** A choice of a few is a row of answers to tap (each keeps its `select`, out of sight, as the value the code reads); the longer ones are lists.
+- **Paused.** Resume, the other four choices and the session as a box score, with the graphics tier, frame rate and input device below.
 
-Interface type is Barlow Condensed and Barlow (OFL, vendored), with a system-font fallback.
+In play, a broadcast-style score bug shows field position and rep (or down, distance and yards to go when moving the chains). In a comeback it carries the score (the offense is Navy, the defense White), the game clock (yellow while it runs, on red inside 0:30), the timeouts left and, below, the play clock and the kick from the spot. Badges with each receiver's pass key (his jersey number on touch screens) ride above the receivers' helmets in their route colours, a pass meter appears beside the quarterback while a throw charges, the play call sits in a small card at the lower left, and each result comes up on a card of its own. An optional field strip (Settings, off by default) shows the whole field with the line of scrimmage, the line to gain and every player. Pause can return to the title menu.
+
+Headings and figures are Jersey 10, reading text is Special Gothic (OFL, vendored), with a system-font fallback. Jersey 10 is drawn on squares, so the style sheet uses the sizes at which a square is a whole or half pixel. The same face letters the stadium, the end zones and the jerseys (`env/club.js`, `athletes/uniform.js`).
 
 ### Cameras
 

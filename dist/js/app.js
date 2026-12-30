@@ -5,7 +5,7 @@ import { FieldScene } from './scene.js';
 import { PACKAGES, fullSquad } from './sim/defense.js';
 import { AdaptiveGraphics, PROFILES, startingLevel } from './graphics.js';
 import { FieldAudio } from './audio.js';
-import { needText, kickDistance, fieldGoalOdds } from './sim/comeback.js';
+import { needText, kickDistance, fieldGoalOdds, makeScenario } from './sim/comeback.js';
 
 // FootballSim front end: title menu, broadcast HUD, dialogs and the game loop.
 // The simulation runs at a fixed 120 Hz step; rendering is throttled separately.
@@ -31,7 +31,7 @@ const VENUES = [
 const PASS_STYLES = ['timing', 'bullet', 'touch', 'lob'];
 // Keep tap/hold selection, meter fill and its tick marks on the same scale.
 const PASS_CHARGE = { touch: 0.12, bullet: 0.24, full: 0.30 };
-const DOWN_NAMES = ['', '1ST', '2ND', '3RD', '4TH'];
+const DOWN_NAMES = ['', '1st', '2nd', '3rd', '4th'];
 // Gamepad buttons that pass after the snap, in the same slots as the keys
 // A W S D Space (plays.js PASS_KEYS): pad A, X, Y, B, RB.
 const PASS_BUTTONS = [0, 2, 3, 1, 5];
@@ -111,15 +111,21 @@ function toast(message) {
 
 function fieldPosition(z) {
   const yard = Math.round(z - 10);
-  return yard < 50 ? 'OWN ' + yard : yard === 50 ? 'MIDFIELD' : 'OPP ' + (100 - yard);
+  return yard < 50 ? 'Own ' + yard : yard === 50 ? 'Midfield' : 'Opp ' + (100 - yard);
 }
 
 // `at`: the down to name (the simulation's, or a comeback's next one).
 function downAndDistance(at = sim) {
-  if (sim.kick) return sim.kick.kind === 'xp' ? 'EXTRA POINT' : 'FIELD GOAL';
-  if (game()?.stage === 'try') return '2-POINT TRY';
+  if (sim.kick) return sim.kick.kind === 'xp' ? 'Extra point' : 'Field goal';
+  if (game()?.stage === 'try') return '2-point try';
   const goal = at.spot + at.toGo >= GOAL;
-  return DOWN_NAMES[at.down] + ' & ' + (goal ? 'GOAL' : at.toGo);
+  return DOWN_NAMES[at.down] + ' & ' + (goal ? 'Goal' : at.toGo);
+}
+
+// Play data is in capitals ('GUN · TRIPS'); the sheet is not ('Gun, Trips').
+// Abbreviations (TE) keep theirs.
+function formationName(play) {
+  return play.formation.split(' · ').map(w => (w.length < 3 ? w : w[0] + w.slice(1).toLowerCase())).join(', ');
 }
 
 // The comeback in progress, or null in the practice formats.
@@ -273,8 +279,22 @@ function returnToMenu() {
   setMode();
   clearInput();
   view.firstFrame = true;
+  waiting = makeScenario(Math.random);
   setMenuIndex(0);
   syncPlay();
+}
+
+// What the title screen's two big entries lead to: practice's down and spot,
+// and the comeback that is waiting (the one it starts).
+let waiting = makeScenario(Math.random);
+function renderTitle() {
+  const spot = fieldPosition(sim.spot).toLowerCase();
+  const level = $('difficulty').selectedOptions[0].textContent;
+  setText('start-note', sim.config.mode === 'reps' ? `Every rep from ${spot}. ${level} defense.` : `${downAndDistance()}, ${spot}. ${level} defense.`);
+  const { win, loss, tie } = prefs.record, played = win + loss + tie;
+  setText('comeback-note', `Down ${waiting.deficit}, ${clockText(waiting.clock)} left.` + (played ? ` You’ve won ${win} of ${played}.` : ''));
+  setText('playbook-note', PLAYS.length + ' plays');
+  setText('settings-note', VENUES.find(v => v.id === prefs.venue).label);
 }
 
 function setMenuIndex(index, focus = false) {
@@ -308,6 +328,8 @@ function openDialog(id, returnTo = null) {
   activeDialog = $(id);
   dialogReturn = returnTo;
   if (id === 'pause') renderPause();
+  if (id === 'settings') segments.forEach(refresh => refresh());
+  if (id === 'playbook') renderSpot();
   activeDialog.showModal();
   // A win goes on being heard behind the final score, as it goes on being seen.
   if (!live && !winOnShow()) audio.suspend();
@@ -371,14 +393,15 @@ function syncPlay() {
   $('offense').value = sim.config.offense;
   $('random-play').setAttribute('aria-pressed', String(sim.config.offense === 'random' && !game()));
   $('play-name').textContent = sim.kick ? (sim.kick.kind === 'xp' ? 'Extra point' : 'Field goal') : sim.play.name;
-  const flags = [sim.kick ? sim.kick.distance + ' YARDS' : sim.play.formation];
-  if (sim.config.offense === 'random' && !game()) flags.push('COORDINATOR');
-  if (sim.audibled) flags.push('AUDIBLE');
-  if (Object.keys(sim.hotRoutes).length) flags.push('HOT ROUTE');
+  const flags = [sim.kick ? sim.kick.distance + ' yards' : formationName(sim.play)];
+  if (sim.config.offense === 'random' && !game()) flags.push('Coordinator');
+  if (sim.audibled) flags.push('Audible');
+  if (Object.keys(sim.hotRoutes).length) flags.push('Hot route');
   $('formation').textContent = flags.join(' · ');
   $('read-tip').replaceChildren(...readNodes(sim.play));
   labelReceivers();
   renderPlaybook();
+  if (inMenu) renderTitle();
   clearInput();
   renderHUD();
 }
@@ -426,6 +449,7 @@ function startComeback(scenario = null) {
 
 function renderBrief() {
   const s = sim.game.scenario;
+  setText('brief-deficit', String(s.deficit));
   setText('brief-us', String(s.us));
   setText('brief-them', String(s.them));
   setText('brief-clock', clockText(s.clock));
@@ -433,6 +457,25 @@ function renderBrief() {
   setText('brief-ball', fieldPosition(s.spot));
   setText('brief-down', downAndDistance(s));
   setText('brief-need', needText(s.deficit));
+  setText('brief-timeouts-word', s.timeouts === 1 ? 'timeout' : 'timeouts');
+  setText('brief-far', String(GOAL - s.spot));
+  $('brief-field').innerHTML = fieldDrawing(s.spot, s.toGo);
+}
+
+// The whole field on its side, the offense going right: the ball, the line to
+// gain and what is left to the end zone.
+function fieldDrawing(spot, toGo) {
+  const x = z => (z * 3).toFixed(1), h = 150, goal = spot + toGo >= GOAL;
+  let svg = `<svg viewBox="0 0 360 ${h}" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Ball on ${fieldPosition(spot)}, ${GOAL - spot} yards from the end zone"><rect width="360" height="${h}" fill="#2c7434"/>`;
+  for (let z = 10; z < 110; z += 20) svg += `<path d="M${x(z)} 0h30v${h}h-30z" fill="#36843e"/>`;
+  svg += `<path d="M0 0h30v${h}H0z" fill="#12305c"/><path d="M330 0h30v${h}h-30z" fill="#c8202f"/>`;
+  for (let z = 10; z <= 110; z += 10) svg += `<path d="M${x(z)} 0V${h}" stroke="#fff" stroke-width="1.5"/>`;
+  for (let z = 20; z <= 100; z += 10) svg += `<text x="${x(z)}" y="${h - 9}">${z <= 60 ? z - 10 : 110 - z}</text>`;
+  if (!goal) svg += `<path d="M${x(spot + toGo)} 0V${h}" stroke="#ffe83d" stroke-width="4"/>`;
+  const mid = 66, from = Number(x(spot));
+  svg += `<path d="M${from} 0V${h}" stroke="#8ec5ff" stroke-width="4"/>`;
+  if (326 - from > 30) svg += `<path d="M${from + 12} ${mid}H318" stroke="#fff" stroke-width="3" stroke-dasharray="8 6"/>`;
+  return svg + `<path d="M316 ${mid - 9}l13 9-13 9z" fill="#fff"/><ellipse cx="${from}" cy="${mid}" rx="10" ry="6.5" fill="#7a3d16" stroke="#fff" stroke-width="2"/></svg>`;
 }
 
 // The final score, once the last play has been seen (`now`: at once).
@@ -662,6 +705,7 @@ async function toggleFullscreen() {
 document.addEventListener('fullscreenchange', () => {
   const active = !!document.fullscreenElement;
   $('fullscreen').setAttribute('aria-pressed', String(active));
+  setText('menu-fullscreen', active ? 'Exit full screen' : 'Full screen');
   $('fullscreen').setAttribute('aria-label', (active ? 'Exit' : 'Enter') + ' fullscreen (F)');
   view?.resize();
 });
@@ -729,7 +773,7 @@ function renderHotRoutes() {
 
 function renderAudibles() {
   const cards = PLAYS.slice(audiblePage * AUDIBLES_PER_PAGE, (audiblePage + 1) * AUDIBLES_PER_PAGE).map((play, i) => {
-    const b = button('option-card', `<kbd>${i + 1}</kbd><div><span>${play.name}</span><small>${play.formation} · ${play.tag}</small></div>`, () => chooseAudible(play.id));
+    const b = button('option-card', `<kbd>${i + 1}</kbd><div><span>${play.name}</span><small>${formationName(play)}</small></div>`, () => chooseAudible(play.id));
     b.setAttribute('aria-label', 'Audible ' + (i + 1) + ': ' + play.name);
     b.setAttribute('aria-pressed', String(play.id === sim.play.id));
     return b;
@@ -823,40 +867,35 @@ function closeReplay(plain = false) {
 }
 
 // ---------- Playbook ----------
-// Route diagram on a dark field: 2 px per yard downfield, the line of scrimmage at y = 100.
+// Route diagram on the sheet: 2 px per yard downfield, the line of scrimmage
+// at y = 100. The routes take a darker ink of each receiver's own hue: the
+// colours on the grass and the badges are too pale for white paper.
+const ROUTE_INKS = ['#1769c2', '#a86400', '#c2247f', '#6b3fc4', '#c8401c'];
 function diagram(play) {
   const flip = sim.config.flip;
   const formation = formationFor(play);
-  const map = ([x, z]) => [100 + (flip ? -x : x) * 3.4, 100 - z * 2];
+  const map = ([x, z]) => [100 + (flip ? -x : x) * 3.9, 100 - z * 2];
   const fmt = n => n.toFixed(1);
-  let svg = '<svg viewBox="0 0 200 122" role="img" aria-label="Route diagram"><rect width="200" height="122" fill="#0e2a26"/>';
-  for (let z = -5; z <= 45; z += 5) {
-    const y = 100 - z * 2;
-    svg += `<path d="M0 ${y}H200" stroke="#f4f2ec" stroke-opacity="${z % 10 ? .05 : .1}"/>`;
-    svg += `<path d="M89.5 ${y}h-3M110.5 ${y}h3" stroke="#f4f2ec" stroke-opacity=".22"/>`;
-  }
-  svg += '<path d="M0 100H200" stroke="#c9ccd1" stroke-opacity=".55" stroke-width="1"/>';
-
+  let svg = '<svg viewBox="8 2 184 116" role="img" aria-label="Route diagram"><path d="M8 100H192" stroke="#111" stroke-width="1.2"/>';
   RECEIVERS.forEach((id, i) => {
     const spec = formation.find(p => p.id === id);
     const points = [[spec.x, spec.z], ...play.routes[id]].map(map);
-    const color = ROUTE_COLORS[i];
+    const color = ROUTE_INKS[i];
     const blocker = play.type === 'run' && id !== 'R';
-    svg += `<polyline points="${points.map(p => p.map(fmt).join(',')).join(' ')}" stroke="${color}" fill="none" stroke-width="${id === 'R' && play.type === 'run' ? 2.2 : 1.6}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    svg += `<polyline points="${points.map(p => p.map(fmt).join(',')).join(' ')}" stroke="${color}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`;
     svg += routeEnd(points, color, blocker);
-    svg += `<circle cx="${fmt(points[0][0])}" cy="${fmt(points[0][1])}" r="3" fill="${color}"/>`;
+    svg += `<circle cx="${fmt(points[0][0])}" cy="${fmt(points[0][1])}" r="3.4" fill="${color}"/>`;
   });
   // Offensive line (centre drawn as a square) and the quarterback.
   for (const spec of formation.filter(p => p.role === 'ol')) {
     const [x, y] = map([spec.x, spec.z]);
     svg += spec.id === 'C'
-      ? `<rect x="${fmt(x - 2.6)}" y="${fmt(y - 2.6)}" width="5.2" height="5.2" fill="none" stroke="#c9ccd1" stroke-width="1.2"/>`
-      : `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="2.6" fill="none" stroke="#c9ccd1" stroke-width="1.2"/>`;
+      ? `<rect x="${fmt(x - 2.6)}" y="${fmt(y - 2.6)}" width="5.2" height="5.2" fill="#fff" stroke="#111" stroke-width="1.2"/>`
+      : `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="2.6" fill="#fff" stroke="#111" stroke-width="1.2"/>`;
   }
   const qb = formation.find(p => p.id === 'QB');
   const [qx, qy] = map([qb.x, qb.z]);
-  svg += `<circle cx="${fmt(qx)}" cy="${fmt(qy)}" r="3" fill="#f4f2ec"/></svg>`;
-  return svg;
+  return svg + `<circle cx="${fmt(qx)}" cy="${fmt(qy)}" r="3.2" fill="#111"/></svg>`;
 }
 
 // Pass routes end in an arrowhead; run-play blockers end in a block bar.
@@ -919,22 +958,74 @@ function suggestedPlays(count = SUGGESTED) {
   return out.sort((a, b) => w[b] - w[a] || a - b).map(i => PLAYS[i].id);
 }
 
-function renderPlaybook() {
-  const suggested = new Set(suggestedPlays());
-  const cards = PLAYS.filter(matchesFilter).map(play => {
-    const current = play.id === sim.play.id;
-    const badges = (suggested.has(play.id) ? '<span class="play-suggested">Suggested</span>' : '') + (current ? '<span class="play-current">Current</span>' : '');
-    const head = `<div class="play-card-head"><span class="play-tag">${play.tag}</span>${badges ? `<span class="play-badges">${badges}</span>` : ''}</div>`;
-    const b = button('play-card' + (current ? ' selected' : ''), `${head}<h3>${play.name}</h3>${diagram(play)}<span class="play-formation">${play.formation}</span>`, () => choosePlay(play.id));
-    const read = document.createElement('span');
-    read.className = 'play-read';
-    read.append(...readNodes(play));
-    b.append(read);
-    b.setAttribute('aria-label', play.name + ' — ' + play.tag);
-    return b;
+// The bands of the sheet, in order: name, colour and the play tags under it.
+const BANDS = [
+  ['Quick game', 'green', ['QUICK GAME', 'SHORT', 'CROSSING', 'MAN BEATER']],
+  ['Zone beaters', 'navy', ['ZONE BEATER', 'TRIANGLE READ', 'FLOOD', 'HIGH-LOW', 'SIDELINE READ', 'INTERMEDIATE']],
+  ['Play action', 'black', ['PLAY ACTION']],
+  ['Deep shots', 'red', ['DEEP', 'DEEP SHOT', 'DOUBLE MOVE']],
+  ['Red zone', 'red', ['RED ZONE']],
+  ['Runs', 'black', null],
+];
+function bandOf(play) {
+  if (play.type === 'run') return 'Runs';
+  return (BANDS.find(([, , tags]) => tags?.includes(play.tag)) || BANDS[1])[0];
+}
+
+// One play: the card calls it, the arrow beside it opens its read. A play has
+// the same number wherever it is listed.
+function playRow(play, open) {
+  const row = document.createElement('div');
+  row.className = 'play-row' + (open ? ' open' : '');
+  const card = button('play-card' + (play.id === sim.play.id ? ' selected' : ''), `<i class="play-number">${PLAYS.indexOf(play) + 1}</i><span class="play-title"><b>${play.name}</b><small>${formationName(play)}</small></span>${diagram(play)}`, () => choosePlay(play.id));
+  const read = document.createElement('span');
+  read.className = 'play-read';
+  read.append(...readNodes(play));
+  card.append(read);
+  card.setAttribute('aria-label', play.name + ' — ' + play.tag);
+  const more = button('play-more', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>', () => {
+    more.setAttribute('aria-expanded', String(row.classList.toggle('open')));
   });
-  $('play-grid').replaceChildren(...cards);
-  $('playbook-results').textContent = cards.length ? `${cards.length} of ${PLAYS.length} plays` : 'No matching plays. Try another formation or search.';
+  more.setAttribute('aria-label', 'Read for ' + play.name);
+  more.setAttribute('aria-expanded', String(!!open));
+  row.append(card, more);
+  return row;
+}
+
+function playBand(name, colour, plays, note = plays.length + (plays.length === 1 ? ' play' : ' plays'), open = false) {
+  const head = document.createElement('h3');
+  head.className = 'band ' + colour;
+  head.innerHTML = `<b>${name}</b><span>${note}</span>`;
+  const [first, ...rest] = plays.map(play => playRow(play, open));
+  // The band stays with its first play when the sheet runs in columns.
+  const top = document.createElement('div');
+  top.className = 'band-top';
+  top.append(head, first);
+  return [top, ...rest];
+}
+
+// The call sheet: the play that is on, what the coordinator likes for this
+// down, then the rest of the book by kind. A search shows only its bands.
+function renderPlaybook() {
+  const plays = PLAYS.filter(matchesFilter), left = new Set(plays), nodes = [];
+  const take = list => { list.forEach(p => left.delete(p)); return list; };
+  if (plays.length === PLAYS.length) {
+    nodes.push(...playBand(sim.config.offense === 'random' && !game() ? 'Coordinator’s call' : 'Your call', 'navy', take([sim.play]), '', true));
+    const liked = take(suggestedPlays().map(id => PLAYS.find(p => p.id === id)).filter(p => left.has(p)));
+    if (liked.length) nodes.push(...playBand('Coordinator likes', 'green', liked, 'For this down'));
+  }
+  for (const [name, colour] of BANDS) {
+    const own = [...left].filter(p => bandOf(p) === name);
+    if (own.length) nodes.push(...playBand(name, colour, own));
+  }
+  $('play-grid').replaceChildren(...nodes);
+  $('playbook-results').textContent = plays.length === PLAYS.length ? '' : plays.length ? `${plays.length} of ${PLAYS.length} plays` : 'No matching plays. Try another formation or search.';
+}
+
+// The down the sheet is read for (a comeback's next one while the ball is dead).
+function renderSpot() {
+  const at = (sim.phase === 'dead' && game()?.next) || sim;
+  setText('playbook-spot', (sim.config.mode === 'reps' ? '' : downAndDistance(at) + ', ') + fieldPosition(at.spot));
 }
 
 function renderPlayCounts() {
@@ -947,23 +1038,23 @@ function renderPlayCounts() {
 // The controlled player's state line. Every simulation phase has an entry
 // (null: decided by his action and movement below), and so does every
 // action (plan 3.4; null: decided by movement). Unknown values fall through.
-const PHASE_STATES = { presnap: 'READY', live: null, air: 'PASS AWAY', run: null, tackle: 'WRAPPED', loose: 'LOOSE BALL', dead: null };
+const PHASE_STATES = { presnap: 'Ready', live: null, air: 'Pass away', run: null, tackle: 'Wrapped', loose: 'Loose ball', dead: null };
 const ACTION_STATES = {
-  ready: 'READY', run: null, cut: null, juke: 'JUKE', block: 'ENGAGED', throw: 'THROWING', catch: 'CATCH',
-  carry: null, wrapped: 'WRAPPED', tackle: 'TACKLING', down: 'DOWN', stumble: 'STUMBLING',
+  ready: 'Ready', run: null, cut: null, juke: 'Juke', block: 'Engaged', throw: 'Throwing', catch: 'Catch',
+  carry: null, wrapped: 'Wrapped', tackle: 'Tackling', down: 'Down', stumble: 'Stumbling',
 };
 // After the whistle: how the rep ended for him.
-const DEAD_STATES = { tackle: 'DOWN', sack: 'DOWN', safety: 'DOWN', out: 'OUT OF BOUNDS', touchdown: 'TOUCHDOWN', incomplete: 'INCOMPLETE', interception: 'INTERCEPTED', fumble: 'FUMBLE LOST', timeout: 'REP OVER' };
+const DEAD_STATES = { tackle: 'Down', sack: 'Down', safety: 'Down', out: 'Out of bounds', touchdown: 'Touchdown', incomplete: 'Incomplete', interception: 'Intercepted', fumble: 'Fumble lost', timeout: 'Rep over' };
 
 function playerState(p, pre) {
   const phase = pre ? 'presnap' : sim.phase;
-  if (phase === 'dead') return p.action === 'down' ? 'DOWN' : DEAD_STATES[sim.result?.kind] || 'WHISTLE';
-  if (sim.kick && phase !== 'presnap') return phase === 'air' ? 'KICK AWAY' : 'KICKING';
+  if (phase === 'dead') return p.action === 'down' ? 'Down' : DEAD_STATES[sim.result?.kind] || 'Whistle';
+  if (sim.kick && phase !== 'presnap') return phase === 'air' ? 'Kick away' : 'Kicking';
   if (PHASE_STATES[phase]) return PHASE_STATES[phase];
   if (ACTION_STATES[p.action]) return ACTION_STATES[p.action];
-  if (sim.crossedLine && p.id === 'QB') return 'RUN ONLY';
-  if (p.stamina < .25) return 'FATIGUED';
-  return Math.hypot(p.vx, p.vz) > 1 ? 'ON THE MOVE' : 'FEET SET';
+  if (sim.crossedLine && p.id === 'QB') return 'Run only';
+  if (p.stamina < .25) return 'Fatigued';
+  return Math.hypot(p.vx, p.vz) > 1 ? 'On the move' : 'Feet set';
 }
 
 function renderHUD() {
@@ -990,8 +1081,8 @@ function renderHUD() {
   setHidden('rep-cell', drive);
   setHidden('down-distance', !drive);
   setHidden('to-go-cell', !drive || !!g);
-  setText('down-distance', g?.over ? 'FINAL' : g?.stage === 'pat' ? 'TOUCHDOWN' : downAndDistance(at));
-  setText('drive-detail', goal ? 'GOAL TO GO' : at.toGo + ' YDS TO GO');
+  setText('down-distance', g?.over ? 'Final' : g?.stage === 'pat' ? 'Touchdown' : downAndDistance(at));
+  setText('drive-detail', goal ? 'Goal to go' : at.toGo + ' yds to go');
   setText('field-position', fieldPosition(at.spot));
   setText('rep-number', String(sim.stats.reps + (pre ? 1 : 0)).padStart(2, '0'));
   // The personnel and the family ("Nickel · Cover 3"), hidden before the snap on a random call.
@@ -1030,15 +1121,15 @@ function renderResult(r, drive) {
   const touchdown = r.kind === 'touchdown' && !tried;
   const bad = BAD_RESULTS.includes(r.kind) || r.conversion === false || (drive && !kicked && !tried && sim.down === 4 && !r.firstDown && !touchdown);
   const good = touchdown || r.kind === 'fieldgoal' || r.conversion === true || (drive && r.firstDown && !bad);
-  let tag = 'REP ' + String(sim.stats.reps).padStart(2, '0') + ' · ' + fieldPosition(sim.spot);
+  let tag = 'Rep ' + String(sim.stats.reps).padStart(2, '0') + ' · ' + fieldPosition(sim.spot);
   if (drive) {
     tag = downAndDistance() + ' · ' + fieldPosition(sim.spot);
-    if (touchdown) tag = 'SCORE';
-    else if (tried) tag = '2-POINT TRY';
+    if (touchdown) tag = 'Score';
+    else if (tried) tag = '2-point try';
     else if (kicked) tag = downAndDistance();
-    else if (r.kind === 'interception' || r.kind === 'fumble') tag = 'TURNOVER';
-    else if (r.firstDown) tag = 'FIRST DOWN';
-    else if (sim.down === 4) tag = 'TURNOVER ON DOWNS';
+    else if (r.kind === 'interception' || r.kind === 'fumble') tag = 'Turnover';
+    else if (r.firstDown) tag = 'First down';
+    else if (sim.down === 4) tag = 'Turnover on downs';
   }
   const banner = $('result');
   banner.classList.toggle('good', good);
@@ -1048,15 +1139,15 @@ function renderResult(r, drive) {
   setText('result-yards', kicked ? String(r.distance) : r.yards > 0 ? '+' + r.yards : r.yards < 0 ? '−' + Math.abs(r.yards) : '0');
   setText('result-tag', tag);
   setText('result-title', r.label);
-  setText('result-detail', g ? comebackDetail(g) : r.time.toFixed(1) + ' SEC · ' + sim.stats.completions + '/' + sim.stats.attempts + ' PASSING');
+  setText('result-detail', g ? comebackDetail(g) : r.time.toFixed(1) + ' sec · ' + sim.stats.completions + '/' + sim.stats.attempts + ' passing');
 }
 
 // The line under a comeback result: what the clock is doing, or what is left to decide.
-const STOPPED = { incomplete: 'INCOMPLETE', out: 'OUT OF BOUNDS', spike: 'SPIKE', timeout: 'TIMEOUT', warning: 'TWO-MINUTE WARNING', penalty: 'PENALTY', score: 'SCORE' };
+const STOPPED = { incomplete: 'Incomplete', out: 'Out of bounds', spike: 'Spike', timeout: 'Timeout', warning: 'Two-minute warning', penalty: 'Penalty', score: 'Score' };
 function comebackDetail(g) {
   if (g.over) return g.over.reason;
-  if (g.stage === 'pat') return g.us === g.them ? 'TIED · KICK IT TO WIN' : g.us + 1 === g.them ? 'DOWN ONE · KICK TO TIE OR GO FOR TWO TO WIN' : 'DOWN TWO · GO FOR TWO TO TIE';
-  return g.running ? 'CLOCK RUNNING · ' + clockText(g.clock) : 'CLOCK STOPPED' + (STOPPED[g.stopped] ? ' · ' + STOPPED[g.stopped] : '');
+  if (g.stage === 'pat') return g.us === g.them ? 'Tied · Kick it to win' : g.us + 1 === g.them ? 'Down one · Kick to tie or go for two to win' : 'Down two · Go for two to tie';
+  return g.running ? 'Clock running · ' + clockText(g.clock) : 'Clock stopped' + (STOPPED[g.stopped] ? ' · ' + STOPPED[g.stopped] : '');
 }
 
 // The comeback's share of the HUD: score, clocks, the kick from here, the
@@ -1118,22 +1209,22 @@ function drawFieldStrip(state) {
   const sx = w / 120, sy = h / 53.33;
   const toX = z => z * sx, toY = x => h / 2 - x * sy;
   c.clearRect(0, 0, w, h);
-  c.fillStyle = '#0e2a26';
+  c.fillStyle = '#2c7434';
   c.fillRect(0, 0, w, h);
-  c.fillStyle = '#163a33';
+  c.fillStyle = '#12305c';
   c.fillRect(0, 0, toX(10), h);
   c.fillRect(toX(110), 0, toX(10), h);
-  c.strokeStyle = 'rgba(244,242,236,.18)';
+  c.strokeStyle = 'rgba(255,255,255,.45)';
   c.lineWidth = 1.5;
   for (let z = 10; z <= 110; z += 10) {
     c.beginPath(); c.moveTo(toX(z), 0); c.lineTo(toX(z), h); c.stroke();
   }
   const line = (z, color, width) => { c.strokeStyle = color; c.lineWidth = width; c.beginPath(); c.moveTo(toX(z), 0); c.lineTo(toX(z), h); c.stroke(); };
   line(state.spot, '#c9ccd1', 3);
-  if (sim.config.mode !== 'reps') line(Math.min(GOAL, state.spot + sim.toGo), '#e3b23c', 3);
+  if (sim.config.mode !== 'reps') line(Math.min(GOAL, state.spot + sim.toGo), '#ffe83d', 3);
   for (const p of state.players) {
     const offense = sim.byId[p.id]?.team === 'offense';
-    c.fillStyle = p.id === state.carrier ? '#e3b23c' : offense ? '#f4f2ec' : '#7f93ad';
+    c.fillStyle = p.id === state.carrier ? '#ffe83d' : offense ? '#ffffff' : '#111111';
     c.beginPath();
     c.arc(toX(p.z), toY(p.x), p.id === state.carrier ? 6 : 4, 0, Math.PI * 2);
     c.fill();
@@ -1198,7 +1289,7 @@ function buildTargets() {
 // The venue: the stadium with its crowd, or the practice facility.
 function setVenue() {
   view?.setVenue(prefs.venue);
-  setText('venue-name', VENUES.find(v => v.id === prefs.venue).label);
+  if (inMenu) renderTitle();
   renderHUD();
 }
 
@@ -1207,7 +1298,7 @@ function setVenue() {
 function renderBoard(g, at) {
   if (!view || prefs.venue !== 'stadium') return;
   view.setBoard(g && !inMenu
-    ? { home: g.us, away: g.them, clock: clockText(g.clock), quarter: g.over ? 'FINAL' : '4TH QUARTER', line: g.over ? '' : downAndDistance(at) + ' · ' + fieldPosition(at.spot) }
+    ? { home: g.us, away: g.them, clock: clockText(g.clock), quarter: g.over ? 'FINAL' : '4TH QUARTER', line: g.over ? '' : (downAndDistance(at) + ' · ' + fieldPosition(at.spot)).toUpperCase() }
     : null);
 }
 
@@ -1220,7 +1311,6 @@ function buildSettings() {
   $('graphics').value = prefs.graphics;
   $('lighting').value = prefs.lighting;
   $('venue').value = prefs.venue;
-  setText('venue-name', VENUES.find(v => v.id === prefs.venue).label);
   setText('load-status', 'Loading ' + (prefs.venue === 'stadium' ? 'stadium' : 'facility'));
   $('camera').value = prefs.camera;
   $('pass-style').value = prefs.passStyle;
@@ -1235,8 +1325,54 @@ function buildSettings() {
   $('field-strip').onchange = () => { prefs.fieldStrip = $('field-strip').value === 'on'; savePrefs(); renderHUD(); };
 }
 
+buildSettings();
+
+// A choice of a few is a row of answers to tap instead of a list to open.
+// The select stays, out of sight, as the value the rest of the code reads and
+// writes; the row follows it.
+const segments = [...document.querySelectorAll('select[data-seg]')].map(select => {
+  const row = document.createElement('div');
+  row.className = 'seg';
+  row.setAttribute('role', 'radiogroup');
+  row.setAttribute('aria-label', select.dataset.seg);
+  select.tabIndex = -1;
+  select.setAttribute('aria-hidden', 'true');
+  const pick = value => { select.value = value; select.dispatchEvent(new Event('change')); };
+  const refresh = () => [...row.children].forEach((b, i) => {
+    const on = select.options[i].selected;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+  for (const option of select.options) {
+    const b = button('seg-item', '', () => pick(option.value));
+    b.textContent = option.dataset.short || option.textContent;
+    b.setAttribute('role', 'radio');
+    row.append(b);
+  }
+  row.addEventListener('keydown', e => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (select.selectedIndex + step + select.options.length) % select.options.length;
+    pick(select.options[next].value);
+    row.children[next].focus();
+  });
+  select.addEventListener('change', refresh);
+  select.after(row);
+  refresh();
+  return refresh;
+});
+
+$('playbook-find').onclick = () => {
+  const open = $('playbook').classList.toggle('finding');
+  $('playbook-find').setAttribute('aria-expanded', String(open));
+  if (open) { $('playbook').scrollTop = 0; $('play-search').focus(); }
+};
+$('menu-sound').onclick = () => $('sound').click();
+$('menu-fullscreen').onclick = toggleFullscreen;
+
 $('start').onclick = startPractice;
-$('menu-comeback').onclick = () => startComeback();
+$('menu-comeback').onclick = () => startComeback(waiting);
 $('brief-another').onclick = () => { sim.startComeback(); syncPlay(); renderBrief(); };
 $('final-next').onclick = () => startComeback();
 $('final-retry').onclick = () => startComeback(sim.game.scenario);
@@ -1296,6 +1432,7 @@ $('sound').onclick = async () => {
   await audio.setEnabled(!audio.enabled);
   $('sound').setAttribute('aria-pressed', String(audio.enabled));
   $('sound').setAttribute('aria-label', audio.enabled ? 'Mute sound' : 'Enable sound');
+  setText('menu-sound', audio.enabled ? 'Sound on' : 'Sound off');
   if (paused) audio.suspend();
 };
 document.querySelectorAll('[data-filter]').forEach(b => {
@@ -1367,8 +1504,8 @@ function dialogKey(e) {
 }
 
 function menuKey(e) {
-  if (['ArrowUp', 'KeyW'].includes(e.code)) { e.preventDefault(); moveMenu(-1); }
-  else if (['ArrowDown', 'KeyS'].includes(e.code)) { e.preventDefault(); moveMenu(1); }
+  if (['ArrowUp', 'ArrowLeft', 'KeyW'].includes(e.code)) { e.preventDefault(); moveMenu(-1); }
+  else if (['ArrowDown', 'ArrowRight', 'KeyS'].includes(e.code)) { e.preventDefault(); moveMenu(1); }
   else if (['Enter', 'Space'].includes(e.code)) { e.preventDefault(); if (!e.repeat) activateMenu(); }
   else if (e.code === 'KeyB' && !e.repeat) { e.preventDefault(); openPlaybook(); }
 }
@@ -1455,7 +1592,7 @@ $('touch-juke-right').onclick = () => sim.juke(1);
 // ---------- Gamepad ----------
 // D-pad focus movement inside dialogs, so menus work without a mouse.
 function moveDialogFocus(step) {
-  const items = [...activeDialog.querySelectorAll('button:not(:disabled), select, input')].filter(el => el.offsetParent !== null);
+  const items = [...activeDialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), select:not([data-seg]), input')].filter(el => el.offsetParent !== null);
   if (!items.length) return;
   const index = items.indexOf(document.activeElement);
   items[(index + step + items.length) % items.length].focus();
@@ -1631,7 +1768,6 @@ function gpuName(gl) {
 }
 
 buildTargets();
-buildSettings();
 renderPlayCounts();
 savePrefs();
 try {

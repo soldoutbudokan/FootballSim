@@ -771,8 +771,8 @@ test('the stadium is lettered with the game\'s own wordmark, in the interface\'s
   assert.equal(CLUB.name, wordmark.toUpperCase(), 'the club has no name of its own');
   const css = await readFile(new URL('../dist/style.css', import.meta.url), 'utf8');
   const face = FONT.split(',')[0].replaceAll('"', '').trim();
-  assert.ok(new RegExp(`font-family: '${face}'[^}]*font-weight: 800; font-style: italic`).test(css), `${face} 800 italic is vendored`);
-  assert.ok(lettering(40).startsWith('italic 800 40px'));
+  assert.ok(new RegExp(`font-family: '${face}'[^}]*src: url`).test(css), `${face} is vendored`);
+  assert.ok(lettering(40) === `400 52px ${FONT}`);
   // Nothing but that name and football's own words is painted on a sign or the field.
   for (const file of ['stadium.js', 'field.js']) {
     const source = await readFile(new URL('../dist/js/env/' + file, import.meta.url), 'utf8');

@@ -139,7 +139,7 @@ function signTexture() {
     c.textBaseline = 'middle';
     fitText(c, CLUB.name, w * 0.2, h * 0.38, w * 0.78);
     c.fillStyle = '#c3c7cc';
-    c.font = '600 46px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+    c.font = lettering(42);
     c.textAlign = 'center';
     fitText(c, 'P E R F O R M A N C E   C E N T E R', w / 2, h * 0.82, w * 0.94);
   };
