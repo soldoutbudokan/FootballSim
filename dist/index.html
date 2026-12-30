@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#091a2d">
+  <meta name="theme-color" content="#12305c">
   <meta name="description" content="FootballSim is an offense-only 3D American football practice game for the browser.">
   <title>FootballSim</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -26,17 +26,18 @@
     </div>
   </div>
 
-  <!-- Title screen: wordmark and a vertical menu over the 3D facility. -->
+  <!-- Title screen: the call sheet, laid over the 3D venue. -->
   <section id="welcome" class="title-screen" aria-label="Main menu">
-    <div class="title-block">
-      <h1 class="wordmark">FootballSim</h1>
-      <p class="wordmark-sub" id="venue-name">Stadium</p>
+    <div class="title-sheet">
+      <header class="band navy"><h1 class="wordmark">FootballSim</h1></header>
       <nav class="main-menu" aria-label="Main menu">
-        <button id="start" class="menu-item is-active" type="button">Practice</button>
-        <button id="menu-comeback" class="menu-item" type="button">Comeback</button>
-        <button id="menu-playbook" class="menu-item" type="button">Playbook</button>
-        <button id="menu-settings" class="menu-item" type="button">Settings</button>
-        <button id="menu-controls" class="menu-item" type="button">Controls</button>
+        <button id="start" class="menu-item big is-active" type="button" aria-label="Practice" aria-describedby="start-note"><b>Practice</b><span id="start-note"></span></button>
+        <button id="menu-comeback" class="menu-item big" type="button" aria-label="Comeback" aria-describedby="comeback-note"><b>Comeback</b><span id="comeback-note"></span></button>
+        <button id="menu-playbook" class="menu-item" type="button" aria-label="Playbook" aria-describedby="playbook-note"><b>Playbook</b><span id="playbook-note"></span></button>
+        <button id="menu-settings" class="menu-item" type="button" aria-label="Settings" aria-describedby="settings-note"><b>Settings</b><span id="settings-note"></span></button>
+        <button id="menu-controls" class="menu-item small" type="button">Controls</button>
+        <button id="menu-sound" class="menu-extra" type="button">Sound off</button>
+        <button id="menu-fullscreen" class="menu-extra" type="button">Full screen</button>
       </nav>
     </div>
   </section>
@@ -70,15 +71,15 @@
   <main id="hud" hidden>
     <div id="scoreboard" class="score-bug">
       <div class="bug-main">
-        <span class="bug-mark" aria-hidden="true">FS</span>
+        
         <span id="practice-label" class="bug-cell bug-label">Practice</span>
         <span id="score-cell" class="bug-cell bug-score" hidden><small>Navy</small><b id="score-us">17</b><small>White</small><b id="score-them">20</b></span>
         <span id="clock-cell" class="bug-cell bug-clock" hidden><small>4th</small><b id="game-clock">2:00</b></span>
         <span id="timeouts-cell" class="bug-cell" hidden><small>T.O.</small><b id="timeouts-left">●●●</b></span>
-        <strong id="down-distance" class="bug-cell bug-down" hidden>1ST &amp; 10</strong>
-        <span class="bug-cell"><small>Ball on</small><b id="field-position">OWN 25</b></span>
+        <strong id="down-distance" class="bug-cell bug-down" hidden>1st &amp; 10</strong>
+        <span class="bug-cell"><small>Ball on</small><b id="field-position">Own 25</b></span>
         <span id="rep-cell" class="bug-cell"><small>Rep</small><b id="rep-number">01</b></span>
-        <span id="to-go-cell" class="bug-cell" hidden><b id="drive-detail">10 YDS TO GO</b></span>
+        <span id="to-go-cell" class="bug-cell" hidden><b id="drive-detail">10 yds to go</b></span>
       </div>
       <div class="bug-sub">
         <span id="play-clock-cell" class="sub-cell" hidden><small>Play clock</small><b id="play-clock">:40</b></span>
@@ -95,7 +96,7 @@
     </div>
 
     <section id="call-card" class="call-card" aria-label="Play call">
-      <div id="formation" class="call-formation">GUN · DOUBLES</div>
+      <div id="formation" class="call-formation">Gun, Doubles</div>
       <h2 id="play-name" class="call-name">Mesh concept</h2>
       <p id="read-tip" class="call-read"></p>
       <div class="call-actions">
@@ -109,7 +110,7 @@
       <div class="player-status">
         <span id="player-role">QB 12</span>
         <div class="stamina"><i id="stamina-fill"></i></div>
-        <span id="player-state">READY</span>
+        <span id="player-state">Ready</span>
       </div>
     </section>
 
@@ -181,31 +182,31 @@
   </main>
 
   <dialog id="playbook" class="modal modal-wide" aria-labelledby="playbook-title">
-    <header class="modal-head">
+    <header class="modal-head band black">
       <h2 id="playbook-title">Playbook</h2>
+      <span id="playbook-spot" class="head-note"></span>
       <button class="close-button" type="button" data-close aria-label="Close playbook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
-    <div class="playbook-toolbar">
+    <div class="playbook-tools">
       <div class="tabs" role="group" aria-label="Filter plays">
         <button class="active" type="button" data-filter="all">All <b id="count-all">40</b></button>
         <button type="button" data-filter="pass">Pass <b id="count-pass">33</b></button>
         <button type="button" data-filter="run">Run <b id="count-run">7</b></button>
       </div>
-      <div class="toolbar-actions">
-        <label class="toggle"><input id="flip-play" type="checkbox"><span>Flip</span></label>
-        <button id="random-play" class="chip-button" type="button" aria-pressed="true">Coordinator’s call</button>
-      </div>
-    </div>
-    <div class="playbook-filters">
-      <label for="play-search">Find a play<input id="play-search" type="search" placeholder="Concept, route or read" autocomplete="off"></label>
-      <label for="play-formation-filter">Formation<select id="play-formation-filter"><option value="">All formations</option></select></label>
+      <input id="play-search" type="search" placeholder="Find a concept, route or read" aria-label="Find a play" autocomplete="off">
+      <select id="play-formation-filter" aria-label="Formation"><option value="">All formations</option></select>
     </div>
     <p id="playbook-results" class="playbook-results" role="status" aria-live="polite"></p>
     <div id="play-grid" class="play-grid"></div>
+    <footer class="playbook-foot">
+      <button id="playbook-find" type="button" aria-expanded="false">Find a play</button>
+      <label class="flip"><input id="flip-play" type="checkbox"><span>Flip</span></label>
+      <button id="random-play" type="button" aria-pressed="true">Coordinator’s call</button>
+    </footer>
   </dialog>
 
   <dialog id="hot-routes" class="modal modal-mid" aria-labelledby="hot-routes-title">
-    <header class="modal-head">
+    <header class="modal-head band black">
       <h2 id="hot-routes-title">Hot routes</h2>
       <button class="close-button" type="button" data-close aria-label="Close hot routes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
@@ -220,7 +221,7 @@
   </dialog>
 
   <dialog id="audibles" class="modal modal-mid" aria-labelledby="audibles-title">
-    <header class="modal-head">
+    <header class="modal-head band black">
       <h2 id="audibles-title">Audible</h2>
       <button class="close-button" type="button" data-close aria-label="Close audibles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
@@ -233,28 +234,28 @@
   </dialog>
 
   <dialog id="settings" class="modal modal-mid" aria-labelledby="settings-title">
-    <header class="modal-head">
+    <header class="modal-head band black">
       <h2 id="settings-title">Settings</h2>
       <button class="close-button" type="button" data-close aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="settings-columns">
       <fieldset>
-        <legend>Practice</legend>
-        <label class="field"><span>Offensive play</span><select id="offense"><option value="random">Coordinator’s call</option></select></label>
+        <legend class="band navy">The rep</legend>
+        <div class="field seg-field"><span>Difficulty</span><select id="difficulty" data-seg="Difficulty"><option value="rookie">Rookie</option><option value="pro">Pro</option><option value="allpro" selected>All-pro</option></select></div>
+        <p class="difficulty-note">Higher levels play smarter, not faster: better calls, better disguises and quicker reads.</p>
+        <div class="field seg-field"><span>After each rep</span><select id="practice-mode" data-seg="After each rep"><option value="reps" data-short="Same spot">Repeat the spot</option><option value="drive" selected>Move the chains</option><option value="comeback" data-short="Comeback">Fourth-quarter comeback</option></select></div>
+        <div class="field seg-field"><span>Start from</span><select id="spot" data-seg="Start from"><option value="35">Own 25</option><option value="60">Midfield</option><option value="90" data-short="Opp 20">Opponent 20</option><option value="100" data-short="Opp 10">Opponent 10</option></select></div>
         <label class="field"><span>Defense</span><select id="coverage"><option value="random">Random every rep</option><option value="cover3">Cover 3</option><option value="cover1">Cover 1</option><option value="cover2">Cover 2</option><option value="tampa2">Tampa 2</option><option value="cover4">Cover 4 quarters</option><option value="cover6">Cover 6</option><option value="man">2-man</option><option value="blitz">Cover 0 blitz</option><option value="firezone">Fire zone</option><option value="creeper">Sim pressure</option></select></label>
-        <label class="field"><span>Difficulty</span><select id="difficulty"><option value="rookie">Rookie</option><option value="pro">Pro</option><option value="allpro" selected>All-pro</option></select></label>
-        <p class="difficulty-note">Higher levels play smarter, not faster: better calls and disguises, run fits that leave no gap open, rushers who read the blocker and coverage that reads routes and the ball sooner. Bodies, blocks, tackling and your own players are the same at every level.</p>
-        <label class="field"><span>Format</span><select id="practice-mode"><option value="reps">Repeat the spot</option><option value="drive" selected>Move the chains</option><option value="comeback">Fourth-quarter comeback</option></select></label>
-        <label class="field"><span>Starting spot</span><select id="spot"><option value="35">Own 25</option><option value="60">Midfield</option><option value="90">Opponent 20</option><option value="100">Opponent 10</option></select></label>
+        <label class="field"><span>Offensive play</span><select id="offense"><option value="random">Coordinator’s call</option></select></label>
       </fieldset>
       <fieldset>
-        <legend>Display and controls</legend>
-        <label class="field"><span>Graphics</span><select id="graphics"><option value="auto">Auto</option><option value="performance">Performance</option><option value="balanced">Balanced</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
-        <label class="field"><span>Lighting</span><select id="lighting"></select></label>
-        <label class="field"><span>Venue</span><select id="venue"></select></label>
-        <label class="field"><span>Camera</span><select id="camera"></select></label>
+        <legend class="band green">The day</legend>
+        <div class="field seg-field"><span>Venue</span><select id="venue" data-seg="Venue"></select></div>
+        <div class="field seg-field"><span>Light</span><select id="lighting" data-seg="Light"></select></div>
+        <div class="field seg-field"><span>Camera</span><select id="camera" data-seg="Camera"></select></div>
+        <div class="field seg-field"><span>Field strip</span><select id="field-strip" data-seg="Field strip"><option value="off">Off</option><option value="on">On</option></select></div>
         <label class="field"><span>Passing</span><select id="pass-style"><option value="timing">Tap or hold</option><option value="bullet">Always bullet</option><option value="touch">Always touch</option><option value="lob">Always lob</option></select></label>
-        <label class="field"><span>Field strip</span><select id="field-strip"><option value="off">Off</option><option value="on">On</option></select></label>
+        <label class="field"><span>Graphics</span><select id="graphics"><option value="auto">Auto</option><option value="performance">Performance</option><option value="balanced">Balanced</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
       </fieldset>
     </div>
     <footer class="modal-foot">
@@ -264,13 +265,13 @@
   </dialog>
 
   <dialog id="help" class="modal modal-wide" aria-labelledby="help-title">
-    <header class="modal-head">
+    <header class="modal-head band black">
       <h2 id="help-title">Controls</h2>
       <button class="close-button" type="button" data-close aria-label="Close controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="controls-columns">
       <section>
-        <h3 class="section-label">Keyboard</h3>
+        <h3 class="band navy">Keyboard</h3>
         <dl class="bindings">
           <div><dt><kbd>Space</kbd><kbd>Enter</kbd></dt><dd>Snap, next rep</dd></div>
           <div><dt><kbd>Arrows</kbd></dt><dd>Move</dd></div>
@@ -291,7 +292,7 @@
         </dl>
       </section>
       <section>
-        <h3 class="section-label">Controller</h3>
+        <h3 class="band navy">Controller</h3>
         <dl class="bindings">
           <div><dt><kbd>Left stick</kbd></dt><dd>Move</dd></div>
           <div><dt><kbd>RT</kbd></dt><dd>Sprint</dd></div>
@@ -302,7 +303,7 @@
           <div><dt><kbd>Start</kbd></dt><dd>Pause</dd></div>
           <div><dt><kbd>Y</kbd><kbd>X</kbd><kbd>LB</kbd><kbd>B</kbd></dt><dd>Comeback: timeout, spike, kick, huddle</dd></div>
         </dl>
-        <h3 class="section-label">Touch</h3>
+        <h3 class="band navy">Touch</h3>
         <dl class="bindings">
           <div><dt><kbd>Left pad</kbd></dt><dd>Move</dd></div>
           <div><dt><kbd>Jersey number</kbd></dt><dd>Hold and release to pass</dd></div>
@@ -310,21 +311,21 @@
         </dl>
       </section>
       <section>
-        <h3 class="section-label">Passing</h3>
+        <h3 class="band navy">Passing</h3>
         <dl class="bindings">
           <div><dt><kbd>Tap</kbd></dt><dd>Lob</dd></div>
           <div><dt><kbd>Hold</kbd></dt><dd>Touch</dd></div>
           <div><dt><kbd>Hold longer</kbd></dt><dd>Bullet</dd></div>
           <div><dt><kbd>Arrows</kbd></dt><dd>Lead, pressed while holding</dd></div>
         </dl>
-        <h3 class="section-label">Rules of the rep</h3>
+        <h3 class="band navy">Rules of the rep</h3>
         <ul class="plain-list">
           <li>Set your feet for accuracy; pressure widens the throw</li>
           <li>Crossing the line of scrimmage makes the quarterback a runner</li>
           <li>Run plays hand off automatically</li>
           <li>Play action needs about one second before the throw</li>
         </ul>
-        <h3 class="section-label">Comeback, between plays</h3>
+        <h3 class="band navy">Comeback, between plays</h3>
         <dl class="bindings">
           <div><dt><kbd>Space</kbd></dt><dd>No huddle, to the line</dd></div>
           <div><dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Call a play from the sheet</dd></div>
@@ -339,43 +340,45 @@
   </dialog>
 
   <dialog id="pause" class="modal modal-narrow" aria-labelledby="pause-title">
-    <header class="modal-head"><h2 id="pause-title">Paused</h2></header>
-    <div class="list-menu">
-      <button id="resume" class="list-item" type="button">Resume</button>
+    <header class="modal-head band black"><h2 id="pause-title">Paused</h2></header>
+    <div class="list-menu pairs">
+      <button id="resume" class="list-item lead" type="button">Resume</button>
       <button id="restart" class="list-item" type="button">Reset rep</button>
       <button id="pause-settings" class="list-item" type="button">Settings</button>
       <button id="pause-controls" class="list-item" type="button">Controls</button>
       <button id="quit-menu" class="list-item" type="button">Main menu</button>
     </div>
-    <h3 class="section-label">Session</h3>
-    <div id="session-stats" class="session-stats"></div>
+    <h3 class="band navy">Your session</h3>
+    <div id="session-stats" class="session-stats box-score"></div>
     <p id="pause-system" class="pause-system"></p>
   </dialog>
 
   <dialog id="comeback-brief" class="modal modal-narrow situation" aria-labelledby="brief-title">
-    <header class="modal-head"><h2 id="brief-title">Fourth quarter</h2></header>
-    <div class="situation-score"><span>Navy</span><b id="brief-us">17</b><i>–</i><b id="brief-them">20</b><span>White</span></div>
-    <div class="session-stats situation-stats">
-      <div><strong id="brief-clock">1:12</strong><span>Clock</span></div>
-      <div><strong id="brief-timeouts">2</strong><span>Timeouts</span></div>
-      <div><strong id="brief-ball">OWN 28</strong><span>Ball on</span></div>
+    <header class="modal-head band red"><h2 id="brief-title">Fourth quarter</h2></header>
+    <div class="brief-lead">
+      <p class="brief-line">Down <span id="brief-deficit">3</span> with <span id="brief-clock">1:12</span> left.</p>
+      <p><span id="brief-need">A field goal ties it. A touchdown wins it.</span> <span id="brief-timeouts">2</span> <span id="brief-timeouts-word">timeouts</span>.</p>
     </div>
-    <p id="brief-down" class="situation-line">1ST &amp; 10</p>
-    <p id="brief-need" class="situation-need">A field goal ties it. A touchdown wins it.</p>
-    <p class="pause-system">You call every play. The clock runs after a tackle in bounds: go to the line without a huddle, use a timeout or spike it.</p>
+    <div id="brief-field" class="brief-field"></div>
+    <div class="session-stats situation-stats">
+      <div><strong id="brief-down">1st &amp; 10</strong><span id="brief-ball">Own 28</span></div>
+      <div><strong><span id="brief-far">72</span> yds</strong><span>To the end zone</span></div>
+      <div><strong><b id="brief-us">17</b>–<b id="brief-them">20</b></strong><span>Navy, White</span></div>
+    </div>
+    <p class="brief-note">You call every play. The clock keeps running after a tackle in bounds: hurry to the line, spike it or use a timeout.</p>
     <footer class="modal-foot">
       <button id="brief-another" class="secondary-button" type="button">Another situation</button>
-      <button id="brief-start" class="primary-button" type="button" data-close>Start the drive</button>
+      <button id="brief-start" class="primary-button" type="button" autofocus data-close>Start the drive</button>
     </footer>
   </dialog>
 
   <dialog id="comeback-final" class="modal modal-narrow situation" aria-labelledby="final-title">
-    <header class="modal-head"><h2 id="final-title">Final</h2></header>
+    <header class="modal-head band black"><h2 id="final-title">Final</h2></header>
     <div class="situation-score"><span>Navy</span><b id="final-us">23</b><i>–</i><b id="final-them">20</b><span>White</span></div>
     <p id="final-reason" class="situation-need">Field goal from 47 yards</p>
     <div id="final-stats" class="session-stats situation-stats"></div>
     <div class="list-menu">
-      <button id="final-next" class="list-item" type="button">Next situation</button>
+      <button id="final-next" class="list-item lead" type="button">Next situation</button>
       <button id="final-retry" class="list-item" type="button">Try this one again</button>
       <button id="final-replay" class="list-item" type="button">Watch the last play</button>
       <button id="final-menu" class="list-item" type="button">Main menu</button>

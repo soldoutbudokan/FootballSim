@@ -18,7 +18,7 @@ export function numberTexture(number, color, background) {
   const g = c.getContext('2d');
   g.fillStyle = background; g.fillRect(0, 0, 256, 256);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = `800 ${String(number).length > 1 ? 196 : 210}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
+  g.font = `400 ${String(number).length > 1 ? 240 : 270}px "Jersey 10", "Arial Narrow", Arial, sans-serif`;
   g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,0.18)'; g.strokeText(String(number), 128, 136);
   g.fillStyle = color; g.fillText(String(number), 128, 136);
   const texture = new THREE.CanvasTexture(c);
@@ -42,7 +42,7 @@ export class NumberAtlas {
     entries.forEach((e, i) => {
       const col = i % this.columns, row = Math.floor(i / this.columns);
       const x = col * cell + cell / 2, y = row * cell + cell / 2 + 4;
-      g.font = `800 ${String(e.number).length > 1 ? 96 : 104}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
+      g.font = `400 ${String(e.number).length > 1 ? 118 : 134}px "Jersey 10", "Arial Narrow", Arial, sans-serif`;
       // Thin outline in the opposite tone, like tackle-twill numbers.
       g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,0.18)'; g.strokeText(String(e.number), x, y);
       g.fillStyle = e.color; g.fillText(String(e.number), x, y);

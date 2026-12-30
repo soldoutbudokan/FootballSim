@@ -188,7 +188,7 @@ function playClockTexture() {
     c.fillStyle = '#060708';
     c.fillRect(0, 0, w, h);
     c.fillStyle = '#ffd38a';
-    c.font = '700 118px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+    c.font = '400 154px "Jersey 10", "Arial Narrow", Arial, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText('40', w / 2, h / 2 + 6);

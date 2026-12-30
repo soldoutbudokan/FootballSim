@@ -74,7 +74,7 @@ try {
   assert.equal(await sim('config.difficulty'), 'allpro');
   assert.equal(await sim('config.mode'), 'drive');
   assert.equal(await visible('#down-distance'), true);
-  assert.equal(await page.locator('#down-distance').innerText(), '1ST & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '1st & 10');
   assert.equal(await visible('#to-go-cell'), true);
   assert.equal(await game(() => window.footballsim.view.firstDown.visible), true);
   await shot('02-presnap');
@@ -239,9 +239,9 @@ try {
   await page.locator('#apply-settings').click();
   assert.equal(await sim('coverage'), 'blitz');
   assert.equal(await visible('#down-distance'), true);
-  assert.equal(await page.locator('#down-distance').innerText(), '1ST & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '1st & 10');
   assert.equal(await visible('#to-go-cell'), true);
-  assert.match(await page.locator('#drive-detail').innerText(), /10 YDS TO GO/);
+  assert.match(await page.locator('#drive-detail').innerText(), /10 yds to go/);
   assert.equal(await game(() => window.footballsim.view.firstDown.visible), true);
   await shot('07-move-the-chains');
 
@@ -273,7 +273,7 @@ try {
   // Flipped, A still throws to the left outside receiver (now B), and every label follows.
   assert.deepEqual(await labels(), { markers: ['D', 'W', 'S', 'A', 'Space'], buttons: ['A', 'W', 'S', 'D', 'Space'] });
   assert.equal(await page.locator('#read-tip').textContent(), readText(PLAYS.find(p => p.id === 'mesh'), true));
-  assert.equal(await page.locator('#down-distance').innerText(), '2ND & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '2nd & 10');
 
   // Audible keeps the drive and the defensive alignment.
   const defense = () => game(() => window.footballsim.sim.players.filter(p => p.team === 'defense').map(p => [p.id, p.x, p.z]));
@@ -283,7 +283,7 @@ try {
   await shot('09-audibles');
   await page.keyboard.press('4');
   assert.equal(await sim('play.id'), 'slants');
-  assert.equal(await page.locator('#down-distance').innerText(), '2ND & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '2nd & 10');
   assert.deepEqual(await defense(), defenseBeforeAudible);
 
   // All new concepts are reachable by keyboard; digit shortcuts address the visible page.
@@ -292,12 +292,27 @@ try {
   assert.match(await page.locator('#audible-page').innerText(), /Page 2/);
   await page.keyboard.press('1');
   assert.equal(await sim('play.id'), PLAYS[8].id);
-  assert.equal(await page.locator('#down-distance').innerText(), '2ND & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '2nd & 10');
 
   await page.locator('#playbook-open').click();
   await page.getByRole('button', { name: 'Coordinator’s call', exact: true }).click();
   assert.equal(await page.locator('#offense').inputValue(), 'random');
-  assert.equal(await page.locator('#down-distance').innerText(), '2ND & 10');
+  assert.equal(await page.locator('#down-distance').innerText(), '2nd & 10');
+
+  // A choice of a few is a row of answers, and a play's read opens beside it without calling the play.
+  await page.locator('#settings-open').click();
+  await page.getByRole('radio', { name: 'Golden hour', exact: true }).click();
+  assert.equal(await page.locator('#lighting').inputValue(), 'sunset');
+  assert.equal(await page.getByRole('radio', { name: 'Golden hour', exact: true }).getAttribute('aria-checked'), 'true');
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  await page.locator('#playbook-open').click();
+  const calledBefore = await sim('play.id'), other = PLAYS.find(p => p.id !== calledBefore);
+  const row = page.locator('.play-row').filter({ has: page.getByRole('button', { name: 'Read for ' + other.name, exact: true }) });
+  assert.equal(await row.locator('.play-read').isVisible(), false);
+  await row.locator('.play-more').click();
+  assert.equal(await row.locator('.play-read').isVisible(), true);
+  assert.equal(await sim('play.id'), calledBefore);
+  await page.getByRole('button', { name: 'Close playbook', exact: true }).click();
 
   // Phone layout: no horizontal scroll.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -337,9 +352,11 @@ try {
     window.stepsSeen = 0;
     s.step = function (...args) { window.stepsSeen++; return step.apply(this, args); };
   });
+  const teaser = await page.locator('#comeback-note').innerText();
   await page.getByRole('button', { name: 'Comeback', exact: true }).click();
   assert.equal(await visible('#comeback-brief'), true);
   assert.equal(await sim('config.mode'), 'comeback');
+  assert.ok(teaser.startsWith(`Down ${await sim('game.scenario.deficit')}, `), 'the title screen names the comeback that starts');
   // The cut into the game is made behind the brief: the picture comes up
   // from black there too, with the game itself stopped; then nothing more is drawn.
   await waitFor(faded);
@@ -355,15 +372,15 @@ try {
   // Then a known one: two behind at the opponent's 30 with 1:30 and two timeouts.
   await game(() => window.footballsim.comeback({ deficit: 2, clock: 90, timeouts: 2, spot: 80, down: 1, toGo: 10 }));
   const text = selector => page.locator(selector).innerText();
-  assert.deepEqual([await text('#brief-clock'), await text('#brief-timeouts'), await text('#brief-ball'), await text('#brief-down')], ['1:30', '2', 'OPP 30', '1ST & 10']);
+  assert.deepEqual([await text('#brief-clock'), await text('#brief-timeouts'), await text('#brief-ball'), await text('#brief-down')], ['1:30', '2', 'Opp 30', '1st & 10']);
   assert.equal(await text('#brief-need'), needText(2));
   await shot('12-comeback-brief');
   await page.getByRole('button', { name: 'Start the drive', exact: true }).click();
   await waitFor(() => !window.footballsim.paused);
   assert.equal(await sim('phase'), 'presnap');
-  assert.deepEqual([await text('#game-clock'), await text('#timeouts-left'), await text('#down-distance'), await text('#field-position')], ['1:30', '●●○', '1ST & 10', 'OPP 30']);
+  assert.deepEqual([await text('#game-clock'), await text('#timeouts-left'), await text('#down-distance'), await text('#field-position')], ['1:30', '●●○', '1st & 10', 'Opp 30']);
   assert.equal(Number(await text('#score-them')) - Number(await text('#score-us')), 2);
-  assert.equal(await text('#kick-info'), `47 YD · ${Math.round(fieldGoalOdds(kickDistance(80)) * 100)}%`);
+  assert.equal(await text('#kick-info'), `47 yd · ${Math.round(fieldGoalOdds(kickDistance(80)) * 100)}%`);
   assert.equal(await visible('#call-sheet'), true);
   assert.equal(await visible('#line-timeout'), false, 'the clock is stopped: nothing to stop');
   // The clock starts with the snap and runs on after a tackle in bounds.
@@ -375,9 +392,9 @@ try {
   };
   await tackled(6);
   assert.equal(await sim('game.running'), true);
-  assert.equal(await text('#next-label'), 'NO HUDDLE');
+  assert.equal(await text('#next-label'), 'No huddle');
   assert.deepEqual([await visible('#cb-huddle'), await visible('#cb-timeout'), await visible('#cb-spike'), await visible('#cb-kick'), await visible('#replay-open')], [true, true, true, true, false]);
-  assert.deepEqual([await text('#down-distance'), await text('#field-position')], ['2ND & 4', 'OPP 24'], 'the next down while the ball is dead');
+  assert.deepEqual([await text('#down-distance'), await text('#field-position')], ['2nd & 4', 'Opp 24'], 'the next down while the ball is dead');
   const running = await sim('game.clock');
   await waitFor(c => window.footballsim.sim.game.clock < c - .5, 60000, running);
   await shot('13-comeback-clock-running');
@@ -386,7 +403,7 @@ try {
   assert.equal(await sim('phase'), 'presnap');
   assert.equal(await sim('lining !== null'), true);
   assert.equal(await page.locator('#snap').isDisabled(), true);
-  assert.equal(await text('#snap-label'), 'LINING UP');
+  assert.equal(await text('#snap-label'), 'Lining up');
   await page.keyboard.press('Space');
   assert.equal(await sim('phase'), 'presnap', 'no snap before everybody is set');
   const second = await page.locator('.sheet-play').nth(1).getAttribute('aria-label');
@@ -433,7 +450,7 @@ try {
   await waitFor(() => window.footballsim.sim.game.over !== null, 120000);
   assert.equal(await sim('game.over.result'), 'win');
   await page.waitForSelector('#comeback-final[open]', { timeout: 120000 });
-  assert.equal(await text('#final-title'), 'COMEBACK');
+  assert.equal(await text('#final-title'), 'Comeback');
   assert.equal(Number(await text('#final-us')) - Number(await text('#final-them')), 1);
   assert.match(await text('#final-reason'), /Field goal from 38 yards/);
   assert.equal(await game(() => JSON.parse(localStorage.getItem('footballsim.preferences.v1')).record.win), 1);

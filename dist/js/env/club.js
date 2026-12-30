@@ -8,18 +8,21 @@ export const VISITORS = { label: 'VISITORS', crimson: '#8c1524', deep: '#5c0c17'
 
 // The interface's display face (vendored, see style.css), so the lettering in
 // the stadium is the lettering of the title screen.
-export const FONT = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif';
-export const lettering = px => `italic 800 ${px}px ${FONT}`;
-export const figures = px => `800 ${px}px ${FONT}`;
+export const FONT = '"Jersey 10", "Arial Narrow", Arial, sans-serif';
+// Its capitals are a little over half an em high, where most faces' are 0.7:
+// `px` is the size of an ordinary face, and the letters come out as tall.
+const CAPS = 1.3;
+export const lettering = px => `400 ${Math.round(px * CAPS)}px ${FONT}`;
+export const figures = lettering;
 
 // The face arrives with the style sheet, perhaps after a sign was first
 // drawn. `redraw` then runs once, when it is there.
 export function whenLettered(redraw) {
   const fonts = typeof document !== 'undefined' ? document.fonts : null;
   if (!fonts?.load) return;
-  const faces = [lettering(64), figures(64)];
-  if (faces.every(face => fonts.check(face))) return;
-  Promise.all(faces.map(face => fonts.load(face))).then(redraw, () => {});
+  const face = lettering(64);
+  if (fonts.check(face)) return;
+  fonts.load(face).then(redraw, () => {});
 }
 
 // A canvas texture with lettering on it: drawn now, and again when the face is there.

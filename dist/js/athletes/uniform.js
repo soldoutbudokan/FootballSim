@@ -71,26 +71,24 @@ export function accessoriesFor(spec, index) {
 }
 
 // ---------------------------------------------------------------------------
-// Athletic block numerals: filled outlines on a 10 x 14 grid with chamfered
-// corners and square counters, like sewn tackle twill, independent of any
-// font. Each glyph is a list of closed paths (the first is the outside, the
-// rest are counters cut out with the even-odd rule).
-
-const turn = path => path.map(([x, y]) => [10 - x, 14 - y]);
-const SIX = [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 3.7], [7.1, 3.7], [7.1, 2.7], [2.9, 2.7], [2.9, 6], [8.5, 6], [10, 7.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[2.9, 8.6], [7.1, 8.6], [7.1, 11.3], [2.9, 11.3]]];
-const GLYPHS = {
-  0: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 1.5]], [[2.9, 2.7], [7.1, 2.7], [7.1, 11.3], [2.9, 11.3]]],
-  1: [[[1.2, 2.9], [4.1, 0], [7.1, 0], [7.1, 11.3], [9.2, 11.3], [9.2, 14], [1.6, 14], [1.6, 11.3], [4, 11.3], [4, 4.4], [1.2, 4.4]]],
-  2: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [9.1, 7.3], [4.4, 11.3], [10, 11.3], [10, 14], [0, 14], [0, 11.2], [6.5, 5.7], [7.1, 4.8], [7.1, 2.7], [2.9, 2.7], [2.9, 4.2], [0, 4.2], [0, 1.5]]],
-  3: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [8.6, 7], [10, 8.4], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 10.1], [2.9, 10.1], [2.9, 11.3], [7.1, 11.3], [7.1, 8.3], [4.1, 8.3], [4.1, 5.7], [7.1, 5.7], [7.1, 2.7], [2.9, 2.7], [2.9, 3.9], [0, 3.9], [0, 1.5]]],
-  4: [[[0, 0], [2.9, 0], [2.9, 6.7], [6.4, 6.7], [6.4, 0], [9.3, 0], [9.3, 14], [6.4, 14], [6.4, 9.4], [0, 9.4]]],
-  // (Square at the top, where an S is round.)
-  5: [[[0.2, 0], [9.6, 0], [9.6, 2.7], [3.1, 2.7], [3.1, 4.8], [8.5, 4.8], [10, 6.3], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 10.2], [2.9, 10.2], [2.9, 11.3], [7.1, 11.3], [7.1, 7.5], [0.2, 7.5]]],
-  6: SIX,
-  7: [[[0, 0], [10, 0], [10, 3.1], [5.8, 14], [2.6, 14], [6.7, 2.7], [2.9, 2.7], [2.9, 4.2], [0, 4.2]]],
-  8: [[[1.5, 0], [8.5, 0], [10, 1.5], [10, 5.6], [8.6, 7], [10, 8.4], [10, 12.5], [8.5, 14], [1.5, 14], [0, 12.5], [0, 8.4], [1.4, 7], [0, 5.6], [0, 1.5]], [[2.9, 2.7], [7.1, 2.7], [7.1, 5.7], [2.9, 5.7]], [[2.9, 8.3], [7.1, 8.3], [7.1, 11.3], [2.9, 11.3]]],
-  9: SIX.map(turn),
+// The numerals of Jersey 10, the interface's face (SIL OFL 1.1, see
+// dist/fonts), as outlines on its own grid of 7 x 10 squares, so the numbers
+// are there before the font is. Each glyph is a list of closed paths (the
+// first is the outside, the rest are counters cut out with the even-odd
+// rule), scaled to a cell of 10 x 14.
+const SQUARES = {
+  0: [[[0.5, 1], [1.5, 1], [1.5, 0], [5.5, 0], [5.5, 1], [6.5, 1], [6.5, 9], [5.5, 9], [5.5, 10], [1.5, 10], [1.5, 9], [0.5, 9]], [[4.5, 2], [2.5, 2], [2.5, 8], [4.5, 8]]],
+  1: [[[2, 0], [5, 0], [5, 10], [3, 10], [3, 2], [2, 2]]],
+  2: [[[0, 7], [1, 7], [1, 6], [2, 6], [2, 5], [3, 5], [3, 4], [4, 4], [4, 3], [5, 3], [5, 2], [2, 2], [2, 3], [0, 3], [0, 1], [1, 1], [1, 0], [6, 0], [6, 1], [7, 1], [7, 4], [6, 4], [6, 5], [5, 5], [5, 6], [4, 6], [4, 7], [3, 7], [3, 8], [7, 8], [7, 10], [0, 10]]],
+  3: [[[0, 7], [2, 7], [2, 8], [5, 8], [5, 6], [2, 6], [2, 4], [5, 4], [5, 2], [2, 2], [2, 3], [0, 3], [0, 1], [1, 1], [1, 0], [6, 0], [6, 1], [7, 1], [7, 4], [6, 4], [6, 6], [7, 6], [7, 9], [6, 9], [6, 10], [1, 10], [1, 9], [0, 9]]],
+  4: [[[0.5, 4], [1.5, 4], [1.5, 3], [2.5, 3], [2.5, 2], [3.5, 2], [3.5, 1], [4.5, 1], [4.5, 0], [6.5, 0], [6.5, 10], [4.5, 10], [4.5, 8], [0.5, 8]], [[3.5, 3], [3.5, 4], [2.5, 4], [2.5, 6], [4.5, 6], [4.5, 3]]],
+  5: [[[0.5, 7], [2.5, 7], [2.5, 8], [4.5, 8], [4.5, 6], [1.5, 6], [1.5, 5], [0.5, 5], [0.5, 0], [6.5, 0], [6.5, 2], [2.5, 2], [2.5, 4], [5.5, 4], [5.5, 5], [6.5, 5], [6.5, 9], [5.5, 9], [5.5, 10], [1.5, 10], [1.5, 9], [0.5, 9]]],
+  6: [[[2, 4], [6, 4], [6, 5], [7, 5], [7, 9], [6, 9], [6, 10], [1, 10], [1, 9], [0, 9], [0, 1], [1, 1], [1, 0], [6, 0], [6, 1], [7, 1], [7, 3], [5, 3], [5, 2], [2, 2]], [[5, 6], [2, 6], [2, 8], [5, 8]]],
+  7: [[[2.5, 5], [3.5, 5], [3.5, 4], [4.5, 4], [4.5, 2], [0.5, 2], [0.5, 0], [6.5, 0], [6.5, 5], [5.5, 5], [5.5, 7], [4.5, 7], [4.5, 10], [2.5, 10]]],
+  8: [[[0, 5], [1, 5], [1, 4], [0, 4], [0, 1], [1, 1], [1, 0], [6, 0], [6, 1], [7, 1], [7, 4], [6, 4], [6, 5], [7, 5], [7, 9], [6, 9], [6, 10], [1, 10], [1, 9], [0, 9]], [[2, 4], [5, 4], [5, 2], [2, 2]], [[5, 6], [2, 6], [2, 8], [5, 8]]],
+  9: [[[1, 9], [0, 9], [0, 7], [2, 7], [2, 8], [5, 8], [5, 6], [1, 6], [1, 5], [0, 5], [0, 1], [1, 1], [1, 0], [6, 0], [6, 1], [7, 1], [7, 9], [6, 9], [6, 10], [1, 10]], [[2, 4], [5, 4], [5, 2], [2, 2]]],
 };
+const GLYPHS = Object.fromEntries(Object.entries(SQUARES).map(([digit, paths]) => [digit, paths.map(path => path.map(([x, y]) => [x * 10 / 7, y * 1.4]))]));
 // A numeral on a jersey is a good deal taller than it is wide.
 const GLYPH_WIDTH = 0.84;
 export const GLYPH_GAP = 2.9;
@@ -233,14 +231,14 @@ function paintJersey(ctx, x0, y0, spec, index = 0, game = false) {
     drawNumber(ctx, spec.number, t.x(u), t.y(v), pxV * height, look.number, squeeze, outlines);
   }
   // Nameplate across the back of the pads: a sewn-on strip with the surname
-  // in condensed block capitals.
+  // in the interface's block capitals.
   {
     const name = surnameFor(spec, index), h = pxV * 0.044, cx = t.x(0.25), cy = t.y(0.83);
     ctx.save();
     ctx.translate(cx, cy); ctx.scale(squeeze, 1);
-    ctx.font = `700 ${h * 1.38}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
+    ctx.font = `400 ${h * 1.75}px "Jersey 10", "Arial Narrow", Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    try { ctx.letterSpacing = (h * 0.14) + 'px'; } catch { /* older canvases */ }
+    try { ctx.letterSpacing = (h * 0.06) + 'px'; } catch { /* older canvases */ }
     const half = ctx.measureText(name).width / 2 + h * 0.5;
     // (Only a whisper of the strip's edge: a dark one eats the letters once
     // they are a few pixels high.)
@@ -435,9 +433,9 @@ export function buildJerseyAtlas(players, { scale: px = 2, defer = false, game =
     },
   };
   atlas.repaint(px);
-  // The nameplates are set in the interface's condensed face; if it was not
+  // The nameplates are set in the interface's face; if it was not
   // loaded yet they were painted in a fallback, so paint again once it is.
-  const face = '700 20px "Barlow Condensed"';
+  const face = '400 20px "Jersey 10"';
   if (typeof document !== 'undefined' && document.fonts?.load && !document.fonts.check(face)) {
     document.fonts.load(face).then(found => { if (found.length && !pending) { paint(); atlas.texture.needsUpdate = true; } }).catch(() => {});
   }
