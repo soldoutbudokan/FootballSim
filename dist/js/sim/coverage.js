@@ -122,6 +122,10 @@ const GOAL = { line: 110, near: 5, side: 0.7, end: 119.5 };
 // in phase, `over` yd over him, instead of keeping a cushion or his
 // landmark depth.
 const RED = { zone: 20, over: 1 };
+// An underneath man who has just taken a receiver stays with him: for `hold` s
+// he is `stick` yd cheaper and no farther than `window` yd more to go, and one
+// he has just let go he does not take back that soon.
+const KEEP = { hold: 0.3, stick: 4, window: 3 };
 // Seeing the ball: a man defender sees it within his field of view (the
 // cosine of the angle off his facing above `man`); a zone defender, whose
 // eyes are on the quarterback, sees it over either shoulder too, even
@@ -427,6 +431,7 @@ export const coverage = {
     const wallsIn = (u, id, r) => walling(u, id) && r.z < spot + 12 && (u.d.match === id && !upfield(r) || r.vx * Math.sign(u.x) < -COVER.outward);
     const taken = new Set();
     let handed = false;
+    const before = new Map(unders.map(u => [u, u.d.match]));
     for (const u of unders) {
       const d = u.d, r = seen[d.match];
       if (d.handed && (!seen[d.handed] || seen[d.handed].z < spot + COVER.carryAt - 1)) d.handed = null;
@@ -445,13 +450,15 @@ export const coverage = {
     for (const u of unders) {
       const d = u.d;
       if (d.carrying) continue;
+      const fresh = d.matchAt != null && this.time - d.matchAt < KEEP.hold;
       const window = u.role === 'rat' ? RAT.window : u.role === 'pole' ? POLE.width : COVER.window;
       for (const id of ids) {
         // A flat defender's window runs out to the sideline on his side.
-        const r = seen[id], mine = d.match === id, wide = flatRole(u) && Math.sign(r.x) === Math.sign(u.x) && Math.abs(r.x) > Math.abs(u.x);
+        if (fresh && d.match !== id && d.matchWas === id) continue;
+        const r = seen[id], mine = d.match === id, kept = mine && fresh, wide = flatRole(u) && Math.sign(r.x) === Math.sign(u.x) && Math.abs(r.x) > Math.abs(u.x);
         // The hole player takes a released back wherever he is.
         const back = u.role === 'hole' && lay.backs.includes(id);
-        if (taken.has(id) || id === d.handed || r.z < spot - (back ? 6 : 2) || (!wide && !wallsIn(u, id, r) && Math.abs(r.x - u.x) > window + (mine ? COVER.stick : 0))) continue;
+        if (taken.has(id) || id === d.handed || r.z < spot - (back ? 6 : 2) || (!wide && !wallsIn(u, id, r) && Math.abs(r.x - u.x) > window + (mine ? COVER.stick : 0) + (kept ? KEEP.window : 0))) continue;
         // A two-deep hook or the hole player leaves a release to the flat to
         // the corner, for good once he has.
         if ((u.seam || u.role === 'hole') && r.z < spot + 6 && (d.flatPass?.has(id) || (r.z < spot + 4 && Math.abs(r.x + r.vx * COVER.flatLook) > COVER.flatWide && r.vx * Math.sign(r.x) > Math.max(COVER.outward, r.vz)))) { (d.flatPass ||= new Set()).add(id); continue; }
@@ -464,7 +471,7 @@ export const coverage = {
         if (u.role === 'pole' && r.z < spot + POLE.short && (mine ? r.vz < 1 : !(upfield(r) && Math.abs(r.vx) < 0.5 * r.vz && Math.abs(r.x - this.pocketX()) < POLE.width))) continue;
         // A curl/flat defender takes the flat first; the hooks wall the
         // inside; a robber jumps crossers; the pole runner takes the seam.
-        let cost = Math.hypot(r.x - u.x, r.z - u.z) - (mine ? COVER.stick : 0) - (flatRole(u) && inFlat(u, r, COVER.flatLook) ? COVER.flat : 0) - (walls(u, id, r) ? COVER.wall : 0) - (wallsIn(u, id, r) ? COVER.slant : 0)
+        let cost = Math.hypot(r.x - u.x, r.z - u.z) - (mine ? COVER.stick : 0) - (kept ? KEEP.stick : 0) - (flatRole(u) && inFlat(u, r, COVER.flatLook) ? COVER.flat : 0) - (walls(u, id, r) ? COVER.wall : 0) - (wallsIn(u, id, r) ? COVER.slant : 0)
           + (leaves(u, id, r) ? COVER.wall : 0) + (inside(u, id, r) ? COVER.under : 0) + (passes(u, r) ? COVER.flat : 0);
         if (u.role === 'rat' && Math.abs(r.vx) > Math.abs(r.vz)) cost -= RAT.crosser;
         if ((u.role === 'pole' || u.role === 'hole') && upfield(r) && Math.abs(px(r) - this.pocketX() * flip) < POLE.width) cost -= POLE.cost;
@@ -477,6 +484,7 @@ export const coverage = {
     for (const u of unders) {
       const d = u.d;
       if (!d.carrying && !matched.has(u)) d.match = null;
+      if (d.match !== before.get(u)) { d.matchWas = before.get(u); d.matchAt = this.time; }
       const r = seen[d.match];
       if (r && !d.carrying && upfield(r) && r.z > spot + COVER.carryAt && !walling(u, d.match)) d.carrying = true;
       if (d.match) u.job = { kind: d.carrying ? 'man' : 'zone', id: d.match, tech: 'top', x: u.x, z: u.z, deep: u.role === 'pole' ? POLE.depth : 16, floor: u.role === 'pole' ? u.depth : u.role === 'hole' && lay.backs.includes(d.match) ? COVER.backFloor : 2 };

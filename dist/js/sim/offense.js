@@ -13,7 +13,7 @@
 import { PLAYS, RECEIVERS, formationFor } from '../plays.js';
 
 const GOAL = 110;
-export const CLASSES = ['run', 'quick', 'mid', 'shot', 'pa'];
+export const CLASSES = ['run', 'quick', 'mid', 'shot', 'pa', 'screen'];
 
 // How each route is read (routeShape):
 // A route whose last leg climbs (`climb`: rising more than 2 yd, and more
@@ -31,7 +31,7 @@ const SHAPE = { climb: 0.5, release: 20, flat: 1.5, cap: 40, rhythm: 6 };
 // receivers its coaching cue names first, leaving out one who clears, pulls
 // or widens a defender, the checkdown and a direction like "roll toward
 // {B}") breaks at `deep` yd or deeper and reaches `shot` yd; any other
-// dropback is intermediate.
+// dropback is intermediate. Screens are a class of their own.
 const CLASS = { shot: 25, deep: 10 };
 // A route "gets there" at a distance d when it reaches d plus `past` yd and
 // breaks no more than `window` yd beyond it (a throw near the sticks, not
@@ -48,12 +48,12 @@ const STICKS = { past: 0.5, window: 10 };
 // runs, intermediate and deep concepts and a little quick game that can get
 // there; `verylong`: 3rd or 4th and 15 or more, mostly shots.
 const DOWNS = {
-  first: { run: 0.42, quick: 0.17, mid: 0.2, shot: 0.09, pa: 0.12 },
-  second: { run: 0.26, quick: 0.16, mid: 0.3, shot: 0.14, pa: 0.14 },
-  short: { run: 0.5, quick: 0.22, mid: 0.08, shot: 0.05, pa: 0.15 },
-  medium: { run: 0.14, quick: 0.26, mid: 0.44, shot: 0.08, pa: 0.08 },
-  long: { run: 0, quick: 0.08, mid: 0.5, shot: 0.38, pa: 0.04 },
-  verylong: { run: 0, quick: 0.03, mid: 0.3, shot: 0.64, pa: 0.03 },
+  first: { run: 0.42, quick: 0.17, mid: 0.2, shot: 0.09, pa: 0.12, screen: 0.06 },
+  second: { run: 0.26, quick: 0.16, mid: 0.3, shot: 0.14, pa: 0.14, screen: 0.12 },
+  short: { run: 0.5, quick: 0.22, mid: 0.08, shot: 0.05, pa: 0.15, screen: 0.02 },
+  medium: { run: 0.14, quick: 0.26, mid: 0.44, shot: 0.08, pa: 0.08, screen: 0.05 },
+  long: { run: 0, quick: 0.08, mid: 0.5, shot: 0.38, pa: 0.04, screen: 0.06 },
+  verylong: { run: 0, quick: 0.03, mid: 0.3, shot: 0.64, pa: 0.03, screen: 0.05 },
 };
 // Field position multipliers: inside the 5 (`goal`) runs, the quick game
 // and play action, almost no shots; in the red zone (inside the 20) more
@@ -61,9 +61,9 @@ const DOWNS = {
 // safe: runs and quick throws, few long drops and fakes that a sack or a
 // strip turns into a safety.
 const FIELD = {
-  goal: { run: 1.4, quick: 1.3, mid: 0.8, shot: 0.1, pa: 1.2 },
-  red: { run: 1.1, quick: 1.2, mid: 1.0, shot: 0.4, pa: 1.0 },
-  backed: { run: 1.3, quick: 1.2, mid: 0.9, shot: 0.5, pa: 0.5 },
+  goal: { run: 1.4, quick: 1.3, mid: 0.8, shot: 0.1, pa: 1.2, screen: 0.2 },
+  red: { run: 1.1, quick: 1.2, mid: 1.0, shot: 0.4, pa: 1.0, screen: 0.8 },
+  backed: { run: 1.3, quick: 1.2, mid: 0.9, shot: 0.5, pa: 0.5, screen: 1.2 },
 };
 // The two-minute offense. A comeback (sim/comeback.js) passes `hurry`: the
 // seconds left, the timeouts left and the yards still needed (to field-goal
@@ -75,9 +75,9 @@ const FIELD = {
 // with PACE.heave s or less and more than PACE.far yd to go, is the last
 // play or two: shots only.
 const TEMPO = {
-  drill: { run: 0.2, quick: 1.0, mid: 1.3, shot: 1.1, pa: 0.25 },
-  chase: { run: 0.05, quick: 0.5, mid: 1.2, shot: 2.4, pa: 0.1 },
-  heave: { run: 0, quick: 0.05, mid: 0.4, shot: 5, pa: 0 },
+  drill: { run: 0.2, quick: 1.0, mid: 1.3, shot: 1.1, pa: 0.25, screen: 1 },
+  chase: { run: 0.05, quick: 0.5, mid: 1.2, shot: 2.4, pa: 0.1, screen: 0.3 },
+  heave: { run: 0, quick: 0.05, mid: 0.4, shot: 5, pa: 0, screen: 0 },
 };
 const PACE = { chase: 0.9, near: 12, heave: 8, far: 25, timeout: 10 };
 // Fit within a class:
@@ -92,8 +92,12 @@ const PACE = { chase: 0.9, near: 12, heave: 8, far: 25, timeout: 10 };
 // the share of routes still in play, squared; and the reads should break
 // within `goalAhead` yd of the goal line, falling off as above.
 // On short yardage and inside the 5 an inside run (its lane within `inside`
-// yd of the ball) fits `downhill` times, an outside run `wide` times.
-const FIT = { need: 2, needLong: 3, noneFrom: 7, none: 0.1, ahead: 4, spread: 8, near: 0.4, endzone: 8.5, goalAhead: 2, inside: 5, downhill: 1.5, wide: 0.6 };
+// yd of the ball) fits `downhill` times, an outside run `wide` times and a
+// draw `draw` times; a sneak is only for `sneakAt` yd or less, and fits
+// `sneak` times there. A screen's routes never reach the sticks but the
+// runner can: on 3rd and 4th down it fits `screen`. The Hail Mary is only
+// for the last play of a comeback (`hail`).
+const FIT = { need: 2, needLong: 3, noneFrom: 7, none: 0.1, ahead: 4, spread: 8, near: 0.4, endzone: 8.5, goalAhead: 2, inside: 5, downhill: 1.5, wide: 0.6, draw: 0.35, sneak: 1.2, sneakAt: 1, screen: 0.6, hail: 4 };
 // No callable play gets less than FLOOR of an even share of the calls,
 // times its fit and its class's field multiplier (at most 1), so the calls
 // stay varied without bringing shots back inside the 5. A play out of the
@@ -153,7 +157,7 @@ export function profilePlay(play) {
   const depth = reads.length ? reads.reduce((a, s) => a + s.lo, 0) / reads.length
     : los.length ? (los[(los.length - 1) >> 1] + los[los.length >> 1]) / 2 : 0;
   const deep = Math.max(0, ...four.map(s => s.hi));
-  const cls = play.type === 'run' ? 'run' : play.type === 'pa' ? 'pa' : quick ? 'quick'
+  const cls = play.type === 'run' ? 'run' : play.type === 'pa' ? 'pa' : play.family === 'screen' ? 'screen' : quick ? 'quick'
     : reads.some(s => s.lo >= CLASS.deep && s.hi >= CLASS.shot) ? 'shot' : 'mid';
   const profile = { cls, depth, deep, shapes };
   profiles.set(play, profile);
@@ -177,14 +181,19 @@ export function readSituation({ down = 1, toGo = 10, spot = 35, mode = 'drive', 
   const field = togoal <= 5 ? 'goal' : togoal <= 20 ? 'red' : !reps && spot <= 20 ? 'backed' : null;
   const tempo = !hurry ? null : hurry.clock <= PACE.heave && hurry.need > PACE.far ? 'heave'
     : hurry.need > PACE.near && (hurry.clock + PACE.timeout * (hurry.timeouts || 0)) / hurry.need < PACE.chase ? 'chase' : 'drill';
-  return { down, toGo, togoal, spot, downs, field, tempo };
+  // The last play, too far out for anything but a heave.
+  const last = !!hurry && hurry.clock <= PACE.heave && togoal > PACE.far;
+  return { down, toGo, togoal, spot, downs, field, tempo, last };
 }
 
 // One play's fit inside its class (FIT).
 function fitOf(play, situ) {
   const { cls, depth, shapes } = profilePlay(play);
   let fit = 1;
-  if (cls === 'run' && (situ.downs === 'short' || situ.field === 'goal')) fit *= Math.abs(play.lane || 0) <= FIT.inside ? FIT.downhill : FIT.wide;
+  if (play.family === 'hail') return situ.last ? FIT.hail : 0;
+  if (play.keeper) return situ.downs === 'short' && Math.min(situ.toGo, situ.togoal) <= FIT.sneakAt ? FIT.sneak : 0;
+  if (cls === 'screen') return situ.down >= 3 ? FIT.screen : 1;
+  if (cls === 'run' && (situ.downs === 'short' || situ.field === 'goal')) fit *= play.blocking === 'draw' ? FIT.draw : Math.abs(play.lane || 0) <= FIT.inside ? FIT.downhill : FIT.wide;
   if (cls !== 'run' && situ.down >= 3 && situ.toGo > 2) {
     const there = routesThere(play, situ.toGo), need = situ.toGo >= 15 ? FIT.needLong : FIT.need;
     fit *= there ? Math.min(1, there / need) : situ.toGo >= FIT.noneFrom ? 0 : FIT.none;

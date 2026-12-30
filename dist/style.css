@@ -215,6 +215,7 @@ kbd {
 .call-sheet { width: 300px; background: var(--card); box-shadow: var(--shadow); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; padding: 0 12px; font: 500 14px/1 var(--body); color: #fff; background: var(--green); }
 .sheet-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--d1)/1.1 var(--display); }
+.sheet-plan { padding: 8px 12px; font: 600 14px/1.25 var(--body); border-bottom: 2px solid #111; }
 .sheet-plays { display: flex; flex-direction: column; }
 .sheet-play { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; text-align: left; }
 .sheet-play + .sheet-play { border-top: 1px solid var(--soft); }
@@ -313,6 +314,7 @@ dialog { color: var(--ink); }
 .play-title small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.2; }
 .play-card svg { display: block; width: 100%; height: auto; background: #fff; }
 .play-card polyline { stroke-width: 3.2; }
+.play-card .line-path { stroke-width: 2; }
 .play-read { display: none; grid-column: 1 / -1; font-size: 14.5px; line-height: 1.45; }
 .play-more { position: absolute; top: 0; right: 0; width: 44px; height: 100%; max-height: 64px; display: grid; place-items: center; }
 .play-more:hover { background: rgba(0, 0, 0, .08); }

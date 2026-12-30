@@ -88,6 +88,11 @@ const RUN_PLAN = { depth: 2.5, wide: 9, boxDeep: 8.5, zone: [-0.7, 1.8, 0.4], do
 // has just met) counted `line` s sooner.
 const PULL = { step: 0.18, depth: 1.3, short: 0.8, turn: 1.6, late: 2.6, see: 3, back: 0.5, shallow: 2, deep: 6, line: 0.35 };
 
+// A draw: how long the line shows pass, and how much later (s) the defense
+// reads the run.
+const DRAW_SET = 0.7;
+export const DRAW_READ = { dl: 0.35, lb: 0.6, s: 0.6, cb: 0.6 };
+
 // Run fits. Gaps on each side, from where the line lined up and moved with
 // it as a whole (so the gaps flow with a zone play): A beside the centre, B
 // between guard and tackle, C outside the tackle (`c` yd, or between him and
@@ -140,6 +145,9 @@ export const running = {
     // Whoever is left over, and the receivers, take the most dangerous man
     // they can cut off (sim/support.js).
     const men = new Map(), free = [], taken = new Set(st.blocks.keys()), pinned = new Set(), ref0 = this.supportRef();
+    // A draw shows pass: until the ball is given the line sets, and locks up
+    // with whoever comes to it.
+    const draw = this.play.blocking === 'draw' && !this.handoff && this.time < DRAW_SET;
     for (const o of this.line) {
       if (o.id === puller && this.pullBlock(o, st)) { men.set(o.id, o); continue; }
       const d = this.schemeMan(o, st, ref0);
@@ -149,6 +157,10 @@ export const running = {
     for (const id of RECEIVERS) {
       const p = this.byId[id];
       if (id === 'R' || id === this.carrier) continue;
+      // A back or tight end the scheme gives a man (play.blocks) goes for him.
+      const own = p.runMan ? this.byId[p.runMan] : null;
+      if (own && own.action !== 'tackle' && own.action !== 'stumble' && !this.lostMan(p, own)) { p.support = { id: own.id, x: own.x, z: own.z }; taken.add(own.id); continue; }
+      p.runMan = null;
       free.push(p); if (this.blockOf(st, p)) pinned.add(p.id);
     }
     const ref = this.planSupport(free, taken, (o, d) => this.lostMan(o, d), pinned);
@@ -167,6 +179,7 @@ export const running = {
       }
       if (!this.blockOf(st, o) && dist(o, d) < RUN_BLOCK.lock) this.runLock(st, o, d);
       const b = st.blocks.get(d.id), locked = !!b && b.blockers.includes(o.id);
+      if (draw && !locked) { const set = this.setPoint(o); o.want = seekWant(o, { x: clamp(d.x, set.x - 1.5, set.x + 1.5), z: Math.min(set.z, d.z - 0.9) }, speedCap(o, 0.6)); continue; }
       if (locked || !ref) o.want = this.runBlockWant(st, o, d, c);
       else if (!man) o.want = this.supportWant(o, d, o.support, ref, 0.85);
       else {
@@ -188,6 +201,24 @@ export const running = {
     const first = this.defense.filter(d => d.start.z - this.spot < RUN_PLAN.depth && Math.abs(d.start.x - x0) < RUN_PLAN.wide);
     const second = this.defense.filter(d => !first.includes(d) && (d.role === 'lb' || d.role === 's') && d.start.z - this.spot < RUN_PLAN.boxDeep && Math.abs(d.start.x - x0) < RUN_PLAN.wide);
     const taken = new Set();
+    // Men the line leaves alone on purpose: the end a fullback or a tight end
+    // kicks out (play.blocks 'end', or 'backside' for the one away from the
+    // run), and the first tackle past the centre on a trap, who is the
+    // puller's. A lead blocker ('lead') has the linebacker nearest the hole.
+    const jobs = this.play.blocks || {}, hole = x0 + s * Math.abs(this.play.lane);
+    for (const id in jobs) {
+      const p = this.byId[id], way = jobs[id] === 'backside' ? -s : s;
+      const man = jobs[id] === 'lead'
+        ? second.reduce((a, d) => (!a || Math.abs(d.start.x - hole) < Math.abs(a.start.x - hole) ? d : a), null)
+        : first.reduce((a, d) => (way * (d.start.x - x0) > 1.8 && (!a || way * (d.start.x - a.start.x) > 0) ? d : a), null);
+      p.runMan = man ? man.id : null;
+      if (man) taken.add(man.id);
+    }
+    st.trap = null;
+    if (this.play.trap) {
+      const man = first.reduce((a, d) => (s * (d.start.x - x0) > 0.2 && (!a || s * (d.start.x - a.start.x) < 0) ? d : a), null);
+      if (man) { st.trap = man.id; taken.add(man.id); }
+    }
     const px = puller ? this.byId[puller].start.x : null;
     for (const o of line) {
       o.runMan = null; o.runKind = 'base'; o.combo = null; o.climbTo = null;
@@ -204,7 +235,7 @@ export const running = {
       const rel = s * (pick.start.x - o.start.x);
       o.runKind = down && rel < -0.4 ? 'angle' : !gap && rel > 0.6 ? 'reach' : 'base';
     }
-    const climbs = new Set();
+    const climbs = new Set(taken);
     const nearestSecond = (x, z) => {
       let pick = null, far = Infinity;
       for (const d of second) if (!climbs.has(d.id) && Math.hypot(d.start.x - x, d.start.z - z) < far) { far = Math.hypot(d.start.x - x, d.start.z - z); pick = d; }
@@ -224,6 +255,8 @@ export const running = {
   // most dangerous man nobody has at the hole (PULL), the one who would be
   // in it first, the end man on the line before a linebacker.
   pullTarget(o, st) {
+    const trapped = st.trap && this.byId[st.trap];
+    if (trapped && !['stumble', 'tackle'].includes(trapped.action)) { o.runMan = trapped.id; o.runKind = 'angle'; o.combo = null; o.climbTo = null; return trapped; }
     const s = st.side, hole = { x: this.pocketX() + s * Math.abs(this.play.lane || 4), z: this.spot + 0.5 };
     let pick = null, cost = Infinity;
     for (const d of this.defense) {
@@ -240,6 +273,7 @@ export const running = {
 
   // Another lineman's own man (not `o`'s).
   claimed(d, o) {
+    for (const p of this.offense) if (p !== o && p.role !== 'ol' && p.runMan === d.id) return true;
     for (const q of this.line) if (q !== o && !q.freed && q.runMan === d.id) return true;
     return false;
   },

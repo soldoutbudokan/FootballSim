@@ -60,6 +60,9 @@ export const support = {
       const st = this.runState();
       return { x: this.pocketX() + st.side * Math.abs(this.play.lane || 2), z: this.spot + 0.5, vx: 0, vz: 0, fixed: true, air: false, carrier: null };
     }
+    // A screen on its way: the spot it will be caught at.
+    const s = this.play.screen;
+    if (s && this.phase === 'live' && this.carrier === 'QB' && !this.crossedLine) return { x: s.x * this.playSide(), z: this.spot - 1.5, vx: 0, vz: 0, fixed: true, air: true, carrier: null, left: 0.5 };
     const c = this.byId[this.carrier];
     if (!c || (c.id === 'QB' && !this.crossedLine && this.play.type !== 'run')) return null;
     return { x: c.x, z: c.z, vx: c.vx, vz: c.vz, fixed: false, air: false, carrier: c };
@@ -178,11 +181,12 @@ export const support = {
     const blockers = [];
     for (const id of RECEIVERS) {
       const p = this.byId[id];
-      if (id === this.carrier || p.pickup || (air && (this.pass.receiver === id || this.pass.elapsed < SUPPORT.see))) { p.support = null; continue; }
+      if (id === this.carrier || p.pickup || (this.phase === 'live' && !this.crossedLine && !this.leadsScreen(p)) || (air && (this.pass.receiver === id || this.pass.elapsed < SUPPORT.see))) { p.support = null; continue; }
       blockers.push(p);
     }
+    for (const o of this.line) if (o.screening) blockers.push(o);
     const taken = new Set(), pinned = new Set();
-    for (const d of this.defense) if (d.engaged && this.byId[d.engaged]?.role === 'ol') taken.add(d.id);
+    for (const d of this.defense) if (d.engaged && !this.byId[d.engaged]?.screening && this.byId[d.engaged]?.role === 'ol') taken.add(d.id);
     for (const p of blockers) if (p.stalking && p.support) { pinned.add(p.id); taken.add(p.support.id); }
     return this.planSupport(blockers, taken, (o, d) => o.blockDone === d.id || d.ballNearAt != null, pinned);
   },

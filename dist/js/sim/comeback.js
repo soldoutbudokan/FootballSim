@@ -24,6 +24,7 @@
 import { PLAYS, FORMATIONS } from '../plays.js';
 import { clamp, dist, wrapAngle, ZERO, scaled, seekWant, speedCap } from './common.js';
 import { callPlay } from './offense.js';
+import { callSheet } from './callsheet.js';
 
 const GOAL = 110, END_LINE = 120;
 
@@ -99,6 +100,10 @@ export const SCENARIO = {
   base: 14, pace: [1.2, 1.9], least: 12, timeout: 8, min: 14, max: 150,
   scores: [13, 16, 17, 20, 20, 21, 23, 24, 24, 27, 28, 31],
 };
+
+// The coordinator's sheet: `size` plays, and how many past sheets he keeps
+// from repeating.
+const SHEET = { size: 6, shown: 2 };
 
 // The field-goal formation: the line, the tight end and a receiver beside
 // the tackles, two wings, the quarterback holding and the back kicking.
@@ -177,6 +182,7 @@ export const comeback = {
       called: false, nextCall: null, noSub: false, before: null,
     };
     this.lining = null; this.kick = null; this.spike = null; this.spikeCall = false; this.notices = [];
+    this.called = []; this.shown = []; this.sheet = null;
     this.reset(true);
     return s;
   },
@@ -191,19 +197,44 @@ export const comeback = {
   situation(upcoming = false) {
     const g = this.game, at = (upcoming && g?.next) || this;
     const s = { down: at.down, toGo: at.toGo, spot: at.spot, mode: this.config.mode };
-    if (g && g.stage === 'drive') s.hurry = { clock: g.clock, timeouts: g.timeouts, need: Math.max(0, (g.us + 3 >= g.them ? GOAL - KICK.range : GOAL) - at.spot) };
+    if (g && g.stage === 'drive') s.hurry = { clock: g.clock, timeouts: g.timeouts, need: Math.max(0, (g.us + 3 >= g.them ? GOAL - KICK.range : GOAL) - at.spot), fg: g.us + 3 >= g.them };
     return s;
   },
 
-  // The offense's call for a new down. The player calls the plays: a play
-  // called while the ball was dead, else the play just run; the coordinator
-  // picks only the first play of the drive and of a two-point try.
+  // The coordinator's sheet for this down, or the next one while the ball is
+  // dead: { plan, plays } (sim/callsheet.js), the first play the one he would
+  // call. It is written once a down (and again when the spot, the down or the
+  // timeouts change), so the plays and their keys hold still while the clock
+  // runs. It uses no draw from the seeded stream.
+  callSheet(count = SHEET.size) {
+    const at = (this.phase === 'dead' && this.game?.next) || this;
+    const key = [this.stats.reps, this.game?.plays ?? '', at.down, at.toGo, at.spot, this.game?.timeouts ?? '', this.config.mode, count].join('|');
+    if (this.sheet?.key === key) return this.sheet;
+    // A sheet that was never up for a snap does not count as shown.
+    const last = this.sheet;
+    if (last && last.reps !== this.stats.reps) this.shown = [last.plays, ...this.shown].slice(0, SHEET.shown);
+    const made = callSheet(this.situation(this.phase === 'dead'), { called: this.called, shown: this.shown, seed: (this.seed ^ (this.stats.reps * 7919)) >>> 0, count });
+    return (this.sheet = { key, reps: this.stats.reps, ...made });
+  },
+
+  // The offense's call for a new down: a play the player called while the
+  // ball was dead, else the top of the coordinator's sheet (which play that
+  // is the call sheet shows). A two-point try is the coordinator's too.
   comebackCall() {
     const g = this.game, queued = g.nextCall && PLAYS.find(p => p.id === g.nextCall);
     g.nextCall = null;
     if (queued) { g.called = true; return queued; }
-    if (g.called) return this.play;
-    return (g.stage === 'drive' && PLAYS.find(p => p.id === this.config.offense)) || callPlay(this.situation(), this.random());
+    if (g.stage !== 'drive') return callPlay(this.situation(), this.random());
+    return (!g.called && PLAYS.find(p => p.id === this.config.offense)) || PLAYS.find(p => p.id === this.callSheet().plays[0]);
+  },
+
+  // The coordinator's call: the best play on his sheet, or the next one down
+  // when that is already the call.
+  anotherCall() {
+    const g = this.game;
+    if (g.stage !== 'drive') return callPlay(this.situation(), this.random());
+    const { plays } = this.callSheet(), at = plays.indexOf(this.phase === 'dead' ? g.nextCall : this.play.id);
+    return PLAYS.find(p => p.id === plays[(at + 1) % plays.length]);
   },
 
   // Calls a play: at the line it replaces the call (the defense keeps its
@@ -212,7 +243,7 @@ export const comeback = {
   setPlay(id) {
     const g = this.game;
     if (!g || g.over || g.stage === 'pat' || this.kick || !['presnap', 'dead'].includes(this.phase)) return false;
-    const play = id === 'random' ? callPlay(this.situation(this.phase === 'dead'), this.random()) : PLAYS.find(p => p.id === id);
+    const play = id === 'random' ? this.anotherCall() : PLAYS.find(p => p.id === id);
     if (!play) return false;
     this.spikeCall = false;
     if (this.phase === 'dead') { g.nextCall = play.id; return true; }

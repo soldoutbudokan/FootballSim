@@ -85,7 +85,9 @@ const SCREEN = 0.3;                    // a body this close to the line between 
 // for good; the runner coming within `shed` yd of a blocked man pulls him off
 // the block `shedTime` s later. With nobody to block on a run play he keeps
 // his track until the back is `through` yd past the line.
-const DOWNFIELD = { engage: 1.2, hold: 1.3, shed: 1.6, shedTime: 0.3, through: 1 };
+// A man who holds before he goes out (goAt): a step `back` yd at `speed` yd/s.
+const SHOW_BLOCK = { back: 0.8, speed: 2.5 };
+const DOWNFIELD = { engage: 1.2, hold: 1.3, line: 2.2, shed: 1.6, shedTime: 0.3, through: 1 };
 const TACKLE_DECEL = 12, GANG_DECEL = 6, TACKLE_HOLD = 0.9;
 // A miss: the tackler stumbles for STUMBLE_TIME at STUMBLE_SPEED of his top
 // speed; the runner keeps BROKEN_KEEP of his speed through the contact.
@@ -123,6 +125,14 @@ const FUMBLE = { soft: 5, hard: 14, odds: 0.04, pop: 2.5, up: 2.8, bounce: 0.45,
 const REPLAY_TAIL = 2;                 // seconds of the dead ball kept in the recording
 const BALL_REST = 0.1;                 // centre height of a ball lying on the turf
 const CATCH_GRACE = 0.35;              // a new carrier runs on through the catch
+// The longest a pass hangs (s), and a Hail Mary: it is put up to come down in
+// the end zone (`deep` yd in), with everybody under it.
+const HANG = { most: 2.8, heave: 4.8, deep: 3 };
+// How many calls the coordinator remembers.
+const CALL_LOG = 12;
+// A quarterback sneak: he has the snap and goes `SNEAK` s after it. A draw:
+// he drops to `depth` yd for `show` s before he turns to the back.
+const SNEAK = 0.2, DRAW = { show: 0.5, depth: 6.4 };
 const MESH_REACH = 1.25;               // QB to back, body centres, at the exchange
 
 // Each defender's pursuit leverage and pull-up spot, varied by his index
@@ -163,7 +173,7 @@ function createPlayer(spec, team, spot, flip) {
     // Zone coverage (planCoverage): `job` is this step's task, `match` the
     // receiver he has, `carrying` whether he runs with him upfield, `handed`
     // the vertical he passed to a deep man, `helpOn` the open man he leans to.
-    job: null, match: null, carrying: false, handed: null, helpOn: null,
+    job: null, match: null, carrying: false, handed: null, matchAt: null, matchWas: null, helpOn: null,
     // Route running (runRoute): the route's `kind` and `key` leg, the man-or-
     // zone read, where he sits down, the decisions taken, a jam and the
     // scramble drill lane. `ghost` marks predict()'s copy.
@@ -462,7 +472,10 @@ function routeKind(route, start, spot) {
 // `action` yd. Throwing, he plants (`plant` × full braking). Once the user has
 // steered him, letting go of the stick sets his feet at `reset` × full
 // braking, square to the line.
-const DROP = { quick: 6, gun: 7, centre: 7, action: 7.5, effort: 0.62, centreEffort: 0.8, open: 1.0, setNear: 1.0, plant: 1.3, reset: 1.6 };
+// (On a screen whose linemen go sooner than SCREEN_QUICK s the ball comes out
+// at once; on a slower one he drops to `screen` yd to draw the rush.)
+const SCREEN_QUICK = 0.8;
+const DROP = { quick: 6, gun: 7, screen: 8.5, heave: 10, centre: 7, action: 7.5, effort: 0.62, centreEffort: 0.8, open: 1.0, setNear: 1.0, plant: 1.3, reset: 1.6 };
 // Play action: he meets the back where the back's first leg passes nearest
 // him, `side` yd to the side away from where the back goes next, facing him,
 // at `effort` of his speed; he rides the fake until the back, having come
@@ -472,7 +485,8 @@ const FAKE = { side: 0.9, mesh: 1.8, past: 0.4, min: 0.6, max: 0.9, effort: 0.5 
 // A boot: after the fake he rolls away from it along `path` ([x out from the
 // ball, z from the line], yd) at `effort` of his speed, shoulders turned
 // `facing` rad toward the line from his run, moving on within `near` yd.
-const BOOT = { path: [[4, -6.6], [8.5, -6.2], [11.5, -5]], effort: 0.85, facing: 0.7, near: 1.0 };
+// A sprint-out (play.roll) has no fake to clear and takes `sprint`, flatter.
+const BOOT = { path: [[4, -6.6], [8.5, -6.2], [11.5, -5]], sprint: [[4, -5.8], [8.5, -5.9], [11.5, -4.8]], effort: 0.85, facing: 0.7, near: 1.0 };
 // Accuracy. A set throw lands within ± spread/2 yd each way (long or short,
 // left or right) of the aim point. The spread is `set` plus `far` (by style)
 // per yard of the throw past `crisp` yd: a short throw stays on the hands, a
@@ -529,8 +543,9 @@ const LEAD = { moving: 2, react: 0.12, slack: 0.6, close: 0.25, share: 0.8, max:
 // it loose and has seen the ball (he is aware of it and faces it), he comes
 // away with it `pick` of his HANDS odds when he is between the receiver
 // and the ball, down to `behind` of that when he trails (he plays it
-// through the receiver's hands): the ball forced into a tight window.
-const CATCH = { base: 0.03, near: 1.8, tight: 0.6, front: 0.5, trail: 0.3, bullet: 0.08, close: 8, pick: 0.5, behind: 0.25 };
+// through the receiver's hands): the ball forced into a tight window. A Hail
+// Mary thrown `heave` yd or more: everybody within `crowd` yd goes up for it.
+const CATCH = { base: 0.03, near: 1.8, tight: 0.6, front: 0.5, trail: 0.3, bullet: 0.08, close: 8, pick: 0.5, behind: 0.25, crowd: 3.5, heave: 35 };
 // A defender's hands: his odds to come away with a clean ball in reach (by
 // position, the same at every difficulty).
 const HANDS = { cb: 0.52, s: 0.56, lb: 0.40, dl: 0.18 };
@@ -538,6 +553,7 @@ const HANDS = { cb: 0.52, s: 0.56, lb: 0.40, dl: 0.18 };
 // ---------------------------------------------------------------------------
 export class Simulation {
   constructor(seed = Date.now(), options = {}) {
+    this.seed = Number(seed) >>> 0;
     this.random = seededRandom(seed);
     this.fumbleRandom = seededRandom((Number(seed) ^ 0x5f3759df) >>> 0);
     this.config = { spot: 35, offense: 'random', coverage: 'random', difficulty: 'allpro', mode: 'drive', flip: false, ...options };
@@ -545,7 +561,7 @@ export class Simulation {
     this.stats = { reps: 0, attempts: 0, completions: 0, yards: 0, passing: 0, rushing: 0, td: 0, passTd: 0, ints: 0, sacks: 0, fumbles: 0 };
     this.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
-    this.play = PLAYS[0]; this.events = [];
+    this.play = PLAYS[0]; this.events = []; this.called = []; this.shown = []; this.sheet = null;
     // The fourth-quarter comeback (sim/comeback.js): the game around the
     // downs, null in the practice modes. `serial` counts the resets, so the
     // front end can tell when the simulation has lined up again by itself.
@@ -609,7 +625,7 @@ export class Simulation {
       p.form = this.random(); p.shed = 2.5 + p.form * 2.8;
       p.route = routeFor(this.effectivePlay, p.id, this.spot, flip);
       if (p.team === 'defense') this.initDefender(p);
-      else Object.assign(p, routeKind(p.route, p.start, this.spot));
+      else Object.assign(p, this.routeKindOf(p));
     });
     this.byId = Object.fromEntries(this.players.map(p => [p.id, p]));
     this.offense = this.players.filter(p => p.team === 'offense');
@@ -643,13 +659,21 @@ export class Simulation {
     return { ...this.play, routes: { ...this.play.routes, ...hot } };
   }
 
+  // What his route asks of him (routeKind). The man a screen is for goes to
+  // his spot and waits there, whatever the coverage, and nobody stops short on
+  // a Hail Mary.
+  routeKindOf(p) {
+    const kind = routeKind(p.route, p.start, this.spot);
+    return (this.play.endzone || this.play.screen?.to === p.id) && !this.hotRoutes[p.id] ? { kind: 'called', key: kind.key } : kind;
+  }
+
   setHotRoute(id, kind) {
     if (this.phase !== 'presnap' || this.play.type === 'run' || !RECEIVERS.includes(id) || (kind !== 'default' && !hotRouteFor(id, kind, this.play))) return false;
     if (kind === 'default') delete this.hotRoutes[id]; else this.hotRoutes[id] = kind;
     const p = this.byId[id];
     p.route = routeFor(this.effectivePlay, id, this.spot, this.config.flip);
     p.routeIndex = 0;
-    Object.assign(p, routeKind(p.route, p.start, this.spot));
+    Object.assign(p, this.routeKindOf(p));
     if (id === 'R') this.dropPlan = this.planDrop();
     return true;
   }
@@ -668,6 +692,9 @@ export class Simulation {
     this.phase = 'live';
     this.events.push('snap');
     this.stats.reps++;
+    // The calls so far, latest first: the coordinator does not go back to
+    // the well (sim/offense.js).
+    if (!this.spike && this.game?.stage !== 'try') this.called = [this.play.id, ...this.called].slice(0, CALL_LOG);
     return true;
   }
 
@@ -715,11 +742,16 @@ export class Simulation {
     let clock = this.time;
     for (let i = 0; i < n; i++) {
       clock += dt;
-      const want = clock < GET_OFF[ghost.role] ? ZERO : plain ? routeWant(ghost, speedCap(ghost)) : this.runRoute(ghost, speedCap(ghost), clock);
+      const want = clock < this.goAt(ghost) ? ZERO : plain ? routeWant(ghost, speedCap(ghost)) : this.runRoute(ghost, speedCap(ghost), clock);
       moveBody(ghost, want.x, want.z, dt);
     }
     return { x: ghost.x, z: ghost.z, vx: ghost.vx, vz: ghost.vz };
   }
+
+  // When a receiver leaves his spot: his reaction to the snap, or the count
+  // the play has him hold for (a back who fakes a block before a screen, a
+  // tight end who blocks and slips out). A hot route goes at once.
+  goAt(p) { return Math.max(GET_OFF[p.role], this.hotRoutes[p.id] ? 0 : this.play.delay?.[p.id] ?? 0); }
 
   // How far short of `to` a receiver ends up `t` s from now if he runs his
   // route for LEAD.react s and then runs to it to arrive with the ball (as
@@ -732,7 +764,7 @@ export class Simulation {
     for (let i = 0; i < n; i++) {
       clock += dt;
       const left = this.time + t - clock;
-      const want = clock < GET_OFF[ghost.role] ? ZERO : clock - this.time <= LEAD.react ? this.runRoute(ghost, speedCap(ghost), clock) : this.jammed(ghost, meetWant(ghost, to, left, speedCap(ghost)), clock);
+      const want = clock < this.goAt(ghost) ? ZERO : clock - this.time <= LEAD.react ? this.runRoute(ghost, speedCap(ghost), clock) : this.jammed(ghost, meetWant(ghost, to, left, speedCap(ghost)), clock);
       moveBody(ghost, want.x, want.z, dt);
     }
     return dist(ghost, to);
@@ -755,7 +787,7 @@ export class Simulation {
   // does, a ball `speed` yd/s from the quarterback that comes in `hands` yd
   // off the spot; `amount` (0 to 1) of `share` of that.
   leadSize(qb, p, base, way, speed, amount, hands) {
-    const flight = s => clamp(Math.hypot(base.x + way.x * s - qb.x, base.z + way.z * s - qb.z) / speed, 0.42, 2.8);
+    const flight = s => clamp(Math.hypot(base.x + way.x * s - qb.x, base.z + way.z * s - qb.z) / speed, 0.42, this.play.endzone ? HANG.heave : HANG.most);
     const miss = s => this.reachMiss(p, { x: base.x + way.x * s, z: base.z + way.z * s }, flight(s));
     let hi = way.back < -0.5 ? LEAD.back : LEAD.max;
     // Never out of bounds or out the back of the end zone.
@@ -772,11 +804,14 @@ export class Simulation {
   release() {
     const intent = this.throwIntent, p = this.byId[intent.id], qb = this.byId.QB;
     const speed = { bullet: 28, touch: 22, lob: 16 }[intent.style];
-    let duration = clamp(dist(qb, p) / speed, 0.42, 2.8), ghost;
+    let duration = clamp(dist(qb, p) / speed, 0.42, this.play.endzone ? HANG.heave : HANG.most), ghost;
     for (let i = 0; i < 3; i++) {
       ghost = this.predict(p, duration);
-      duration = clamp(dist(qb, ghost) / speed, 0.42, 2.8);
+      duration = clamp(dist(qb, ghost) / speed, 0.42, this.play.endzone ? HANG.heave : HANG.most);
     }
+    // A Hail Mary goes up high enough for him to get to the end zone.
+    const short = () => this.play.endzone && ghost.z < GOAL + HANG.deep && duration < HANG.heave;
+    while (short()) { duration = Math.min(HANG.heave, duration + 0.1); ghost = this.predict(p, duration); }
     // Placement (PLACE): away from the defenders. A lead (LEAD) decides the
     // side: they push the ball no way back against it. Then the lead, as far
     // as he can get to.
@@ -792,7 +827,7 @@ export class Simulation {
       const base = { x: ghost.x + place.ux * PLACE.shift * place.k, z: ghost.z + place.uz * PLACE.shift * place.k };
       const size = this.leadSize(qb, p, base, way, speed, Math.hypot(intent.lead.x, intent.lead.z), PLACE.hands * place.k);
       lead.x = way.x * size; lead.z = way.z * size;
-      duration = clamp(Math.hypot(base.x + lead.x - qb.x, base.z + lead.z - qb.z) / speed, 0.42, 2.8);
+      duration = clamp(Math.hypot(base.x + lead.x - qb.x, base.z + lead.z - qb.z) / speed, 0.42, this.play.endzone ? HANG.heave : HANG.most);
     }
     const target = { x: ghost.x + lead.x, z: ghost.z + lead.z };
     // Accuracy (THROW): the length of the throw and its style, set feet, on
@@ -984,6 +1019,7 @@ export class Simulation {
       if (this.carrier === id) continue;
       p.sprinting = true;
       if (this.time < GET_OFF[p.role]) { p.want = ZERO; continue; }
+      if (this.time < this.goAt(p)) { this.showBlock(p); continue; }
       if (this.phase === 'air' && this.pass.receiver === id && this.pass.elapsed > LEAD.react) {
         p.want = this.jammed(p, meetWant(p, this.pass.target, (this.pass.duration || 0) - this.pass.elapsed, speedCap(p)));
         continue;
@@ -993,10 +1029,24 @@ export class Simulation {
       // On runs, once a pass is caught and when the quarterback runs, the
       // other receivers block; with a pass in the air to somebody else they
       // go to the man they will block (blockDownfield).
-      const blocking = (run && id !== 'R') || (this.completed && this.phase !== 'air') || (this.carrier === 'QB' && this.crossedLine && !run) || (this.phase === 'air' && !!p.support);
+      const blocking = (run && id !== 'R') || this.leadsScreen(p) || (this.completed && this.phase !== 'air') || (this.carrier === 'QB' && this.crossedLine && !run) || (this.phase === 'air' && !!p.support);
       if (blocking && this.blockDownfield(p)) continue;
       p.want = reading ? this.runRoute(p, speedCap(p)) : routeWant(p, speedCap(p));
     }
+  }
+
+  // Holding for a count (goAt): he sets like a blocker, a step back and
+  // square, with his eyes upfield.
+  showBlock(p) {
+    p.sprinting = false;
+    p.want = seekWant(p, { x: p.start.x, z: p.start.z - (p.role === 'rb' ? 0 : SHOW_BLOCK.back) }, SHOW_BLOCK.speed);
+  }
+
+  // A receiver whose job is to block for the screen (play.screen `lead`),
+  // from the snap until the ball goes somewhere else.
+  leadsScreen(p) {
+    const s = this.play.screen;
+    return !!s && s.lead.includes(p.id) && (this.phase === 'live' || (this.phase === 'air' && this.pass.receiver === s.to));
   }
 
   // Receivers blocking (DOWNFIELD, sim/support.js): each takes the most
@@ -1027,7 +1077,7 @@ export class Simulation {
       const c = ref.carrier;
       if (c && dist(d, c) < DOWNFIELD.shed) d.ballNearAt ??= this.time;
       const over = d.ballNearAt != null && this.time > d.ballNearAt + DOWNFIELD.shedTime;
-      if (over || (gap < DOWNFIELD.engage && p.blockOn === d.id && this.time - p.blockAt > DOWNFIELD.hold)) { p.blockDone = d.id; p.support = null; return this.escort(p, ref); }
+      if (over || (gap < DOWNFIELD.engage && p.blockOn === d.id && this.time - p.blockAt > (p.role === 'ol' ? DOWNFIELD.line : DOWNFIELD.hold))) { p.blockDone = d.id; p.support = null; return this.escort(p, ref); }
       if (gap < DOWNFIELD.engage && !(d.engaged && d.engaged !== p.id)) {
         if (p.blockOn !== d.id) { p.blockOn = d.id; p.blockAt = this.time; }
         this.engage(p, d); p.stalking = true;
@@ -1047,10 +1097,21 @@ export class Simulation {
     return true;
   }
 
+  // A sneak: the quarterback has the snap and is the runner.
+  keepBall(qb) {
+    if (this.time < SNEAK) return;
+    this.handoff = true; this.carrier = this.selected = 'QB'; this.phase = 'run';
+    this.crossedLine = true; this.possessionAt = this.time;
+    qb.action = 'carry'; qb.actionTime = 0.3;
+  }
+
   // Run plays: the quarterback meets the back at the mesh and hands off.
   planHandoff() {
     if (this.play.type !== 'run' || this.handoff) return;
     const qb = this.byId.QB, rb = this.byId.R;
+    if (this.play.keeper) { this.keepBall(qb); return; }
+    // A draw: he shows the drop first, his eyes downfield.
+    if (this.play.blocking === 'draw' && this.time < DRAW.show) { qb.want = seekWant(qb, { x: qb.start.x, z: this.spot - DRAW.depth }, speedCap(qb, DROP.effort)); return; }
     // Step to where the back will be in a moment, an arm's length short of him.
     const ahead = { x: rb.x + rb.vx * 0.25, z: rb.z + rb.vz * 0.25 }, reach = scaled(qb.x - ahead.x, qb.z - ahead.z, 0.8);
     qb.want = seekWant(qb, { x: ahead.x + reach.x, z: ahead.z + reach.z }, 0.7 * qb.top);
@@ -1347,8 +1408,12 @@ export class Simulation {
     if (this.play.type === 'run') return null;
     const qb = this.byId.QB, under = this.spot - qb.start.z < 2.5;
     const quick = this.play.family === 'quick' || /quick/i.test(this.play.tag || '');
-    const plan = { x: qb.start.x, depth: under ? DROP.centre : quick ? DROP.quick : DROP.gun, open: under, mesh: null, boot: 0 };
+    const plan = { x: qb.start.x, depth: under ? DROP.centre : this.play.screen ? DROP.screen : quick ? DROP.quick : DROP.gun, open: under, mesh: null, boot: 0 };
     const r = this.byId.R, first = r.route[0];
+    if (this.play.endzone) plan.depth = DROP.heave;
+    if (this.play.screen && this.play.screen.at < SCREEN_QUICK) plan.depth = DROP.quick;
+    // A sprint-out: no fake, he rolls to that side at the snap.
+    if (this.play.roll) { plan.open = false; plan.boot = this.play.roll * this.playSide(); }
     if (this.play.type !== 'pa' || !first) return plan;
     const next = r.route[1] || first, near = project(r.start, first, qb.start);
     const nx = near.uz, nz = -near.ux, side = -Math.sign((next.x - first.x) * nx + (next.z - first.z) * nz) || this.playSide();
@@ -1379,9 +1444,9 @@ export class Simulation {
       }
     }
     if (plan.boot) {
-      const at = k => ({ x: this.pocketX() + plan.boot * BOOT.path[k][0], z: this.spot + BOOT.path[k][1] });
-      if (this.bootLeg < BOOT.path.length - 1 && dist(p, at(this.bootLeg)) < BOOT.near) this.bootLeg++;
-      const target = at(this.bootLeg), last = this.bootLeg === BOOT.path.length - 1, cap = speedCap(p, BOOT.effort);
+      const path = this.play.roll ? BOOT.sprint : BOOT.path, at = k => ({ x: this.pocketX() + plan.boot * path[k][0], z: this.spot + path[k][1] });
+      if (this.bootLeg < path.length - 1 && dist(p, at(this.bootLeg)) < BOOT.near) this.bootLeg++;
+      const target = at(this.bootLeg), last = this.bootLeg === path.length - 1, cap = speedCap(p, BOOT.effort);
       p.want = seekWant(p, target, cap, last ? 0 : 0.8 * cap);
       this.qbFacing = last && dist(p, target) < BOOT.near ? 0 : plan.boot * BOOT.facing;
       return;
@@ -1570,12 +1635,14 @@ export class Simulation {
     // Pass blockers kick-slide facing their man (or downfield), never turning
     // their backs on the rush.
     if ((p.role === 'ol' || p.pickup) && this.inPocket()) return p.assignment && this.byId[p.assignment] ? toward(this.byId[p.assignment]) : 0;
+    // Nor on a draw, until the ball is given.
+    if (p.role === 'ol' && this.play.blocking === 'draw' && !this.handoff) return 0;
     if (this.tackle && p.id === this.tackle.tackler) return toward(this.byId[this.carrier]);
     // The quarterback turns to his target to throw, even on the run; on a
     // play-action fake he faces the back, and under centre he drops opened
     // up (qbFacing, planPasser); otherwise in the pocket he faces downfield.
     if (p.id === 'QB' && live && !this.crossedLine && p.z < this.spot) {
-      const run = this.play.type === 'run' && !this.handoff;
+      const run = this.play.type === 'run' && !this.play.keeper && !this.handoff && !(this.play.blocking === 'draw' && this.time < DRAW.show);
       const intent = run ? null : this.throwIntent ? this.byId[this.throwIntent.id] : p.action === 'throw' && this.pass ? this.pass.target : null;
       if (intent) return toward(intent);
       if (this.qbFacing !== null && this.phase === 'live') return this.qbFacing;
@@ -1700,16 +1767,19 @@ export class Simulation {
   // receiver and the incoming ball (`front` 1) or trailing behind him (-1).
   catchContest(p) {
     const b = this.ball, bx = -b.vx, bz = -b.vz, bl = Math.hypot(bx, bz);
-    let worst = 0, by = null, ahead = 0;
+    // On a Hail Mary it comes down in a crowd: every man in reach counts.
+    const crowd = !!this.play.endzone && this.pass?.distance > CATCH.heave, near = crowd ? CATCH.crowd : CATCH.near;
+    let worst = 0, by = null, ahead = 0, clean = 1;
     for (const d of this.defense) {
       const g = dist(d, p);
-      if (g >= CATCH.near || d.engaged || ['stumble', 'tackle', 'down'].includes(d.action)) continue;
+      if (g >= near || d.engaged || ['stumble', 'tackle', 'down'].includes(d.action)) continue;
       const front = bl > 0.1 && g > 1e-6 ? ((d.x - p.x) * bx + (d.z - p.z) * bz) / (bl * g) : 0;
-      const close = clamp((CATCH.near - g) / (CATCH.near - CATCH.tight), 0, 1);
+      const close = clamp((near - g) / (near - CATCH.tight), 0, 1);
       const odds = close * (CATCH.trail + (CATCH.front - CATCH.trail) * (front + 1) / 2);
+      clean *= 1 - odds;
       if (odds > worst) { worst = odds; by = d; ahead = front; }
     }
-    return { odds: worst, by, front: ahead };
+    return { odds: crowd ? 1 - clean : worst, by, front: ahead };
   }
 
   // A defender who can play the ball: aware of it (readPass) and facing it

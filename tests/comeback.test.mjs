@@ -506,7 +506,7 @@ test('an interception, a safety and a failed fourth down end it', () => {
   assert.deepEqual(pick.record, { win: 0, loss: 1, tie: 0 });
 });
 
-test('the player calls the plays: the last call stands until another is made', () => {
+test('the player calls the plays; with no call the top of the coordinator’s sheet is on', () => {
   const s = comeback({}, 3, { offense: 'random' });
   const first = s.play.id;
   assert.ok(profilePlay(s.play).cls !== 'pa', 'the coordinator picks the first one');
@@ -521,7 +521,14 @@ test('the player calls the plays: the last call stands until another is made', (
   assert.equal(s.play.id, 'stick'); assert.equal(s.game.nextCall, 'slants');
   s.next();
   assert.equal(s.play.id, 'slants');
-  for (let i = 0; i < 2; i++) { incomplete(s); s.next(); assert.equal(s.play.id, 'slants', 'the same play again'); }
+  for (let i = 0; i < 2; i++) {
+    incomplete(s);
+    const next = s.callSheet().plays[0], last = s.play.id;
+    assert.notEqual(next, last, 'not the same play again');
+    s.next();
+    assert.equal(s.play.id, next, 'the play the sheet showed first');
+    assert.deepEqual(s.callSheet().plays[0], next, 'the sheet holds still up to the snap');
+  }
   assert.equal(s.selectPlay('mesh'), true);
   assert.equal(s.play.id, 'mesh'); assert.equal(s.config.offense, 'random');
   assert.equal(s.setPlay('nonsense'), false);
@@ -551,7 +558,7 @@ test('the two-minute offense: the coordinator all but stops running, and heaves 
   for (const s of [base, chase, heave]) assert.ok(Math.abs(playWeights(s).reduce((a, b) => a + b, 0) - 1) < 1e-9);
   // The simulation hands him the clock, and the next down while the ball is dead.
   const s = comeback({ deficit: 5, clock: 30, timeouts: 0, spot: 40 });
-  assert.deepEqual(s.situation().hurry, { clock: 30, timeouts: 0, need: 70 });
+  assert.deepEqual(s.situation().hurry, { clock: 30, timeouts: 0, need: 70, fg: false });
   assert.equal(comeback({ deficit: 2, spot: 40 }).situation().hurry.need, 35, 'three points are enough: to field-goal range');
   tackle(s, 8, 4);
   assert.deepEqual([s.situation(true).down, s.situation(true).spot, s.situation().spot], [2, 48, 40]);
