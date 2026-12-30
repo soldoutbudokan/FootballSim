@@ -131,8 +131,9 @@ const HANG = { most: 2.8, heave: 4.8, deep: 3 };
 // How many calls the coordinator remembers.
 const CALL_LOG = 12;
 // A quarterback sneak: he has the snap and goes `SNEAK` s after it. A draw:
-// he drops to `depth` yd for `show` s before he turns to the back.
-const SNEAK = 0.2, DRAW = { show: 0.5, depth: 6.4 };
+// he drops to `depth` yd for `show` s before he turns to the back, and for
+// `keep` s on a quarterback draw, no deeper than `set` yd.
+const SNEAK = 0.2, DRAW = { show: 0.5, depth: 6.4, keep: 0.4, set: 5.2 };
 const MESH_REACH = 1.25;               // QB to back, body centres, at the exchange
 
 // Each defender's pursuit leverage and pull-up spot, varied by his index
@@ -1097,8 +1098,11 @@ export class Simulation {
     return true;
   }
 
-  // A sneak: the quarterback has the snap and is the runner.
+  // A sneak: the quarterback has the snap and is the runner. On his own draw
+  // he shows the drop first.
   keepBall(qb) {
+    const draw = this.play.blocking === 'draw';
+    if (draw && this.time < DRAW.keep) { qb.want = this.time < GET_OFF.qb ? ZERO : seekWant(qb, { x: qb.start.x, z: this.spot - DRAW.set }, speedCap(qb, DROP.effort)); return; }
     if (this.time < SNEAK) return;
     this.handoff = true; this.carrier = this.selected = 'QB'; this.phase = 'run';
     this.crossedLine = true; this.possessionAt = this.time;

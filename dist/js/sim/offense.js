@@ -191,7 +191,7 @@ function fitOf(play, situ) {
   const { cls, depth, shapes } = profilePlay(play);
   let fit = 1;
   if (play.family === 'hail') return situ.last ? FIT.hail : 0;
-  if (play.keeper) return situ.downs === 'short' && Math.min(situ.toGo, situ.togoal) <= FIT.sneakAt ? FIT.sneak : 0;
+  if (play.keeper && play.blocking !== 'draw') return situ.downs === 'short' && Math.min(situ.toGo, situ.togoal) <= FIT.sneakAt ? FIT.sneak : 0;
   if (cls === 'screen') return situ.down >= 3 ? FIT.screen : 1;
   if (cls === 'run' && (situ.downs === 'short' || situ.field === 'goal')) fit *= play.blocking === 'draw' ? FIT.draw : Math.abs(play.lane || 0) <= FIT.inside ? FIT.downhill : FIT.wide;
   if (cls !== 'run' && situ.down >= 3 && situ.toGo > 2) {

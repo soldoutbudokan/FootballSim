@@ -91,6 +91,9 @@ const PULL = { step: 0.18, depth: 1.3, short: 0.8, turn: 1.6, late: 2.6, see: 3,
 // A draw: how long the line shows pass, and how much later (s) the defense
 // reads the run.
 const DRAW_SET = 0.7;
+// A lead blocker from the far side is round once he is this close (yd, across)
+// to the hole.
+const WRAP = 2.5;
 export const DRAW_READ = { dl: 0.35, lb: 0.6, s: 0.6, cb: 0.6 };
 
 // Run fits. Gaps on each side, from where the line lined up and moved with
@@ -159,6 +162,13 @@ export const running = {
       if (id === 'R' || id === this.carrier) continue;
       // A back or tight end the scheme gives a man (play.blocks) goes for him.
       const own = p.runMan ? this.byId[p.runMan] : null;
+      // (One who starts on the far side of the ball comes round behind the line
+      // first, on his route.)
+      if (own && this.play.blocks?.[id] === 'lead' && !p.wrapped) {
+        p.wrapped = st.side * (this.pocketX() + st.side * Math.abs(this.play.lane) - p.x) < WRAP;
+        if (!p.wrapped) { p.support = null; taken.add(own.id); p.wrapping = true; continue; }
+        p.wrapping = false;
+      }
       if (own && own.action !== 'tackle' && own.action !== 'stumble' && !this.lostMan(p, own)) { p.support = { id: own.id, x: own.x, z: own.z }; taken.add(own.id); continue; }
       p.runMan = null;
       free.push(p); if (this.blockOf(st, p)) pinned.add(p.id);

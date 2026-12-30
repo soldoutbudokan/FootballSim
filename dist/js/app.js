@@ -898,11 +898,15 @@ function diagram(play) {
   // to the end zone. Behind the line everything is spread out to be read.
   const run = play.type === 'run', most = run ? 14 : Infinity;
   const deep = Math.max(...RECEIVERS.flatMap(id => (play.routes[id] || []).map(p => p[1])));
-  const scale = run ? 5 : Math.min(1.9, 84 / deep), LINE = 90;
+  const scale = run ? 5 : clamp(84 / deep, 1.6, 3), LINE = 90;
   const map = ([x, z]) => [100 + (flip ? -x : x) * 3.65, LINE - Math.min(z, most) * (z > 0 ? scale : 3)];
   const fmt = n => n.toFixed(1);
   const path = (points, color, extra = '') => `<polyline points="${points.map(p => p.map(fmt).join(',')).join(' ')}" stroke="${color}" fill="none" stroke-linejoin="round" stroke-linecap="round"${extra}/>`;
-  let svg = '<svg viewBox="8 2 184 116" role="img" aria-label="Route diagram"><path d="M8 90H192" stroke="#111" stroke-width="1.2"/>';
+  // Faint lines every 5 yd (every 10 on a Hail Mary) give the depths.
+  const every = scale < 1.8 && deep > 43 ? 10 : 5;
+  let grid = '';
+  for (let z = every; LINE - z * scale > 4; z += every) grid += `M8 ${fmt(LINE - z * scale)}H192`;
+  let svg = `<svg viewBox="8 2 184 116" role="img" aria-label="Route diagram"><path d="${grid}" stroke="#111" stroke-opacity=".13" stroke-width=".7"/><path d="M8 90H192" stroke="#111" stroke-width="1.2"/>`;
   const linemen = linemenPaths(play, at), leads = play.screen?.lead || [];
   for (const points of linemen.map(l => l.map(map))) svg += path(points, '#111', ' class="line-path"') + routeEnd(points, '#111', true, 2.4);
   RECEIVERS.forEach((id, i) => {
@@ -949,6 +953,10 @@ function linemenPaths(play, at) {
     for (const id of ['LT', 'LG', 'C', 'RG', 'RT']) {
       const o = at(id);
       if (o === pull) continue;
+      // A draw: he sets for the pass. A double team: two men on one, and up.
+      if (play.blocking === 'draw') { out.push([[o.x, o.z], [o.x * 1.12, -1.7]]); continue; }
+      const pair = play.doubles?.find(d => d.includes(id));
+      if (pair) { const mid = (at(pair[0]).x + at(pair[1]).x) / 2; out.push([[o.x, o.z], [mid + (o.x - mid) * .25, 1.5], [mid + (o.x - mid) * .25, 3.4]]); continue; }
       const down = gap && pull && way * (o.x - pull.x) > 0, lean = play.keeper || play.blocking === 'draw' ? 0 : play.blocking === 'stretch' ? 1.5 : .8;
       out.push([[o.x, o.z], [o.x + (down ? -1 : 1) * way * lean, 1.7]]);
     }
@@ -956,8 +964,9 @@ function linemenPaths(play, at) {
   if (s) {
     const side = Math.sign(s.x);
     [...s.men].map(at).sort((a, b) => side * (b.x - a.x)).forEach((o, i) => {
-      const x = s.x + side * (2.5 - i * 2.6);
-      out.push([[o.x, o.z], [o.x + side * .8, -1.7 - i * .9], [x - side * 1.5, -1.7 - i * .9], [x, 1.8]]);
+      const x = s.x + side * (3 - i * 3.4);
+      // (One clean path each: under the line, then up at his own spot.)
+      out.push([[o.x, o.z], [o.x + side * 1.2, -1.3 - i * 1.1], [x - side * .8, -1.3 - i * 1.1], [x, 2.2 + i * .6]]);
     });
   }
   return out;

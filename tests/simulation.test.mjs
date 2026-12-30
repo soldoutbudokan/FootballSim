@@ -45,7 +45,7 @@ test('default drives draw offense and defense again for each down',()=>{
   assert.equal(s.config.offense,'random');assert.equal(s.config.coverage,'random');assert.equal(s.config.mode,'drive');
   for(let i=0;i<PLAYS.length*16;i++){offenses.add(s.play.id);defenses.add(s.coverage);s.snap();s.finish('Incomplete',0,'incomplete');assert.equal(s.next(),true);assert.equal(s.down,(i+1)%4+1);}
   // Nobody gains a yard here, so the sneak (a yard to go) and the Hail Mary (the last play) never come up.
-  assert.deepEqual(PLAYS.filter(p=>!offenses.has(p.id)).map(p=>p.id).sort(),PLAYS.filter(p=>p.keeper||p.endzone).map(p=>p.id).sort());assert.equal(defenses.size,FAMILIES.length);assert.equal(s.spot,35);assert.equal(s.down,1);
+  assert.deepEqual(PLAYS.filter(p=>!offenses.has(p.id)).map(p=>p.id).sort(),PLAYS.filter(p=>(p.keeper&&p.blocking!=='draw')||p.endzone).map(p=>p.id).sort());assert.equal(defenses.size,FAMILIES.length);assert.equal(s.spot,35);assert.equal(s.down,1);
 });
 test('fixed calls repeat until random offense is restored',()=>{
   const s=new Simulation(13,{difficulty:'pro',mode:'reps'});s.configure({offense:'zone',coverage:'man'});

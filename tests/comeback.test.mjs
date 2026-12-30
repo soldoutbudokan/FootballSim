@@ -287,6 +287,7 @@ test('the two-minute warning stops the clock once, at 2:00 or after the play tha
   advance(s, 5);
   assert.equal(s.game.clock, CLOCK.warning); assert.equal(s.game.running, false); assert.equal(s.game.stopped, 'warning');
   assert.deepEqual(s.drainNotices(), ['Two-minute warning']);
+  s.setPlay('mesh');
   s.next();
   tackle(s, 5, 2);
   advance(s, 3);

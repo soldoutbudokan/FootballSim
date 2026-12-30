@@ -31,7 +31,7 @@ test('every play has a class, and the weights are a distribution over the book',
 test('1st and 10 is balanced and calls the whole book; 2nd and long leans pass', () => {
   const w = playWeights(situ(1, 10));
   // (The Hail Mary is for the last play of a game, the sneak for a yard.)
-  const special = p => p.family === 'hail' || p.keeper;
+  const special = p => p.family === 'hail' || (p.keeper && p.blocking !== 'draw');
   assert.ok(w.every((v, i) => (special(PLAYS[i]) ? v === 0 : v >= 0.004)), 'every play is in the call on 1st and 10');
   const first = draws(situ(1, 10), 3000), second = draws(situ(2, 10), 3000, 2);
   const runs = share(first, p => p.type === 'run');

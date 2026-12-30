@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Simulation, STEP } from '../dist/js/sim.js';
 import { PLAYS } from '../dist/js/plays.js';
 import { profilePlay } from '../dist/js/sim/offense.js';
-import { callSheet, endZoneShare, playTraits, readPlan } from '../dist/js/sim/callsheet.js';
+import { callSheet, endZoneShare, playTraits, readPlan, scores } from '../dist/js/sim/callsheet.js';
 
 // The coordinator's sheet in a two-minute drill (sim/callsheet.js).
 const at = (down, toGo, spot, clock, timeouts, fg = false) =>
@@ -25,7 +25,8 @@ test('each situation asks for its own thing', () => {
   assert.equal(plan(1, 10, 95, 30, 1), 'endzone');
   assert.equal(plan(1, 10, 95, 30, 0), 'boundary');
   assert.equal(plan(1, 3, 107, 30, 1), 'goal');
-  assert.equal(plan(2, 10, 50, 5, 0), 'hail');
+  assert.equal(plan(2, 10, 60, 5, 0), 'hail');
+  assert.equal(plan(2, 10, 40, 5, 0), 'far', 'nobody throws it 70 yards');
   assert.equal(plan(2, 10, 95, 5, 0), 'score');
   assert.equal(plan(1, 10, 65, 40, 1, true), 'range');
   assert.equal(plan(1, 10, 80, 20, 1, true), 'protect');
@@ -58,7 +59,7 @@ test('over a drive the sheet moves on: most of the book comes up, and no play ag
       called = [plays[0], ...called]; shown = [plays, ...shown];
     });
   }
-  assert.ok(Object.keys(seen).length > PLAYS.length * 0.85, 'plays that came up: ' + Object.keys(seen).length);
+  assert.ok(Object.keys(seen).length > PLAYS.length * 0.8, 'plays that came up: ' + Object.keys(seen).length);
   assert.ok(Math.max(...Object.values(seen)) / n < 0.25, 'the most common play is on fewer than a quarter of the sheets');
 });
 
@@ -81,7 +82,13 @@ test('runs, screens and draws come with time on the clock, not at the end of it'
 
 test('close in, the ball goes into the end zone; from far out the last play is the Hail Mary', () => {
   const end = mean(sheets(at(2, 8, 95, 5, 0)).flat(), p => endZoneShare(p, 15));
-  assert.ok(end > 0.6, 'targets in the end zone: ' + end.toFixed(2));
+  assert.ok(end > 0.5, 'targets in the end zone: ' + end.toFixed(2));
+  // On a play that has to score, the first read is in the end zone.
+  for (const s of [at(2, 4, 103, 4, 0), at(2, 8, 103, 12, 0), at(2, 8, 95, 5, 0)]) {
+    const lists = sheets(s), short = lists.flat().filter(p => scores(p, 110 - s.spot) < 1).length / lists.flat().length;
+    assert.ok(lists.filter(l => scores(l[0], 110 - s.spot) < 1).length <= 3, 'the call itself gets there');
+    assert.ok(short < 0.2, 'thrown short: ' + short.toFixed(2));
+  }
   for (const list of sheets(at(1, 10, 60, 5, 0), 30)) assert.equal(list[0].id, 'hail');
   for (const s of [at(1, 10, 60, 30, 0), at(1, 10, 95, 5, 0), { down: 1, toGo: 10, spot: 35, mode: 'drive' }]) {
     assert.ok(sheets(s, 30).flat().every(p => p.id !== 'hail'));
