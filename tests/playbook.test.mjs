@@ -107,7 +107,7 @@ test('hot routes start from the called formation and mirror with it', () => {
 });
 
 test('all run concepts physically meet at the handoff from either side', () => {
-  for (const call of PLAYS.filter(p => p.type === 'run')) for (const flip of [false,true]) {
+  for (const call of PLAYS.filter(p => p.type === 'run' && !p.keeper)) for (const flip of [false,true]) {
     const s = new Simulation(42, { offense:call.id, coverage:'cover3', flip });
     s.snap();
     while (!s.handoff && s.time < 1.8 && s.phase !== 'dead') s.step(STEP);

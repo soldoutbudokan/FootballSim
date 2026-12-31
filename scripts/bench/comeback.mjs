@@ -40,7 +40,7 @@ function play(seed, difficulty) {
   const g = sim.game, scenario = { ...g.scenario };
   for (let n = 0; n < MOST && !g.over; n++) {
     if (sim.phase === 'presnap' && !sim.kick) {
-      sim.setPlay('random');
+      sim.setPlay(sim.callSheet ? sim.callSheet().plays[0] : 'random');
       wait(sim, () => sim.ready || g.over);
       if (g.over) break;
       playOut(sim, { aggression: 0.5 }, seed * 100 + n);

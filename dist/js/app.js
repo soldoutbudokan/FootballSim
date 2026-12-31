@@ -1,6 +1,6 @@
 import { Simulation, STEP, GOAL } from './sim.js';
 import { PLAYS, formationFor, RECEIVERS, ROUTE_COLORS, COVERAGES, HOT_ROUTES, PASS_KEYS, passSlot, passKey, readParts, readText } from './plays.js';
-import { playWeights, profilePlay } from './sim/offense.js';
+import { playTraits } from './sim/callsheet.js';
 import { FieldScene } from './scene.js';
 import { PACKAGES, fullSquad } from './sim/defense.js';
 import { AdaptiveGraphics, PROFILES, startingLevel } from './graphics.js';
@@ -38,10 +38,9 @@ const PASS_BUTTONS = [0, 2, 3, 1, 5];
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const BAD_RESULTS = ['interception', 'fumble', 'sack', 'safety', 'nogood'];
 // Comeback: dialogs that leave the clock running when it is (a play is
-// called while everybody lines up), how many plays the call sheet lists, and
-// how long the last play stays on screen before the final score.
+// called while everybody lines up), and how long the last
+// play stays on screen before the final score.
 const LIVE_DIALOGS = ['playbook', 'audibles', 'hot-routes'];
-const SHEET_PLAYS = 6;
 const FINAL_DELAY = 2.6;
 
 // ---------- Preferences ----------
@@ -79,7 +78,7 @@ let inMenu = true, paused = false, started = false, showArt = true;
 let replay = null, charge = null, frameId = 0;
 let activeDialog = null, dialogReturn = null;
 let toastTimer = 0, playFilter = 'all', hotReceiver = 0, menuIndex = 0, padStickLatch = 0;
-let audiblePage = 0;
+let audiblePage = 0, audibles = PLAYS;
 const AUDIBLES_PER_PAGE = 8;
 // Comeback: the practice format to go back to, the last simulation reset the
 // HUD has seen, whether the final score has been shown, a huddle in progress
@@ -545,20 +544,36 @@ function quickCall(id) {
   syncPlay();
 }
 
-// The plays the coordinator would call for this down (the next one while
-// the ball is dead), likeliest first.
-function renderCallSheet(g, at) {
-  const key = [sim.phase, at.down, at.toGo, at.spot, Math.ceil(g.clock / 10), g.timeouts, g.nextCall || sim.play.id].join('|');
+// What the row says beside a play: where the ball goes when that is what the
+// clock is asking about, else the kind of play it is.
+const STOP_THE_CLOCK = ['sideline', 'boundary', 'range', 'setup', 'chunk'];
+function sheetNote(play, plan) {
+  return STOP_THE_CLOCK.includes(plan.id) && playTraits(play).sideline >= .6 ? 'To the sideline' : play.tag;
+}
+
+// The coordinator's sheet for this down (the next one while the ball is
+// dead): what the clock asks for, then his calls, the first the one that is
+// on until another is made.
+// The play that is on: in a comeback with the ball dead, the next one.
+function calledPlay() {
+  const g = game();
+  if (g?.stage !== 'drive' || sim.phase !== 'dead') return sim.play;
+  return PLAYS.find(p => p.id === (g.nextCall || sim.callSheet().plays[0]));
+}
+
+function renderCallSheet(g) {
+  const sheet = sim.callSheet(), called = calledPlay().id;
+  const key = [sim.phase, sheet.key, called].join('|');
   if (key === sheetKey) return;
   sheetKey = key;
-  const called = g.nextCall || sim.play.id;
   setText('sheet-label', sim.phase === 'dead' ? 'Next play' : 'The call');
   setText('sheet-call', PLAYS.find(p => p.id === called)?.name || '');
-  sheetPlays = suggestedPlays(SHEET_PLAYS).slice(0, SHEET_PLAYS).map(id => PLAYS.find(p => p.id === id));
+  setText('sheet-plan', sheet.plan.label);
+  sheetPlays = sheet.plays.map(id => PLAYS.find(p => p.id === id));
   $('sheet-plays').replaceChildren(...sheetPlays.map((play, i) => {
     const b = button('sheet-play', `<kbd>${i + 1}</kbd><span></span><small></small>`, () => quickCall(play.id));
     b.querySelector('span').textContent = play.name;
-    b.querySelector('small').textContent = play.tag;
+    b.querySelector('small').textContent = sheetNote(play, sheet.plan);
     b.setAttribute('aria-label', 'Call ' + play.name);
     b.setAttribute('aria-pressed', String(play.id === called));
     return b;
@@ -725,7 +740,11 @@ function openHotRoutes() {
 
 function openAudibles() {
   if (!canAdjust()) return;
-  audiblePage = Math.floor(Math.max(0, PLAYS.findIndex(p => p.id === sim.play.id)) / AUDIBLES_PER_PAGE);
+  // Everybody is lined up already: the plays from this formation come first,
+  // the one that is on at the top, then the rest of the book.
+  const same = p => p.formation === sim.play.formation;
+  audibles = [sim.play, ...PLAYS.filter(p => p !== sim.play && same(p)), ...PLAYS.filter(p => !same(p))];
+  audiblePage = 0;
   renderAudibles();
   openDialog('audibles');
 }
@@ -772,7 +791,7 @@ function renderHotRoutes() {
 }
 
 function renderAudibles() {
-  const cards = PLAYS.slice(audiblePage * AUDIBLES_PER_PAGE, (audiblePage + 1) * AUDIBLES_PER_PAGE).map((play, i) => {
+  const cards = audibles.slice(audiblePage * AUDIBLES_PER_PAGE, (audiblePage + 1) * AUDIBLES_PER_PAGE).map((play, i) => {
     const b = button('option-card', `<kbd>${i + 1}</kbd><div><span>${play.name}</span><small>${formationName(play)}</small></div>`, () => chooseAudible(play.id));
     b.setAttribute('aria-label', 'Audible ' + (i + 1) + ': ' + play.name);
     b.setAttribute('aria-pressed', String(play.id === sim.play.id));
@@ -873,19 +892,40 @@ function closeReplay(plain = false) {
 const ROUTE_INKS = ['#1769c2', '#a86400', '#c2247f', '#6b3fc4', '#c8401c'];
 function diagram(play) {
   const flip = sim.config.flip;
-  const formation = formationFor(play);
-  const map = ([x, z]) => [100 + (flip ? -x : x) * 3.9, 100 - z * 2];
+  const formation = formationFor(play), at = id => formation.find(p => p.id === id);
+  // A route tree needs 44 yards of field; a run is all in the first 14, so it
+  // is drawn larger (and the back's path stops there), and a Hail Mary goes
+  // to the end zone. Behind the line everything is spread out to be read.
+  const run = play.type === 'run', most = run ? 14 : Infinity;
+  const deep = Math.max(...RECEIVERS.flatMap(id => (play.routes[id] || []).map(p => p[1])));
+  const scale = run ? 5 : clamp(84 / deep, 1.6, 3), LINE = 90;
+  const map = ([x, z]) => [100 + (flip ? -x : x) * 3.65, LINE - Math.min(z, most) * (z > 0 ? scale : 3)];
   const fmt = n => n.toFixed(1);
-  let svg = '<svg viewBox="8 2 184 116" role="img" aria-label="Route diagram"><path d="M8 100H192" stroke="#111" stroke-width="1.2"/>';
+  const path = (points, color, extra = '') => `<polyline points="${points.map(p => p.map(fmt).join(',')).join(' ')}" stroke="${color}" fill="none" stroke-linejoin="round" stroke-linecap="round"${extra}/>`;
+  // Faint lines every 5 yd (every 10 on a Hail Mary) give the depths.
+  const every = scale < 1.8 && deep > 43 ? 10 : 5;
+  let grid = '';
+  for (let z = every; LINE - z * scale > 4; z += every) grid += `M8 ${fmt(LINE - z * scale)}H192`;
+  let svg = `<svg viewBox="8 2 184 116" role="img" aria-label="Route diagram"><path d="${grid}" stroke="#111" stroke-opacity=".13" stroke-width=".7"/><path d="M8 90H192" stroke="#111" stroke-width="1.2"/>`;
+  const linemen = linemenPaths(play, at), leads = play.screen?.lead || [];
+  for (const points of linemen.map(l => l.map(map))) svg += path(points, '#111', ' class="line-path"') + routeEnd(points, '#111', true, 2.4);
   RECEIVERS.forEach((id, i) => {
-    const spec = formation.find(p => p.id === id);
-    const points = [[spec.x, spec.z], ...play.routes[id]].map(map);
+    const spec = at(id);
+    const route = play.routes[id], stop = route.findIndex(p => p[1] >= most);
+    const points = [[spec.x, spec.z], ...(stop < 0 ? route : route.slice(0, stop + 1))].map(map);
     const color = ROUTE_INKS[i];
-    const blocker = play.type === 'run' && id !== 'R';
-    svg += `<polyline points="${points.map(p => p.map(fmt).join(',')).join(' ')}" stroke="${color}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`;
-    svg += routeEnd(points, color, blocker);
+    const blocker = (run && id !== 'R') || leads.includes(id);
+    svg += path(points, color);
+    // (On a sneak the ball stays with the quarterback.) A man who blocks
+    // before he goes out has a bar in front of him.
+    svg += routeEnd(points, color, blocker || (!!play.keeper && id === 'R'));
+    if (play.delay?.[id] && !run) svg += routeEnd([points[0], [points[0][0], points[0][1] - 8]], color, true);
     svg += `<circle cx="${fmt(points[0][0])}" cy="${fmt(points[0][1])}" r="3.4" fill="${color}"/>`;
   });
+  // The quarterback's own path when he does not simply drop back.
+  const qb = at('QB'), rolls = play.roll || (/boot/i.test(play.id + ' ' + play.name) ? bootSide(play) : 0);
+  const own = play.keeper ? [[qb.x, qb.z], [play.lane, .6], [play.lane, 4]] : rolls ? [[qb.x, qb.z], [rolls * 4, -6.4], [rolls * 11, -5.4]] : null;
+  if (own) { const points = own.map(map); svg += path(points, '#111', play.keeper ? '' : ' stroke-dasharray="3 2.6"') + routeEnd(points, '#111', false); }
   // Offensive line (centre drawn as a square) and the quarterback.
   for (const spec of formation.filter(p => p.role === 'ol')) {
     const [x, y] = map([spec.x, spec.z]);
@@ -893,18 +933,58 @@ function diagram(play) {
       ? `<rect x="${fmt(x - 2.6)}" y="${fmt(y - 2.6)}" width="5.2" height="5.2" fill="#fff" stroke="#111" stroke-width="1.2"/>`
       : `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="2.6" fill="#fff" stroke="#111" stroke-width="1.2"/>`;
   }
-  const qb = formation.find(p => p.id === 'QB');
   const [qx, qy] = map([qb.x, qb.z]);
   return svg + `<circle cx="${fmt(qx)}" cy="${fmt(qy)}" r="3.2" fill="#111"/></svg>`;
 }
 
+// The linemen who do more than block the man in front: a pulling guard's
+// path to the hole, and the men who get out in front of a screen.
+function linemenPaths(play, at) {
+  const out = [], pull = play.pullingGuard && at(play.pullingGuard), s = play.screen;
+  const way = Math.sign(play.lane || 1);
+  if (pull) {
+    const short = Math.abs(play.lane) < 3;
+    out.push([[pull.x, pull.z], [pull.x + way * .8, -2.4], [play.lane - way * (short ? .4 : 1.6), -2.4], [play.lane + way * .3, short ? .5 : 2]]);
+  }
+  // A run: every other lineman's first step. Zone, all of them to the play
+  // side; a gap play, down away from it on the play side of the puller.
+  if (play.type === 'run') {
+    const gap = play.blocking === 'power' || play.blocking === 'counter';
+    for (const id of ['LT', 'LG', 'C', 'RG', 'RT']) {
+      const o = at(id);
+      if (o === pull) continue;
+      // A draw: he sets for the pass. A double team: two men on one, and up.
+      if (play.blocking === 'draw') { out.push([[o.x, o.z], [o.x * 1.12, -1.7]]); continue; }
+      const pair = play.doubles?.find(d => d.includes(id));
+      if (pair) { const mid = (at(pair[0]).x + at(pair[1]).x) / 2; out.push([[o.x, o.z], [mid + (o.x - mid) * .25, 1.5], [mid + (o.x - mid) * .25, 3.4]]); continue; }
+      const down = gap && pull && way * (o.x - pull.x) > 0, lean = play.keeper || play.blocking === 'draw' ? 0 : play.blocking === 'stretch' ? 1.5 : .8;
+      out.push([[o.x, o.z], [o.x + (down ? -1 : 1) * way * lean, 1.7]]);
+    }
+  }
+  if (s) {
+    const side = Math.sign(s.x);
+    [...s.men].map(at).sort((a, b) => side * (b.x - a.x)).forEach((o, i) => {
+      const x = s.x + side * (3 - i * 3.4);
+      // (One clean path each: under the line, then up at his own spot.)
+      out.push([[o.x, o.z], [o.x + side * 1.2, -1.3 - i * 1.1], [x - side * .8, -1.3 - i * 1.1], [x, 2.2 + i * .6]]);
+    });
+  }
+  return out;
+}
+
+// The side a boot rolls to: away from where the back is going.
+function bootSide(play) {
+  const [a, b] = play.routes.R;
+  return -Math.sign((b || a)[0] - a[0]) || 1;
+}
+
 // Pass routes end in an arrowhead; run-play blockers end in a block bar.
-function routeEnd(points, color, blocker) {
+function routeEnd(points, color, blocker, half = 3.5) {
   const [x1, y1] = points.at(-2), [x2, y2] = points.at(-1);
   const length = Math.hypot(x2 - x1, y2 - y1) || 1;
   const ux = (x2 - x1) / length, uy = (y2 - y1) / length, px = -uy, py = ux;
   const f = n => n.toFixed(1);
-  if (blocker) return `<path d="M${f(x2 + px * 3.5)} ${f(y2 + py * 3.5)}L${f(x2 - px * 3.5)} ${f(y2 - py * 3.5)}" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>`;
+  if (blocker) return `<path d="M${f(x2 + px * half)} ${f(y2 + py * half)}L${f(x2 - px * half)} ${f(y2 - py * half)}" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>`;
   const bx = x2 - ux * 5, by = y2 - uy * 5;
   return `<path d="M${f(x2 + ux)} ${f(y2 + uy)}L${f(bx + px * 2.8)} ${f(by + py * 2.8)}L${f(bx - px * 2.8)} ${f(by - py * 2.8)}Z" fill="${color}"/>`;
 }
@@ -940,36 +1020,21 @@ function choosePlay(id) {
   if (inMenu) start();
 }
 
-// The plays the coordinator favours for this down, distance and spot: about
-// SUGGESTED of them, shared out over his play classes by how much of the
-// call each class gets, his likeliest in each (the book's order on a tie).
-// In a comeback he reads the clock too, and the next down while the ball
-// is dead. Returns the play ids, likeliest first.
-const SUGGESTED = 6;
-function suggestedPlays(count = SUGGESTED) {
-  const w = playWeights(game() ? sim.situation(sim.phase === 'dead') : { down: sim.down, toGo: sim.toGo, spot: sim.spot, mode: sim.config.mode });
-  const byClass = {};
-  PLAYS.forEach((p, i) => (byClass[profilePlay(p).cls] ||= []).push(i));
-  const out = [];
-  for (const list of Object.values(byClass)) {
-    const share = list.reduce((a, i) => a + w[i], 0);
-    out.push(...list.sort((a, b) => w[b] - w[a] || a - b).slice(0, Math.round(share * count)));
-  }
-  return out.sort((a, b) => w[b] - w[a] || a - b).map(i => PLAYS[i].id);
-}
-
 // The bands of the sheet, in order: name, colour and the play tags under it.
 const BANDS = [
-  ['Quick game', 'green', ['QUICK GAME', 'SHORT', 'CROSSING', 'MAN BEATER']],
-  ['Zone beaters', 'navy', ['ZONE BEATER', 'TRIANGLE READ', 'FLOOD', 'HIGH-LOW', 'SIDELINE READ', 'INTERMEDIATE']],
+  ['Quick game', 'green', ['QUICK GAME', 'SHORT']],
+  ['Man beaters', 'navy', ['MAN BEATER', 'CROSSING']],
+  ['To the sideline', 'black', ['SIDELINE READ']],
+  ['Screens', 'navy', ['SCREEN']],
+  ['Zone beaters', 'green', ['ZONE BEATER', 'TRIANGLE READ', 'FLOOD', 'HIGH-LOW', 'INTERMEDIATE']],
   ['Play action', 'black', ['PLAY ACTION']],
-  ['Deep shots', 'red', ['DEEP', 'DEEP SHOT', 'DOUBLE MOVE']],
+  ['Deep shots', 'red', ['DEEP', 'DEEP SHOT', 'DOUBLE MOVE', 'LAST PLAY']],
   ['Red zone', 'red', ['RED ZONE']],
   ['Runs', 'black', null],
 ];
 function bandOf(play) {
   if (play.type === 'run') return 'Runs';
-  return (BANDS.find(([, , tags]) => tags?.includes(play.tag)) || BANDS[1])[0];
+  return (BANDS.find(([, , tags]) => tags?.includes(play.tag)) || BANDS.find(b => b[0] === 'Zone beaters'))[0];
 }
 
 // One play: the card calls it, the arrow beside it opens its read. A play has
@@ -977,7 +1042,7 @@ function bandOf(play) {
 function playRow(play, open) {
   const row = document.createElement('div');
   row.className = 'play-row' + (open ? ' open' : '');
-  const card = button('play-card' + (play.id === sim.play.id ? ' selected' : ''), `<i class="play-number">${PLAYS.indexOf(play) + 1}</i><span class="play-title"><b>${play.name}</b><small>${formationName(play)}</small></span>${diagram(play)}`, () => choosePlay(play.id));
+  const card = button('play-card' + (play === calledPlay() ? ' selected' : ''), `<i class="play-number">${PLAYS.indexOf(play) + 1}</i><span class="play-title"><b>${play.name}</b><small>${formationName(play)}</small></span>${diagram(play)}`, () => choosePlay(play.id));
   const read = document.createElement('span');
   read.className = 'play-read';
   read.append(...readNodes(play));
@@ -1010,9 +1075,10 @@ function renderPlaybook() {
   const plays = PLAYS.filter(matchesFilter), left = new Set(plays), nodes = [];
   const take = list => { list.forEach(p => left.delete(p)); return list; };
   if (plays.length === PLAYS.length) {
-    nodes.push(...playBand(sim.config.offense === 'random' && !game() ? 'Coordinator’s call' : 'Your call', 'navy', take([sim.play]), '', true));
-    const liked = take(suggestedPlays().map(id => PLAYS.find(p => p.id === id)).filter(p => left.has(p)));
-    if (liked.length) nodes.push(...playBand('Coordinator likes', 'green', liked, 'For this down'));
+    nodes.push(...playBand(game() ? (sim.phase === 'dead' ? 'Next play' : 'The call') : sim.config.offense === 'random' ? 'Coordinator’s call' : 'Your call', 'navy', take([calledPlay()]), '', true));
+    const sheet = sim.callSheet();
+    const liked = take(sheet.plays.map(id => PLAYS.find(p => p.id === id)).filter(p => left.has(p)));
+    if (liked.length) nodes.push(...playBand('Coordinator likes', 'green', liked, sheet.plan.label));
   }
   for (const [name, colour] of BANDS) {
     const own = [...left].filter(p => bandOf(p) === name);
@@ -1495,7 +1561,7 @@ function dialogKey(e) {
     else if (digit > 0) { e.preventDefault(); applyHotRoute(HOT_ROUTES[digit - 1].id); }
   } else if (activeDialog.id === 'audibles') {
     if (/^Digit[1-8]$/.test(e.code)) {
-      const play = PLAYS[audiblePage * AUDIBLES_PER_PAGE + Number(e.code.slice(-1)) - 1];
+      const play = audibles[audiblePage * AUDIBLES_PER_PAGE + Number(e.code.slice(-1)) - 1];
       if (play) { e.preventDefault(); chooseAudible(play.id); }
     } else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
       e.preventDefault(); changeAudiblePage(e.code === 'BracketLeft' ? -1 : 1);

@@ -1,7 +1,7 @@
 // Blocking: pass protection and the pass rush (the pocket), run blocking,
 // and how blocked defenders fight through.
 import { RECEIVERS } from '../plays.js';
-import { STEP, clamp, dist, scaled, seekWant, trackWant, speedCap, STUMBLE_SPEED, GET_OFF } from './common.js';
+import { STEP, ZERO, clamp, dist, scaled, seekWant, trackWant, speedCap, STUMBLE_SPEED, GET_OFF } from './common.js';
 
 const SHED_RANGE = 1.6, SHED_TIME = 0.3;  // a blocked man reads the ball carrier
 
@@ -204,6 +204,8 @@ const PEEL = { mark: 4, lead: 1.5 };
 // than `most` rushers brings its own picture: the line does not twist on it.
 const STUNT = { depth: 1.2, slant: 2.5, behind: 0.7, near: 0.8, loop: 1.1, pickup: 0.75, reach: 0.5, most: 5 };
 
+const SCREEN = { line: 0.4, ahead: 2.5, apart: 2.6, effort: 0.9 };
+
 export const protection = {
   // While the quarterback holds a called pass, the line protects the pocket
   // (see protect). On a designed run every block is a matchup with its own
@@ -219,13 +221,20 @@ export const protection = {
     // The receivers off the ball take the most dangerous man they can cut
     // off (sim/support.js): with a pass in the air to somebody else, after a
     // catch and on a scramble past the line.
-    if (this.inPocket()) { this.protect(dt); if (this.phase === 'air') this.planReceiverSupport(); return; }
+    if (this.inPocket()) {
+      this.protect(dt);
+      if (this.phase === 'air' || this.play.screen) this.planReceiverSupport();
+      this.releaseScreen();
+      return;
+    }
     if (run) { this.runBlocking(dt); return; }
     for (const p of this.players) p.lock = null;
     this.readTheBall();
     const assigned = this.assignBlocks();
     this.planReceiverSupport();
     for (const o of this.line) {
+      // The linemen in front of a screen block downfield like receivers.
+      if (o.screening) { if (!this.blockDownfield(o)) o.want = ZERO; continue; }
       const d = assigned.get(o.id);
       if (!d) continue;
       if (dist(o, d) < 1.55 && this.time < d.shed + (run ? 0.9 : 0) && d.action !== 'stumble') this.engage(o, d);
@@ -243,6 +252,26 @@ export const protection = {
       o.want = seekWant(o, target, speedCap(o, run ? 0.85 : 0.5));
       o.sprinting = false;
     }
+  },
+
+  // The linemen in front of a screen (play.screen `men`): `at` s after the
+  // snap they let their rushers go and run flat along the line, no farther
+  // than `line` yd short of it (nobody goes downfield before the throw), to
+  // fan out `apart` yd from each other, `ahead` yd outside the man the ball
+  // is for. Once it is in the air to him they go to the men they will block
+  // (sim/support.js).
+  releaseScreen() {
+    const s = this.play.screen;
+    if (!s || this.time < s.at || (this.phase === 'air' && this.pass.receiver !== s.to)) return;
+    const way = this.playSide(), side = Math.sign(s.x) * way;
+    const men = s.men.map(id => this.byId[id]).sort((a, b) => side * (b.x - a.x));
+    men.forEach((o, i) => {
+      if (!o.screening) { o.screening = true; if (o.lock) this.unlock(o, this.byId[o.lock]); o.assignment = null; }
+      o.sprinting = true;
+      if (this.phase === 'air' && o.support && this.blockDownfield(o)) return;
+      const spot = { x: s.x * way + side * (SCREEN.ahead - i * SCREEN.apart), z: this.spot - SCREEN.line };
+      o.want = seekWant(o, spot, speedCap(o, SCREEN.effort));
+    });
   },
 
   // A called pass while the quarterback still holds the ball behind the line
@@ -532,11 +561,12 @@ export const protection = {
     const catching = this.phase === 'air' && this.pass.receiver === 'R';
     if (catching && rb.lock) this.unlock(rb, this.byId[rb.lock]);
     // A back with a hot route runs it; one lined up in the backfield checks.
-    const back = !this.hotRoutes.R && rb.start.z < this.spot - 3 && this.carrier !== 'R' && !catching && !rb.released;
-    const blockers = this.line.filter(o => !o.lock && this.time >= o.beatenUntil);
+    const back = !this.hotRoutes.R && this.play.screen?.to !== 'R' && rb.start.z < this.spot - 3 && this.carrier !== 'R' && !catching && !rb.released;
+    const line = this.line.filter(o => !o.screening);
+    const blockers = line.filter(o => !o.lock && this.time >= o.beatenUntil);
     if (back && !rb.lock && this.time >= rb.beatenUntil) blockers.push(rb);
     const threats = scramble ? rushers : this.defense.filter(d => this.threat(d, st));
-    for (const o of this.line) if (!blockers.includes(o)) o.assignment = o.lock;
+    for (const o of line) if (!blockers.includes(o)) o.assignment = o.lock;
     if (!blockers.includes(rb)) rb.assignment = rb.lock;
     // Committed linemen keep their men (a recovered blocker gets back the
     // man who beat him); the rest, and the back, are matched to the threats
@@ -565,7 +595,7 @@ export const protection = {
     // check he releases into his route for good. Once he has blocked he stays
     // in, beaten or not: `pickup` is his man, or 'QB' while he has none.
     if (back && !rb.blocked && !rb.lock && !rb.assignment && this.time >= POCKET.pickup) rb.released = true;
-    for (const o of this.line) this.passSet(o, rushers);
+    for (const o of line) this.passSet(o, rushers);
     if (back && (rb.lock || rb.assignment || rb.blocked)) { this.passSet(rb, rushers); rb.pickup = rb.lock || rb.assignment || 'QB'; }
   },
 
@@ -1050,7 +1080,7 @@ export const protection = {
   // to his neighbour. A lineman keeps his man unless another is much closer.
   assignBlocks() {
     const pairs = [];
-    for (const o of this.line) for (const d of this.defense) {
+    for (const o of this.line) if (!o.screening) for (const d of this.defense) {
       pairs.push({ o, d, cost: dist(o, d) - (o.assignment === d.id ? 1.5 : 0) });
     }
     pairs.sort((a, b) => a.cost - b.cost || a.o.number - b.o.number || a.d.number - b.d.number);

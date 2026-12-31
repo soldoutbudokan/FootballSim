@@ -7,6 +7,7 @@
 // on an unflipped play, z yards past the line. createPlayer mirrors x for a
 // flipped play and coverage.js multiplies landmarks by the same sign, so a
 // flipped play draws the mirror image of the same call.
+import { DRAW_READ } from './run.js';
 import { RECEIVERS, COVERAGES, formationFor } from '../plays.js';
 import { GET_OFF } from './common.js';
 
@@ -240,6 +241,10 @@ const FIELD = {
 // The two-minute defense, outside the red zone: the offense has to throw
 // and the clock is on the defense's side, so the deep shells and the
 // rush-four pressures rise and man without help and the all-out blitz fall.
+// The last play or two from far out (LAST, on top of it): everybody deep,
+// nobody sent.
+const LAST = { cover3: 1.6, cover1: 0.4, cover2: 1.6, tampa2: 1.6, cover4: 2.5, cover6: 1.4, man: 0.8, blitz: 0.05, firezone: 0.1, creeper: 0.2 };
+const LAST_AT = { clock: 8, togoal: 25 };
 const LATE = { cover3: 0.9, cover1: 0.7, cover2: 1.3, tampa2: 1.4, cover4: 1.4, cover6: 1.3, man: 1.3, blitz: 0.6, firezone: 0.8, creeper: 1.1 };
 // Formation fits: quarters against two by two, Cover 6 and a sky rotation
 // against trips, match and banjo calls against a bunch, pressure or six in
@@ -252,6 +257,14 @@ const FITS = {
   pistol: { cover3: 1.2, cover1: 1.2, cover2: 0.85 },
   tight: { cover3: 1.3, cover1: 1.3, blitz: 1.2, cover2: 0.8, tampa2: 0.7, cover4: 1.1, cover6: 0.8 },
   singleback: { cover3: 1.3, cover1: 1.2, cover4: 1.1, blitz: 1.1, tampa2: 0.8 },
+  reduced: { cover4: 1.1, cover3: 1.1, cover1: 1.1 },
+  stack: { cover4: 1.3, cover2: 1.2, cover1: 0.85 },
+  wide: { cover6: 1.6, cover3: 1.2, cover4: 0.8, cover2: 0.9 },
+  emptytrey: { blitz: 1.4, firezone: 1.5, cover1: 1.3, creeper: 1.4, cover3: 0.9, tampa2: 0.8 },
+  split: { cover3: 1.2, cover1: 1.1, blitz: 0.9, creeper: 0.9 },
+  iform: { cover3: 1.4, cover1: 1.2, cover4: 1.1, cover2: 0.8, tampa2: 0.7, cover6: 0.8 },
+  close: { cover3: 1.3, cover1: 1.2, cover4: 1.2, cover2: 0.8, tampa2: 0.7, cover6: 0.8 },
+  wing: { cover3: 1.2, cover1: 1.2, cover6: 1.2, cover2: 0.8, tampa2: 0.8 },
 };
 // No family below FLOOR (shared over the menu: 4 % each of All-pro's ten)
 // or above CAP of the calls in any one situation, so nothing becomes
@@ -933,9 +946,10 @@ function familyWeights(skill, sim, tend, pkg = 'base') {
     : null;
   const field = togoal <= 5 ? FIELD.goal : togoal <= 20 ? FIELD.red : sim.spot <= 20 ? FIELD.backed : null;
   const fit = FITS[sim.play.formationId] || {}, late = sim.game?.stage === 'drive' && togoal > RED_ZONE ? LATE : null;
+  const last = late && sim.game.clock <= LAST_AT.clock && togoal > LAST_AT.togoal ? LAST : null;
   const w = {};
   for (const f of menu) {
-    let v = BASE[f] * ((downs?.[f] ?? 1) * (field?.[f] ?? 1) * (fit[f] ?? 1) * (late?.[f] ?? 1)) ** skill.situ;
+    let v = BASE[f] * ((downs?.[f] ?? 1) * (field?.[f] ?? 1) * (fit[f] ?? 1) * (late?.[f] ?? 1) * (last?.[f] ?? 1)) ** skill.situ;
     // The scouting report: the box against a running offense, two deep
     // safeties against deep completions, press and man against a quick
     // game, pressure against a quarterback who holds the ball, fewer
@@ -1104,6 +1118,7 @@ export const defense = {
     d.rotate ||= { at: 0 };
     const lag = { dl: d.latency + 0.1, lb: skill.runRead, s: skill.runRead + 0.15, cb: skill.runRead + 0.3 }[d.role];
     d.readRun = d.role === 'dl' ? lag : lag - 0.12 * tend.runBias;
+    if (this.play.blocking === 'draw') d.readRun += DRAW_READ[d.role];
     this.runDiscipline(d);
     this.pursuitDiscipline(d);
     const fake = skill.bite * (1 + 0.6 * tend.runBias);

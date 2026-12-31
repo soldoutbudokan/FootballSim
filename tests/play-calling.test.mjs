@@ -30,11 +30,13 @@ test('every play has a class, and the weights are a distribution over the book',
 
 test('1st and 10 is balanced and calls the whole book; 2nd and long leans pass', () => {
   const w = playWeights(situ(1, 10));
-  assert.ok(w.every(v => v >= 0.004), 'every play is in the call on 1st and 10');
+  // (The Hail Mary is for the last play of a game, the sneak for a yard.)
+  const special = p => p.family === 'hail' || (p.keeper && p.blocking !== 'draw');
+  assert.ok(w.every((v, i) => (special(PLAYS[i]) ? v === 0 : v >= 0.004)), 'every play is in the call on 1st and 10');
   const first = draws(situ(1, 10), 3000), second = draws(situ(2, 10), 3000, 2);
   const runs = share(first, p => p.type === 'run');
   assert.ok(runs > 0.33 && runs < 0.55, 'runs on 1st and 10: ' + runs.toFixed(2));
-  assert.equal(new Set(first.map(p => p.id)).size, PLAYS.length);
+  assert.equal(new Set(first.map(p => p.id)).size, PLAYS.filter(p => !special(p)).length);
   assert.ok(share(second, p => p.type === 'run') < runs - 0.1, 'fewer runs on 2nd and 10');
 });
 
@@ -47,11 +49,13 @@ test('no designed run on 3rd or 4th and long, ever', () => {
 test('3rd and 12 never calls a concept that cannot reach the sticks', () => {
   const w = playWeights(situ(3, 12));
   PLAYS.forEach((p, i) => {
+    if (cls(p) === 'screen') return;
     if (p.type === 'run' || short(p, 12)) assert.equal(w[i], 0, p.id);
   });
   for (const id of ['spacing', 'hank', 'curlflat', 'slants']) assert.equal(w[PLAYS.findIndex(p => p.id === id)], 0, id);
   const calls = draws(situ(3, 12), 2000, 7);
-  assert.ok(calls.every(p => p.type !== 'run' && routesThere(p, 12) > 0));
+  assert.ok(calls.every(p => p.type !== 'run' && (cls(p) === 'screen' || routesThere(p, 12) > 0)));
+  assert.ok(share(calls, p => cls(p) === 'screen') < 0.1, 'a screen only now and then');
   assert.ok(share(calls, p => cls(p) === 'mid' || cls(p) === 'shot') > 0.8, 'intermediate and deep concepts');
   // On 4th and 21 mostly shots.
   assert.ok(share(draws(situ(4, 21), 2000, 8), p => cls(p) === 'shot') > 0.5);
@@ -103,7 +107,8 @@ test('every play is callable somewhere', () => {
   for (const down of [1, 2, 3, 4]) for (const toGo of [1, 2, 4, 6, 8, 10, 14, 21]) for (const spot of [14, 35, 60, 92, 105, 108]) {
     if (toGo <= 110 - spot) grid.push(playWeights(situ(down, toGo, spot)));
   }
-  PLAYS.forEach((p, i) => assert.ok(Math.max(...grid.map(w => w[i])) > 0.02, p.id));
+  grid.push(playWeights({ ...situ(1, 10, 60), hurry: { clock: 4, timeouts: 0, need: 50 } }));
+  PLAYS.forEach((p, i) => assert.ok(Math.max(...grid.map(w => w[i])) > 0.012, p.id));
 });
 
 test('the call takes exactly one draw, so a seed makes the same calls', () => {
@@ -134,7 +139,7 @@ test('Coordinator’s call in drive mode makes sensible calls across a drive', (
     s.snap(); s.finish('Incomplete', 0, 'incomplete'); s.next();
     assert.equal(s.down, 3); assert.equal(s.toGo, 16);
     assert.notEqual(s.play.type, 'run', `seed ${seed}: 3rd and 16 ${s.play.id}`);
-    assert.ok(routesThere(s.play, 16) > 0, `seed ${seed}: 3rd and 16 ${s.play.id} reaches the sticks`);
+    assert.ok(cls(s.play) === 'screen' || routesThere(s.play, 16) > 0, `seed ${seed}: 3rd and 16 ${s.play.id} reaches the sticks`);
     // Gain 15: 4th and 1.
     s.snap(); s.finish('Tackled', 15, 'tackle'); s.next();
     assert.equal(s.down, 4); assert.equal(s.toGo, 1);

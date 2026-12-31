@@ -290,8 +290,9 @@ try {
   await page.keyboard.press('z');
   await page.getByRole('button', { name: 'Next audible page', exact: true }).click();
   assert.match(await page.locator('#audible-page').innerText(), /Page 2/);
+  const audible = await page.locator('#audible-grid button').first().getAttribute('aria-label');
   await page.keyboard.press('1');
-  assert.equal(await sim('play.id'), PLAYS[8].id);
+  assert.equal('Audible 1: ' + await sim('play.name'), audible);
   assert.equal(await page.locator('#down-distance').innerText(), '2nd & 10');
 
   await page.locator('#playbook-open').click();
