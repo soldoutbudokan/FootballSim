@@ -270,7 +270,7 @@ export const BODY_TYPES = {
 
 function dimensionsFor(spec) {
   // (A spec may bring its own build: the sideline staff do.)
-  const base = spec.build || BODY_TYPES[spec.role] || BODY_TYPES.wr;
+  const base = spec.build || BODY_TYPES[spec.frame] || BODY_TYPES[spec.role] || BODY_TYPES.wr;
   const vary = (salt, spread) => 1 + (hashString(spec.id + salt) - 0.5) * 2 * spread;
   const type = { ...base, torso: base.torso * vary('torso', 0.03), limb: base.limb * vary('limb', 0.03) };
   const k = (type.height + (hashString(spec.id) - 0.5) * 0.06) / 2.06;

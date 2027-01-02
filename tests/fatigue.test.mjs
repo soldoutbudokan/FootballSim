@@ -37,8 +37,11 @@ test('a huddle gives back more than a no-huddle lineup', () => {
   const hurry = comeback(), huddle = comeback();
   tired(hurry); hurry.next(); lineUp(hurry);
   assert.ok(all(hurry, after(0.3, hurry.game.sinceWhistle)), 'the seconds that really passed');
-  tired(huddle); huddle.huddle();
-  assert.ok(all(huddle, after(0.3, CLOCK.huddle)));
+  tired(huddle);
+  const men = new Set(huddle.players.map(p => p.man ?? p.id));
+  huddle.huddle();
+  // Whoever comes on out of the huddle is fresh.
+  for (const p of huddle.players) assert.ok(Math.abs(p.stamina - (men.has(p.man ?? p.id) ? after(0.3, CLOCK.huddle) : 1)) < 0.01, `${p.man ?? p.id} ${p.stamina}`);
   assert.ok(huddle.byId.X.stamina > hurry.byId.X.stamina + 0.1);
   // At the line with the clock running they go on resting, and a new call keeps it.
   const was = hurry.byId.X.stamina;

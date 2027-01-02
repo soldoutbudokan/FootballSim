@@ -21,7 +21,7 @@
 //                   whistle until the offense goes to the line
 //   over            the result once it is decided: { result: 'win' | 'tie'
 //                   | 'loss', reason, ... }
-import { PLAYS, FORMATIONS } from '../plays.js';
+import { PLAYS, FORMATIONS, unitFor } from '../plays.js';
 import { clamp, dist, wrapAngle, ZERO, scaled, seekWant, speedCap } from './common.js';
 import { callPlay } from './offense.js';
 import { callSheet } from './callsheet.js';
@@ -250,6 +250,8 @@ export const comeback = {
     this.spikeCall = false;
     if (this.phase === 'dead') { g.nextCall = play.id; return true; }
     this.play = play; g.called = true; this.hotRoutes = {}; this.audibled = false;
+    // With the clock stopped there is time to send his men on.
+    if (!g.running) this.unit = unitFor(play);
     this.reset();
     return true;
   },
@@ -265,6 +267,11 @@ export const comeback = {
     if (reason === 'timeout' || reason === 'warning') this.refresh();
     // Nobody hurries with the clock stopped: the lineup is over.
     if (this.lining) this.endLineup();
+    // And there is time to send the formation's own men on.
+    if (this.phase === 'presnap' && !this.kick) {
+      const unit = unitFor(this.play);
+      if (Object.keys(unit).some(id => unit[id] !== this.unit[id])) { this.unit = unit; this.reset(); }
+    }
   },
 
   // Every step: the clock, the lineup, and the snaps nobody presses a key
@@ -403,8 +410,8 @@ export const comeback = {
   },
 
   // No huddle: everybody goes to the line from where the play left him
-  // (HURRY), the clock running, and the defense plays the next down with
-  // the men it has on the field.
+  // (HURRY), the clock running, and both sides play the next down with the
+  // men they have on the field.
   hurry() {
     const g = this.game;
     if (!g || g.over || g.stage !== 'drive' || this.phase !== 'dead' || !g.running) return false;

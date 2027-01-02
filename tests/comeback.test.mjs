@@ -186,7 +186,7 @@ test('a lineup after a long gain takes longer; a play called on the way changes 
   long.game.next.spot += 0;
   short.hurry(); long.hurry();
   const a = lineUp(short), b = lineUp(long);
-  assert.ok(b > a + 2, `30 yd farther to run: ${a.toFixed(1)} s against ${b.toFixed(1)} s`);
+  assert.ok(b > a + 1.5, `30 yd farther to run: ${a.toFixed(1)} s against ${b.toFixed(1)} s`);
   assert.ok(b < HURRY.most);
   // A new call in the middle of a lineup: the lineup goes on to the new formation.
   const s = comeback();

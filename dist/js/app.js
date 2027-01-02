@@ -1,5 +1,5 @@
 import { Simulation, STEP, GOAL } from './sim.js';
-import { PLAYS, formationFor, RECEIVERS, ROUTE_COLORS, COVERAGES, HOT_ROUTES, PASS_KEYS, passSlot, passKey, readParts, readText } from './plays.js';
+import { PLAYS, formationFor, personnelOf, RECEIVERS, ROUTE_COLORS, COVERAGES, HOT_ROUTES, PASS_KEYS, passSlot, passKey, readParts, readText } from './plays.js';
 import { playTraits } from './sim/callsheet.js';
 import { FieldScene } from './scene.js';
 import { PACKAGES, fullSquad } from './sim/defense.js';
@@ -393,6 +393,7 @@ function syncPlay() {
   $('random-play').setAttribute('aria-pressed', String(sim.config.offense === 'random' && !game()));
   $('play-name').textContent = sim.kick ? (sim.kick.kind === 'xp' ? 'Extra point' : 'Field goal') : sim.play.name;
   const flags = [sim.kick ? sim.kick.distance + ' yards' : formationName(sim.play)];
+  if (!sim.kick) flags.push(personnelOf(sim.offense) + ' personnel');
   if (sim.config.offense === 'random' && !game()) flags.push('Coordinator');
   if (sim.audibled) flags.push('Audible');
   if (Object.keys(sim.hotRoutes).length) flags.push('Hot route');
@@ -1179,7 +1180,7 @@ function renderHUD() {
   setHidden('minimap', !prefs.fieldStrip || !!replay);
 
   const p = sim.byId[sim.carrier || sim.selected];
-  setText('player-role', p.role.toUpperCase() + ' ' + p.number);
+  setText('player-role', (p.man === 'FB' ? 'FB' : p.role.toUpperCase()) + ' ' + p.number);
   staminaBar($('stamina-fill'), p.stamina);
   // What each receiver has left, on his pass button.
   RECEIVERS.forEach((id, i) => staminaBar(targetButtons[i].lastElementChild, sim.byId[id].stamina));
