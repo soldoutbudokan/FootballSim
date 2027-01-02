@@ -141,11 +141,11 @@ function canvas(w, h) {
 // (face.js), side by side. The last is shared by everybody on a side: plain
 // white for the parts that take their colour from vertex colours, the club's
 // first colour for those that wear it, the pant leg and hips with their side
-// stripes, and the sock; the defense's is two before it. Eight rows (a 2048 px square) hold
-// the offense and every defender who can come on in another personnel
-// package, with room to spare.
+// stripes, and the sock; the defense's is two before it. Ten rows (2048 x 2560 px) hold both
+// sides and everybody who can come on in another personnel package, with
+// room to spare.
 
-export const ATLAS = { cols: 4, rows: 8, cellW: 512, cellH: 256, pad: 4 };
+export const ATLAS = { cols: 4, rows: 10, cellW: 512, cellH: 256, pad: 4 };
 // Cells are painted at a scale times that size: 2 (a 4096 px atlas) keeps
 // the numerals, nameplates and seams crisp in close-ups on High and Ultra;
 // the lower tiers, which have no close-ups, paint 1 (2048 px, a quarter of

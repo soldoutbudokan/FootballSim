@@ -36,7 +36,7 @@ function stanceKind(spec, p, ctx) {
     case 'dl': return spec.id.startsWith('DT') ? 'fourPoint' : 'threePoint';
     case 'te': return Math.abs(p.x) < 8 && depth < 2 ? 'threePoint' : 'receiver';
     case 'qb': return 'gun';
-    case 'rb': return 'back';
+    case 'rb': return Math.abs(p.x) > 4.5 && depth < 2 ? 'receiver' : 'back';   // split out
     case 'wr': return 'receiver';
     case 'lb': return depth < 2.2 ? 'threePointRush' : 'backer';
     case 'cb': return depth < 3.5 ? 'press' : 'corner';

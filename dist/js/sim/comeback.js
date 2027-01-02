@@ -21,7 +21,7 @@
 //                   whistle until the offense goes to the line
 //   over            the result once it is decided: { result: 'win' | 'tie'
 //                   | 'loss', reason, ... }
-import { PLAYS, FORMATIONS } from '../plays.js';
+import { PLAYS, FORMATIONS, unitFor } from '../plays.js';
 import { clamp, dist, wrapAngle, ZERO, scaled, seekWant, speedCap } from './common.js';
 import { callPlay } from './offense.js';
 import { callSheet } from './callsheet.js';
@@ -44,7 +44,8 @@ export const CLOCK = { warning: 120, play: 40, huddle: 25, unit: 15, unitCall: 8
 // The hurry-up lineup. Nobody in the tackle moves until he is back on his
 // feet (`up`: seconds after the hit for the runner, the tackler and a second
 // man in). Everybody else heads for his spot at once: linemen at `effort.ol`
-// of top speed, the other offensive players at `effort.offense`, defenders at
+// of top speed (the hardest push: 5.5 yd/s, so they keep up with the faster
+// men), the other offensive players at `effort.offense`, defenders at
 // `effort.defense`. A man within `turn` yd of his spot squares up to the
 // line as he arrives, and is set within `near` yd of it at under `slow`
 // yd/s. The ball is ready `spot` s after the whistle at the earliest (the
@@ -53,7 +54,7 @@ export const CLOCK = { warning: 120, play: 40, huddle: 25, unit: 15, unitCall: 8
 // A substitute comes on from the sideline `sideline` yd from the middle.
 export const HURRY = {
   up: { carrier: 3.6, tackler: 2.7, helper: 2.0 },
-  effort: { ol: 0.55, offense: 0.66, defense: 0.72 },
+  effort: { ol: 0.8, offense: 0.66, defense: 0.72 },
   turn: 2, near: 0.15, slow: 0.6, spot: 7, set: 1, most: 20, sideline: 26, rate: 9,
 };
 
@@ -181,6 +182,7 @@ export const comeback = {
       stage: 'drive', next: null, over: null, sinceWhistle: 0, plays: 0, yards: 0,
       called: false, nextCall: null, noSub: false, before: null,
     };
+    this.refresh();
     this.lining = null; this.kick = null; this.spike = null; this.spikeCall = false; this.notices = [];
     this.called = []; this.shown = []; this.sheet = null;
     this.reset(true);
@@ -248,6 +250,8 @@ export const comeback = {
     this.spikeCall = false;
     if (this.phase === 'dead') { g.nextCall = play.id; return true; }
     this.play = play; g.called = true; this.hotRoutes = {}; this.audibled = false;
+    // With the clock stopped there is time to send his men on.
+    if (!g.running) this.unit = unitFor(play);
     this.reset();
     return true;
   },
@@ -259,8 +263,15 @@ export const comeback = {
   stopClock(reason) {
     const g = this.game;
     g.running = false; g.stopped = reason; g.playClock = null;
+    // The two stoppages long enough for everybody to get his wind back.
+    if (reason === 'timeout' || reason === 'warning') this.refresh();
     // Nobody hurries with the clock stopped: the lineup is over.
     if (this.lining) this.endLineup();
+    // And there is time to send the formation's own men on.
+    if (this.phase === 'presnap' && !this.kick) {
+      const unit = unitFor(this.play);
+      if (Object.keys(unit).some(id => unit[id] !== this.unit[id])) { this.unit = unit; this.reset(); }
+    }
   },
 
   // Every step: the clock, the lineup, and the snaps nobody presses a key
@@ -290,6 +301,7 @@ export const comeback = {
       this.twoMinuteWarning();
       return true;
     }
+    this.rest(s);
     g.clock = Math.max(0, g.clock - s); g.sinceWhistle += s; g.playClock = (g.playClock ?? CLOCK.play) - s;
     if (g.clock <= 0) { this.endGame('loss', 'Time expired'); return false; }
     if (g.playClock <= 0) this.delayOfGame();
@@ -390,13 +402,16 @@ export const comeback = {
   advance(carry = null) {
     const g = this.game;
     if (g.next) { this.spot = g.next.spot; this.ballX = this.nextX; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
+    // With the clock stopped there is time to huddle.
+    if (!g.running) this.huddleRest(g.sinceWhistle);
+    this.keepCondition();
     this.reset(true, carry);
     return true;
   },
 
   // No huddle: everybody goes to the line from where the play left him
-  // (HURRY), the clock running, and the defense plays the next down with
-  // the men it has on the field.
+  // (HURRY), the clock running, and both sides play the next down with the
+  // men they have on the field.
   hurry() {
     const g = this.game;
     if (!g || g.over || g.stage !== 'drive' || this.phase !== 'dead' || !g.running) return false;
@@ -461,6 +476,7 @@ export const comeback = {
     if (!g || g.stage !== 'pat') return false;
     g.stage = 'try'; g.called = false; g.nextCall = null;
     this.spot = GOAL - 2; this.ballX = 0; this.down = 1; this.toGo = 2;
+    this.huddleRest(); this.keepCondition();
     this.reset(true);
     return true;
   },

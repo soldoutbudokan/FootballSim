@@ -91,6 +91,27 @@ test('the clock runs through a play and on after a tackle in bounds, in real tim
   assert.equal(sack.game.running, true); assert.deepEqual(sack.game.next, { spot: 43, down: 2, toGo: 17 });
 });
 
+test('a tackle just short of the goal line is the next down, never a new first and goal', () => {
+  for (const [spot, yards, gain] of [[105, 4.7, 4], [109, 0.9, 0], [102, 7.5, 7]]) {
+    const toGo = 110 - spot, s = comeback({ spot, down: 2, toGo });
+    tackle(s, yards);
+    assert.equal(s.result.firstDown, false); assert.equal(s.result.yards, gain);
+    assert.deepEqual(s.game.next, { spot: 109, down: 3, toGo: 1 });
+    const d = new Simulation(3, { mode: 'drive' });
+    d.spot = spot; d.down = 2; d.toGo = toGo; d.reset(true);
+    d.snap(); d.finish('Tackled', yards, 'tackle'); d.next();
+    assert.deepEqual([d.spot, d.down, d.toGo], [109, 3, 1]);
+  }
+  // On fourth down it is the other side's ball.
+  const last = comeback({ spot: 105, down: 4, toGo: 5 });
+  tackle(last, 4.7);
+  assert.equal(last.game.over.reason, 'Turned over on downs');
+  // With the line to gain short of the goal line, the 1 is still a first down.
+  const first = comeback({ spot: 101, down: 2, toGo: 5 });
+  tackle(first, 8.8);
+  assert.deepEqual(first.game.next, { spot: 109, down: 1, toGo: 1 });
+});
+
 test('an incompletion, a throw-away and a runner out of bounds stop the clock until the snap', () => {
   for (const [label, kind] of [['Incomplete', 'incomplete'], ['Out of bounds', 'out']]) {
     const s = comeback();
@@ -140,7 +161,7 @@ test('no huddle: everybody runs to the line from where the play left him, and no
   const carrier = s.byId[snapshot.tackle.carrier];
   assert.ok(near(s.fieldX(carrier.x), before.get(carrier.id).x, 1e-9), 'the runner is still getting up');
   assert.ok(s.players.filter(p => Math.hypot(p.vx, p.vz) > 1).length > 8, 'the rest are on their way');
-  for (const p of s.players) assert.ok(Math.hypot(p.vx, p.vz) <= p.top * 0.75, p.id + ' hustles, nobody sprints');
+  for (const p of s.players) assert.ok(Math.hypot(p.vx, p.vz) <= p.top * 0.85, p.id + ' hustles, nobody sprints flat out');
   const took = 1 + lineUp(s);
   assert.equal(s.ready, true);
   for (const p of s.players) {
@@ -165,7 +186,7 @@ test('a lineup after a long gain takes longer; a play called on the way changes 
   long.game.next.spot += 0;
   short.hurry(); long.hurry();
   const a = lineUp(short), b = lineUp(long);
-  assert.ok(b > a + 2, `30 yd farther to run: ${a.toFixed(1)} s against ${b.toFixed(1)} s`);
+  assert.ok(b > a + 1.5, `30 yd farther to run: ${a.toFixed(1)} s against ${b.toFixed(1)} s`);
   assert.ok(b < HURRY.most);
   // A new call in the middle of a lineup: the lineup goes on to the new formation.
   const s = comeback();
@@ -179,6 +200,21 @@ test('a lineup after a long gain takes longer; a play called on the way changes 
   lineUp(s);
   assert.equal(s.byId.Y.x, s.byId.Y.start.x);
   assert.equal(s.ready, true);
+});
+
+test('the linemen do not hold up the lineup after a long gain', () => {
+  for (const back of [10, 20, 30]) {
+    const s = comeback();
+    tackle(s, 5);
+    for (const p of s.players) p.z -= back;
+    s.hurry();
+    let line = 0, others = 0;
+    for (let t = STEP; s.lining && t < HURRY.most; t += STEP) {
+      s.step(STEP);
+      for (const p of s.offense) if (!p.set) { if (p.role === 'ol') line = t; else others = t; }
+    }
+    assert.ok(line > 1 && line <= others, `${back} yd to run: linemen set after ${line.toFixed(1)} s, the others after ${others.toFixed(1)} s`);
+  }
 });
 
 test('the defense cannot substitute against a no-huddle offense', () => {

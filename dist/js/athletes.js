@@ -14,9 +14,11 @@ import { OFFICIALS, Crew, signalPose, waitPose } from './athletes/officials.js';
 
 // Everything that moves: the athletes, the ball, the control indicator and
 // the contact shadows. Scene units are yards; simulation +z maps to scene -z.
-// The layer builds the whole squad once (the offense and every defender who
-// can come on: defense.js fullSquad) and draws only the players in this
-// frame's state, so a change of defensive personnel needs no new rigs.
+// The layer builds the whole squad once (everybody on either side who can
+// come on: defense.js fullSquad) and draws only the players in this frame's
+// state, so a change of personnel needs no new rigs. On offense a state's id
+// is a position and its `man` is who plays it (plays.js BENCH): seat() points
+// the position at his rig.
 //
 // Interface (plan section 3.5):
 //   new Athletes(scene, players, {camera})  players = the squad (id, team, role, number, speed)
@@ -89,6 +91,7 @@ export class Athletes {
     this.squad.finish();
     for (const g of [...Object.values(geometry), ...Object.values(low)]) g.dispose();
     this.index = new Map(players.map((spec, i) => [spec.id, i]));
+    this.seats = new Map(players.map((spec, i) => [spec.id, { index: i, rig: this.rigList[i], animator: this.animators.get(spec.id) }]));
     this.levels = new Uint8Array(players.length);
     this.lodPixels = 0;
     this.low = new Uint8Array(players.length);
@@ -112,6 +115,16 @@ export class Athletes {
     this.byId = new Map();
     this.ballScene = new THREE.Vector3();
     this.tackleCache = {}; this.tackleMemo = {}; this.threats = new Map();
+  }
+
+  // Who plays each position in this state: a position's rig, animator and
+  // index are its man's.
+  seat(state) {
+    for (const p of state.players) {
+      const seat = this.seats.get(p.man ?? p.id);
+      if (!seat || this.index.get(p.id) === seat.index) continue;
+      this.index.set(p.id, seat.index); this.rigs.set(p.id, seat.rig); this.animators.set(p.id, seat.animator);
+    }
   }
 
   setQuality(profile) {
@@ -246,6 +259,7 @@ export class Athletes {
   // height: the drawing buffer's height (px), for the level of detail.
   update(state, dt, { menu = false, replay = false, height = 0 } = {}) {
     this.materials.atlas.flush();
+    this.seat(state);
     const ctx = this.frameContext(state, dt, menu);
     if (ctx.presnap && !menu && this.heroDistance > 0 && !this.prebaked) {
       this.prebaked = true;
@@ -463,7 +477,7 @@ export class Athletes {
   // anyone locked in a block do not reach.
   anticipateCatches(ctx) {
     const air = ctx.phase === 'air';
-    for (const anim of this.animators.values()) {
+    for (const { animator: anim } of this.seats.values()) {
       if (ctx.presnap) anim.catchPoint = null;
       anim.reach = null;
     }
@@ -472,7 +486,7 @@ export class Athletes {
     // close, and eased, so they neither appear on a ball the instant it is
     // thrown past him nor vanish when the flight ends.
     const ramp = smoothstep(0, 0.16, ctx.airTime), step = ctx.dt / 0.13;
-    for (const anim of this.animators.values()) {
+    for (const { animator: anim } of this.seats.values()) {
       const r = anim.reach;
       if (r) anim.lastReach = r;
       const want = r ? (1 - smoothstep(0.12, 0.4, r.t)) * (1 - smoothstep(0.8, 1.3, r.dist)) * ramp : 0, now = anim.reachW || 0;

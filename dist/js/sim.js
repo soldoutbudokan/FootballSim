@@ -1,4 +1,4 @@
-import { PLAYS, RECEIVERS, routeFor, hotRouteFor, formationFor, spread, HASH } from './plays.js';
+import { PLAYS, RECEIVERS, routeFor, hotRouteFor, unitFor, lineUp, spread, HASH } from './plays.js';
 import { STEP, DEG, clamp, dist, wrapAngle, smoothstep, ZERO, STUMBLE_SPEED, GET_OFF, LEVERAGE, PULL_UP, fatigueOf, speedCap, scaled, seekWant, trackWant, meetWant } from './sim/common.js';
 import { DIFFICULTY, defense } from './sim/defense.js';
 import { coverage } from './sim/coverage.js';
@@ -8,6 +8,7 @@ import { running } from './sim/run.js';
 import { support, SUPPORT } from './sim/support.js';
 import { pursuit, GATHER } from './sim/pursuit.js';
 import { comeback } from './sim/comeback.js';
+import { fatigue } from './sim/fatigue.js';
 
 // Units are yards and seconds. +z points downfield (own end line z = 0, goal
 // lines at z = 10 and z = 110) and +x is the offense's right. A heading is
@@ -73,8 +74,6 @@ const PLANT_GRIP = 1.2;
 const FACING_RATE = 9;                 // rad/s
 const FLIP_RATE = 13;                  // a defensive back opening his hips
 const JUKE = { plant: 0.25, action: 0.45, keep: 0.65, cost: 0.05, minSpeed: 2 };
-const SPRINT_DRAIN = 1 / 9;            // a full tank lasts nine seconds of sprinting
-const RECOVERY = 0.12;
 const REACH = 0.95;                    // tackling reach, yards
 const DIVE_REACH = 1.7;                // a diving tackle from behind
 const WRAP_KEEP = 0.8;
@@ -152,7 +151,7 @@ function assignPursuitAngles(d, k, x0 = 0, playSide = 1) {
 }
 
 function createPlayer(spec, team, spot, flip, ballX = 0) {
-  const body = BODY[spec.role];
+  const body = BODY[spec.frame || spec.role];
   const x = flip ? -spec.x : spec.x, z = spot + spec.z, top = spec.speed;
   return {
     ...spec, team, x, z, ballX, y: 0, vx: 0, vz: 0,
@@ -568,11 +567,14 @@ export class Simulation {
     // next one (spotAcross). Every x in the simulation is measured from the
     // ball; fieldX() and snapshot() turn it into a place on the field.
     this.ballX = 0; this.nextX = 0;
-    this.play = PLAYS[0]; this.events = []; this.called = []; this.shown = []; this.sheet = null;
+    // The five eligible men on the field, { position: man } (plays.js).
+    this.play = PLAYS[0]; this.unit = unitFor(this.play); this.events = []; this.called = []; this.shown = []; this.sheet = null;
     // The fourth-quarter comeback (sim/comeback.js): the game around the
     // downs, null in the practice modes. `serial` counts the resets, so the
     // front end can tell when the simulation has lined up again by itself.
     this.game = null; this.lining = null; this.kick = null; this.spike = null; this.spikeCall = false; this.serial = 0;
+    // What everybody has in the tank at the snap (sim/fatigue.js).
+    this.condition = new Map();
     const { scenario, ...config } = this.config;
     this.config = config;
     if (config.mode === 'comeback') this.startComeback(scenario); else this.reset(true);
@@ -585,7 +587,7 @@ export class Simulation {
     this.config.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     // A comeback starts a new situation (`scenario`, or a random one).
     if (this.config.mode === 'comeback') { this.startComeback(scenario); return true; }
-    this.endComeback();
+    this.endComeback(); this.refresh();
     this.spot = this.config.spot; this.ballX = 0; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
     this.reset(true);
     return true;
@@ -604,6 +606,10 @@ export class Simulation {
   // (sim/comeback.js); a reset during one carries on from where they are.
   reset(newCalls = false, carry = null) {
     if (!carry && this.lining && this.phase === 'presnap') carry = this.bodies();
+    // At the line they have been resting; a play done over starts from the
+    // condition it started from. Practice reps are all run fresh.
+    if (this.config.mode === 'reps') this.refresh();
+    else if (this.phase === 'presnap') this.keepCondition();
     this.serial++; this.spike = null;
     this.phase = 'presnap'; this.time = 0; this.deadTime = 0;
     this.pass = null; this.throwIntent = null; this.result = null;
@@ -617,15 +623,20 @@ export class Simulation {
       this.play = this.game ? this.comebackCall() : this.config.offense === 'random'
         ? callPlay({ down: this.down, toGo: this.toGo, spot: this.spot, mode: this.config.mode }, this.random())
         : PLAYS.find(p => p.id === this.config.offense) || this.play;
+      // The formation's own men come on, unless there is no huddle: then
+      // whoever is on the field lines up in it. So it is with an audible,
+      // which makes no new call.
+      if (!this.game?.noSub) this.unit = unitFor(this.play);
       this.callDefense();
       this.hotRoutes = {}; this.audibled = false;
     }
     this.skill = DIFFICULTY[this.config.difficulty] || DIFFICULTY.pro;
     const flip = this.config.flip;
-    const formation = spread(this.formation() || formationFor(this.play), this.ballX, flip);
+    const formation = spread(this.formation() || lineUp(this.play, this.unit), this.ballX, flip);
     this.players = formation.map(p => createPlayer(p, 'offense', this.spot, flip, this.ballX));
     this.players.push(...this.alignDefense(formation).map(p => createPlayer(p, 'defense', this.spot, flip, this.ballX)));
     this.players.forEach(p => {
+      p.stamina = this.conditionOf(p);
       // One draw a player: how long a block holds after a catch or a
       // scramble (`shed`) and, from the same draw, his form on a run play
       // (sim/run.js).
@@ -711,6 +722,7 @@ export class Simulation {
   snap() {
     if (!this.ready) return false;
     if (this.game) this.comebackSnap();
+    this.keepCondition();
     this.phase = 'live';
     this.events.push('snap');
     this.stats.reps++;
@@ -1627,7 +1639,7 @@ export class Simulation {
   updateBodies(dt) {
     for (const p of this.players) {
       const speed = Math.hypot(p.vx, p.vz);
-      p.stamina = clamp(p.stamina + (p.sprinting && speed > 1 ? -SPRINT_DRAIN : RECOVERY) * dt, 0, 1);
+      this.tire(p, speed, dt);
       p.flip = Math.max(0, p.flip - dt);
       this.turnBody(p, dt, speed);
     }
@@ -2235,7 +2247,9 @@ export class Simulation {
 
   finish(label, yards, kind) {
     if (this.phase === 'dead') return;
-    const gain = Math.round(yards);
+    // Short of the goal line is no closer than the 1: rounding never spots the
+    // ball on the line, which with goal to go would read as a first down.
+    const gain = kind === 'touchdown' ? Math.round(yards) : Math.min(Math.round(yards), GOAL - 1 - this.spot);
     this.phase = 'dead'; this.deadTime = 0; this.throwIntent = null; this.deadLine = this.deadSide = this.huddleRing = undefined;
     this.result = { label, yards: gain, kind, time: this.time, completed: this.completed, firstDown: gain >= this.toGo };
     this.stats.yards += gain;
@@ -2257,12 +2271,15 @@ export class Simulation {
       const r = this.result;
       if (['touchdown', 'interception', 'fumble', 'safety'].includes(r.kind) || (this.down === 4 && !r.firstDown)) {
         this.spot = this.config.spot; this.ballX = 0; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
+        this.refresh();
       } else {
+        this.huddleRest();
         this.spot = clamp(this.spot + r.yards, 11, 109); this.ballX = this.nextX;
         if (r.firstDown) { this.down = 1; this.toGo = Math.min(10, GOAL - this.spot); }
         else { this.down++; this.toGo = Math.min(GOAL - this.spot, this.toGo - r.yards); }
       }
     }
+    this.keepCondition();
     this.reset(true);
     return true;
   }
@@ -2285,7 +2302,7 @@ export class Simulation {
       misses: L ? L.misses : this.misses.slice(),
       ball: { ...this.ball, x: this.fieldX(this.ball.x) },
       players: this.players.map(p => ({
-        id: p.id, x: this.fieldX(p.x), z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
+        id: p.id, man: p.man ?? p.id, x: this.fieldX(p.x), z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
         speed: Math.hypot(p.vx, p.vz), lean: p.lean, backpedal: p.backpedal,
         action: p.action, actionTime: p.actionTime, phase: p.phase, stamina: p.stamina, engaged: p.engaged,
       })),
@@ -2300,4 +2317,4 @@ export class Simulation {
 
   drainEvents() { return this.events.splice(0); }
 }
-Object.assign(Simulation.prototype, defense, coverage, protection, running, support, pursuit, comeback);
+Object.assign(Simulation.prototype, defense, coverage, protection, running, support, pursuit, comeback, fatigue);

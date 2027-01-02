@@ -493,7 +493,7 @@ export const running = {
     const flow = movers.reduce((a, o) => a + o.x - o.start.x, 0) / Math.max(1, movers.length);
     if (letter === 'A') return (C + G) / 2 + flow;
     if (letter === 'B') return (G + T) / 2 + flow;
-    const te = this.offense.find(p => (p.role === 'te' || p.role === 'wr') && s * (p.start.x - T) > 0.5 && s * (p.start.x - T) < 3.5 && p.start.z > this.spot - 2);
+    const te = this.offense.find(p => RECEIVERS.includes(p.id) && s * (p.start.x - T) > 0.5 && s * (p.start.x - T) < 3.5 && p.start.z > this.spot - 2);
     const cx = te ? (T + te.start.x) / 2 : T + s * FIT.c;
     return (letter === 'C' ? cx : (te ? te.start.x : cx) + s * FIT.d) + flow;
   },
