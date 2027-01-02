@@ -388,7 +388,7 @@ function syncPlay() {
   seenSerial = sim.serial;
   // The line to gain: with downs to play, and not for a kick or a try.
   const chains = sim.config.mode !== 'reps' && !sim.kick && game()?.stage !== 'try';
-  view?.setPlay(sim.effectivePlay, sim.spot, sim.config.flip, chains ? sim.toGo : null);
+  view?.setPlay(sim.effectivePlay, sim.spot, sim.config.flip, chains ? sim.toGo : null, sim.ballX);
   $('offense').value = sim.config.offense;
   $('random-play').setAttribute('aria-pressed', String(sim.config.offense === 'random' && !game()));
   $('play-name').textContent = sim.kick ? (sim.kick.kind === 'xp' ? 'Extra point' : 'Field goal') : sim.play.name;

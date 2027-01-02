@@ -167,7 +167,7 @@ export const support = {
     const gap = dist(o, c);
     if (o.z > c.z + 1) {
       const side = Math.abs(o.x - c.x) > 0.5 ? Math.sign(o.x - c.x) : this.playSide();
-      const spot = { x: clamp(c.x + side * ESCORT.side, -ESCORT.edge, ESCORT.edge), z: Math.min(118, c.z + ESCORT.ahead) };
+      const spot = { x: this.keepIn(c.x + side * ESCORT.side, ESCORT.edge), z: Math.min(118, c.z + ESCORT.ahead) };
       return seekWant(o, spot, speedCap(o, ESCORT.effort), Math.min(Math.hypot(c.vx, c.vz), speedCap(o, ESCORT.effort)));
     }
     if (gap < ESCORT.room) return { x: c.vx * 0.5, z: c.vz * 0.5 };

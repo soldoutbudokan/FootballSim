@@ -148,7 +148,7 @@ export class Quarterback {
     this.routes = {}; this.leg = {}; this.starts = {};
     for (const id of RECEIVERS) {
       const p = sim.byId[id];
-      this.routes[id] = p ? routeFor(play, id, sim.spot, flip) : [];
+      this.routes[id] = p ? routeFor(play, id, sim.spot, flip, sim.ballX) : [];
       this.leg[id] = 0;
       this.starts[id] = p ? { x: p.x, z: p.z } : { x: 0, z: sim.spot };
     }
