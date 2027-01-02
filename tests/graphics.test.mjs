@@ -251,9 +251,10 @@ cameraTest('the athletes are built once for the whole squad and draw only the pl
   const { Athletes } = await import('../dist/js/athletes.js');
   const { PlaceholderAthletes } = await import('../dist/js/characters/placeholders.js');
   const { fullSquad, ROSTER } = await import('../dist/js/sim/defense.js');
+  const { BENCH } = await import('../dist/js/plays.js');
   const base = new Simulation(7, { offense: 'mesh', coverage: 'cover3', personnel: 'base' });
   const squad = fullSquad(base.players);
-  assert.equal(squad.length, base.offense.length + ROSTER.length, 'the offense and every defender who can play');
+  assert.equal(squad.length, base.offense.length + BENCH.length + ROSTER.length, 'everybody who can play, on both sides');
   assert.equal(new Set(squad.map(p => p.id)).size, squad.length);
   assert.ok(squad.every(p => p.team && p.role && p.number), 'every member has a team, a role and a number');
   const camera = new THREE.PerspectiveCamera(46, 1.6, 0.1, 500);
@@ -278,7 +279,7 @@ cameraTest('the athletes are built once for the whole squad and draw only the pl
   };
   const sameAs = (sim, label) => {
     athletes.update(sim.snapshot(), 1 / 60);
-    assert.deepEqual([...drawn()].sort(), sim.players.map(p => p.id).sort(), label);
+    assert.deepEqual([...drawn()].sort(), sim.players.map(p => p.man ?? p.id).sort(), label);
   };
   sameAs(base, 'base: the 4-3 and the offense');
   for (const personnel of ['nickel', 'dime', 'goal', 'heavy']) {
@@ -288,6 +289,16 @@ cameraTest('the athletes are built once for the whole squad and draw only the pl
     for (const p of sim.defense) {
       const rig = athletes.rigs.get(p.id);
       assert.ok(Math.hypot(rig.world.pelvis.x - p.x, -rig.world.pelvis.z - p.z) < 1.5, `${personnel}: ${p.id} at his spot`);
+    }
+  }
+  // Another formation brings on other men, who take over their positions.
+  for (const offense of ['shallow', 'iso', 'trap', 'ystick']) {
+    const sim = new Simulation(7, { offense, coverage: 'cover1', personnel: 'base' });
+    sameAs(sim, offense);
+    for (const p of sim.offense) {
+      const rig = athletes.rigs.get(p.id);
+      assert.equal(rig.id, p.man, `${offense}: ${p.man} plays ${p.id}`);
+      assert.ok(Math.hypot(rig.world.pelvis.x - p.x, -rig.world.pelvis.z - p.z) < 1.5, `${offense}: ${p.man} at his spot`);
     }
   }
   sameAs(base, 'back to base');

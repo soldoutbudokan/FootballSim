@@ -1,4 +1,4 @@
-import { PLAYS, RECEIVERS, routeFor, hotRouteFor, formationFor } from './plays.js';
+import { PLAYS, RECEIVERS, routeFor, hotRouteFor, unitFor, lineUp } from './plays.js';
 import { STEP, DEG, clamp, dist, wrapAngle, smoothstep, ZERO, STUMBLE_SPEED, GET_OFF, LEVERAGE, PULL_UP, fatigueOf, speedCap, scaled, seekWant, trackWant, meetWant } from './sim/common.js';
 import { DIFFICULTY, defense } from './sim/defense.js';
 import { coverage } from './sim/coverage.js';
@@ -152,7 +152,7 @@ function assignPursuitAngles(d, k, x0 = 0, playSide = 1) {
 }
 
 function createPlayer(spec, team, spot, flip) {
-  const body = BODY[spec.role];
+  const body = BODY[spec.frame || spec.role];
   const x = flip ? -spec.x : spec.x, z = spot + spec.z, top = spec.speed;
   return {
     ...spec, team, x, z, y: 0, vx: 0, vz: 0,
@@ -562,7 +562,8 @@ export class Simulation {
     this.stats = { reps: 0, attempts: 0, completions: 0, yards: 0, passing: 0, rushing: 0, td: 0, passTd: 0, ints: 0, sacks: 0, fumbles: 0 };
     this.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
-    this.play = PLAYS[0]; this.events = []; this.called = []; this.shown = []; this.sheet = null;
+    // The five eligible men on the field, { position: man } (plays.js).
+    this.play = PLAYS[0]; this.unit = unitFor(this.play); this.events = []; this.called = []; this.shown = []; this.sheet = null;
     // The fourth-quarter comeback (sim/comeback.js): the game around the
     // downs, null in the practice modes. `serial` counts the resets, so the
     // front end can tell when the simulation has lined up again by itself.
@@ -611,12 +612,16 @@ export class Simulation {
       this.play = this.game ? this.comebackCall() : this.config.offense === 'random'
         ? callPlay({ down: this.down, toGo: this.toGo, spot: this.spot, mode: this.config.mode }, this.random())
         : PLAYS.find(p => p.id === this.config.offense) || this.play;
+      // The formation's own men come on, unless there is no huddle: then
+      // whoever is on the field lines up in it. So it is with an audible,
+      // which makes no new call.
+      if (!this.game?.noSub) this.unit = unitFor(this.play);
       this.callDefense();
       this.hotRoutes = {}; this.audibled = false;
     }
     this.skill = DIFFICULTY[this.config.difficulty] || DIFFICULTY.pro;
     const flip = this.config.flip;
-    const formation = this.formation() || formationFor(this.play);
+    const formation = this.formation() || lineUp(this.play, this.unit);
     this.players = formation.map(p => createPlayer(p, 'offense', this.spot, flip));
     this.players.push(...this.alignDefense(formation).map(p => createPlayer(p, 'defense', this.spot, flip)));
     this.players.forEach(p => {
@@ -2260,7 +2265,7 @@ export class Simulation {
       misses: L ? L.misses : this.misses.slice(),
       ball: { ...this.ball },
       players: this.players.map(p => ({
-        id: p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
+        id: p.id, man: p.man ?? p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
         speed: Math.hypot(p.vx, p.vz), lean: p.lean, backpedal: p.backpedal,
         action: p.action, actionTime: p.actionTime, phase: p.phase, stamina: p.stamina, engaged: p.engaged,
       })),

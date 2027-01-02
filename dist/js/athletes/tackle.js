@@ -162,7 +162,7 @@ function riseOf(anim, tk, role, p) {
   if (tk.loose && role !== 'tackled' && p) return p.action !== 'tackle' ? 1 : 1 - clamp(p.actionTime / LOOSE_RISE, 0, 1);
   if (!tk.dead) return 0;
   const [delay, spread, dur] = RISE[role];
-  const from = (role === 'assist' ? Math.max(tk.land, (tk.helpers.get(anim.spec.id) ?? 0) + 0.5) : tk.land) + delay + spread * anim.seed;
+  const from = (role === 'assist' ? Math.max(tk.land, (tk.helpers.get(p?.id ?? anim.spec.id) ?? 0) + 0.5) : tk.land) + delay + spread * anim.seed;
   return clamp((tk.T - from) / dur, 0, 1);
 }
 

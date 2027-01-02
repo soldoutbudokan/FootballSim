@@ -2,7 +2,8 @@
 // (plan 3.5): setQuality(profile) and update(state, dt, {menu}) -> the
 // controlled player's snapshot, leaving world matrices ready for render.
 // It builds a character for everybody in the squad it is given and shows
-// only the players in this frame's state (the defense changes personnel).
+// only the players in this frame's state (both sides change personnel;
+// on offense a state's id is a position and its `man` is who plays it).
 import * as THREE from '../../vendor/three.module.js';
 import { Character, bodyScale } from './character.js';
 import { UniformMaterials } from './materials.js';
@@ -31,6 +32,7 @@ export class SkinnedAthletes {
       this.rigs.set(spec.id, c);
       this.group.add(c.root);
     }
+    this.men = new Map(this.rigs);
     this.ball = makeBall();
     this.ring = makeRing();
     this.contactShadows = makeContactShadows(players.length);
@@ -73,7 +75,7 @@ export class SkinnedAthletes {
   setQuality(profile = {}) {
     this.profile = profile;
     const shadows = (profile.shadow || 0) > 0;
-    for (const c of this.rigs.values()) c.setShadows(shadows);
+    for (const c of this.men.values()) c.setShadows(shadows);
     this.ball.castShadow = shadows;
     this.contactShadows.material.opacity = shadows ? 0.24 : 0.46;
     // Beyond this many yards from the focus, animate every other frame.
@@ -91,8 +93,9 @@ export class SkinnedAthletes {
     // The camera (when the integrator hands it over) picks mesh detail;
     // without one, distance from the focus stands in (the camera follows it).
     const eye = this.camera?.position || this.options.camera?.position || null;
-    const here = new Set(players.map(p => p.id));
-    for (const [id, c] of this.rigs) c.root.visible = here.has(id);
+    const here = new Set(players.map(p => p.man ?? p.id));
+    for (const p of players) if (this.men.has(p.man ?? p.id)) this.rigs.set(p.id, this.men.get(p.man ?? p.id));
+    for (const [id, c] of this.men) c.root.visible = here.has(id);
     players.forEach((p, i) => {
       const c = this.rigs.get(p.id);
       if (!c) return;
@@ -221,7 +224,7 @@ export class SkinnedAthletes {
   }
 
   dispose() {
-    for (const c of this.rigs.values()) c.dispose();
+    for (const c of this.men.values()) c.dispose();
     this.group.removeFromParent();
   }
 }

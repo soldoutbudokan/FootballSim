@@ -19,10 +19,37 @@ export const FORMATION = [
   { id:'B', number:1, role:'wr', x:21, z:0, speed:9.4 },
   { id:'R', number:26, role:'rb', x:-2.4, z:-5.6, speed:9.0 },
 ];
-// Keep the same player IDs and personnel so receiver buttons remain stable.
-// An alignment changes the actual snap locations, not just the play-card label.
-function alignment(overrides) {
-  return FORMATION.map(player => ({ ...player, ...(overrides[player.id] || {}) }));
+// The men off the bench. The IDs above are positions, so the receiver buttons
+// stay put whoever plays them; `man` is who he is (his own ID when he is the
+// starter), and `id` here is the position he comes on for. `frame` is a body
+// of another role (the fullback is a back with a tight end's mass).
+export const BENCH = [
+  { id:'Y', man:'TE2', number:85, role:'te', speed:8.1 },
+  { id:'Y', man:'RB2', number:28, role:'rb', speed:8.8 },
+  { id:'A', man:'FB', number:45, role:'rb', speed:8.1, frame:'te' },
+  { id:'A', man:'WR4', number:14, role:'wr', speed:9.1 },
+];
+const MEN = Object.fromEntries([...FORMATION.map(p => ({ id:p.id, man:p.id, number:p.number, role:p.role, speed:p.speed })), ...BENCH].map(p => [p.man, p]));
+// An alignment changes the actual snap locations, not just the play-card
+// label; `subs` are the men it brings on, by man.
+function alignment(overrides, ...subs) {
+  return FORMATION.map(player => ({ ...player, ...(subs.map(man => MEN[man]).find(p => p.id === player.id) || {}), ...(overrides[player.id] || {}) }));
+}
+// Personnel is named the usual way: backs, then tight ends (the rest of the
+// five are wide receivers). 11 is the base; 10 puts a fourth receiver in for
+// the tight end, 12 a second tight end for the slot receiver, 21 a second
+// back for him, and 20 a fullback for the tight end.
+export function personnelOf(players) {
+  const count = role => players.filter(p => RECEIVERS.includes(p.id) && p.role === role).length;
+  return `${count('rb')}${count('te')}`;
+}
+// The men a play's formation asks for, { position: man }.
+export function unitFor(play) {
+  return Object.fromEntries(formationFor(play).filter(p => RECEIVERS.includes(p.id)).map(p => [p.id, p.man || p.id]));
+}
+// The play's formation lined up by the men in `unit`, whoever they are.
+export function lineUp(play, unit) {
+  return formationFor(play).map(({ frame, man, ...spot }) => ({ ...spot, ...(unit?.[spot.id] ? MEN[unit[spot.id]] : { man: spot.id }) }));
 }
 export const FORMATIONS = {
   doubles: { id:'doubles', label:'GUN · DOUBLES', personnel:'11', players:FORMATION },
@@ -32,22 +59,22 @@ export const FORMATIONS = {
   bunch: { id:'bunch', label:'GUN · BUNCH', personnel:'11', players:alignment({
     Y:{x:8,z:-1.6}, A:{x:12,z:-1.6}, B:{x:10,z:0},
   }) },
-  empty: { id:'empty', label:'GUN · EMPTY', personnel:'11', players:alignment({
+  empty: { id:'empty', label:'GUN · EMPTY', personnel:'10', players:alignment({
     Y:{x:-7,z:-1.2}, A:{x:9,z:-1.2}, R:{x:-14,z:-1.2},
-  }) },
+  }, 'WR4') },
   pistol: { id:'pistol', label:'PISTOL · SLOT', personnel:'11', players:alignment({
     QB:{x:0,z:-4}, A:{x:5,z:-1.2}, R:{x:0,z:-7},
   }) },
-  tight: { id:'tight', label:'GUN · TIGHT', personnel:'11', players:alignment({
+  tight: { id:'tight', label:'GUN · TIGHT', personnel:'12', players:alignment({
     X:{x:-8,z:0}, Y:{x:-5.5,z:-1.2}, A:{x:5.5,z:-1.2}, B:{x:8,z:0},
-  }) },
+  }, 'TE2') },
   singleback: { id:'singleback', label:'SINGLEBACK · TE', personnel:'11', players:alignment({
     QB:{x:0,z:-1.4}, A:{x:5,z:0}, B:{x:21,z:-1.2}, R:{x:0,z:-6.6},
   }) },
-  // Two by two with the tight end flexed out to the right slot.
-  spread: { id:'spread', label:'GUN · SPREAD', personnel:'11', players:alignment({
+  // Two by two with a fourth receiver in the right slot.
+  spread: { id:'spread', label:'GUN · SPREAD', personnel:'10', players:alignment({
     A:{x:11,z:-1.2},
-  }) },
+  }, 'WR4') },
   // Three by one with the tight end as #3 off the right tackle and the back
   // offset to the trips side.
   trey: { id:'trey', label:'GUN · TREY', personnel:'11', players:alignment({
@@ -59,33 +86,33 @@ export const FORMATIONS = {
     X:{x:-15,z:0}, Y:{x:-8,z:-1.2}, B:{x:15,z:0},
   }) },
   // A stack on each side: the man behind has a free release.
-  stack: { id:'stack', label:'GUN · STACK', personnel:'11', players:alignment({
+  stack: { id:'stack', label:'GUN · STACK', personnel:'10', players:alignment({
     X:{x:-17.5,z:0}, Y:{x:-15.7,z:-1.7}, A:{x:15.7,z:-1.7}, B:{x:17.5,z:0},
-  }) },
+  }, 'WR4') },
   // Three wide receivers to the right of the tackle, spread to the numbers.
-  wide: { id:'wide', label:'GUN · TRIPS WIDE', personnel:'11', players:alignment({
+  wide: { id:'wide', label:'GUN · TRIPS WIDE', personnel:'10', players:alignment({
     Y:{x:15.5,z:-1.2}, A:{x:10,z:-1.2},
-  }) },
+  }, 'WR4') },
   // Nobody in the backfield, three to the tight end's side.
   emptytrey: { id:'emptytrey', label:'GUN · EMPTY TREY', personnel:'11', players:alignment({
     Y:{x:13,z:-1.2}, A:{x:5.2,z:-1.2}, R:{x:-11,z:-1.2},
   }) },
-  // The slot receiver in the backfield beside the back.
-  split: { id:'split', label:'GUN · SPLIT BACKS', personnel:'11', players:alignment({
+  // A second back beside the first, for the slot receiver.
+  split: { id:'split', label:'GUN · SPLIT BACKS', personnel:'21', players:alignment({
     Y:{x:2.6,z:-5.4}, A:{x:4.9,z:0}, B:{x:21,z:-1.2}, R:{x:-2.6,z:-5.4},
-  }) },
-  // The tight end lines up as the fullback.
-  iform: { id:'iform', label:'I · SLOT', personnel:'11', players:alignment({
+  }, 'RB2') },
+  // A fullback for the tight end.
+  iform: { id:'iform', label:'I · SLOT', personnel:'20', players:alignment({
     QB:{x:0,z:-1.4}, A:{x:0,z:-4.4}, R:{x:0,z:-7.2},
-  }) },
-  // Under centre with everybody close to the ball.
-  close: { id:'close', label:'SINGLEBACK · CLOSE', personnel:'11', players:alignment({
+  }, 'FB') },
+  // Under centre with everybody close to the ball, a second tight end on the left.
+  close: { id:'close', label:'SINGLEBACK · CLOSE', personnel:'12', players:alignment({
     QB:{x:0,z:-1.4}, X:{x:-10,z:0}, Y:{x:-5.6,z:-1.2}, A:{x:4.9,z:0}, B:{x:10,z:-1.2}, R:{x:0,z:-6.6},
-  }) },
-  // Under centre, the slot on the tight end's hip.
-  wing: { id:'wing', label:'SINGLEBACK · WING', personnel:'11', players:alignment({
+  }, 'TE2') },
+  // Under centre, a second tight end on the first one's hip.
+  wing: { id:'wing', label:'SINGLEBACK · WING', personnel:'12', players:alignment({
     QB:{x:0,z:-1.4}, X:{x:-10,z:0}, Y:{x:6.8,z:-1.4}, A:{x:4.9,z:0}, B:{x:13.5,z:-1.2}, R:{x:0,z:-6.6},
-  }) },
+  }, 'TE2') },
 };
 export function formationFor(play) {
   return (FORMATIONS[play?.formationId] || FORMATIONS.doubles).players;
@@ -373,8 +400,8 @@ export const PLAYS = CALLS.map(play => {
 });
 // Keyboard pass keys in slot order. The game camera sits behind the offense,
 // so A and D throw to the outside receivers on the left and right of the
-// screen, W to the slot, S to the tight end and Space to the back (the
-// checkdown). `code` is the KeyboardEvent code; `label` is what badges show.
+// screen, W to the slot, S to the tight end (or whoever is on for them) and
+// Space to the back (the checkdown). `code` is the KeyboardEvent code; `label` is what badges show.
 export const PASS_KEYS = [
   { code:'KeyA', label:'A' }, { code:'KeyW', label:'W' }, { code:'KeyS', label:'S' },
   { code:'KeyD', label:'D' }, { code:'Space', label:'Space' },

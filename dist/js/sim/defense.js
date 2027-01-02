@@ -8,7 +8,7 @@
 // flipped play and coverage.js multiplies landmarks by the same sign, so a
 // flipped play draws the mirror image of the same call.
 import { DRAW_READ } from './run.js';
-import { RECEIVERS, COVERAGES, formationFor } from '../plays.js';
+import { RECEIVERS, COVERAGES, FORMATION, BENCH, lineUp } from '../plays.js';
 import { GET_OFF } from './common.js';
 
 export const DIFFICULTY = {
@@ -93,12 +93,14 @@ export const RESERVES = [
 ];
 export const ROSTER = [...DEFENSE, ...RESERVES];
 const PLAYER = Object.fromEntries(ROSTER.map(p => [p.id, p]));
-// The squad the renderer needs: the players on the field now and every
-// defender who can come on later (with the defense's team), so a change of
-// personnel between reps never needs new rigs.
+// The squad the renderer needs: the offense's starters, the defenders on the
+// field now, every defender who can come on later and the offense's bench, so
+// a change of personnel between reps never needs new rigs. Everybody has an
+// id of his own here: on offense the man, not the position he plays (`spot`).
 export function fullSquad(players) {
-  const here = new Set(players.map(p => p.id));
-  return [...players, ...ROSTER.filter(p => !here.has(p.id)).map(p => ({ ...p, team: 'defense' }))];
+  const on = players.filter(p => p.team === 'defense'), here = new Set(on.map(p => p.id));
+  const man = p => ({ ...p, id: p.man || p.id, man: p.man || p.id, spot: p.id, team: 'offense' });
+  return [...FORMATION.map(man), ...on, ...ROSTER.filter(p => !here.has(p.id)).map(p => ({ ...p, team: 'defense' })), ...BENCH.map(man)];
 }
 
 // Personnel packages. The base 4-3 is DEFENSE; each other package sends men
@@ -364,7 +366,9 @@ export function readFormation(formation) {
   }
   const wide = (a, b) => Math.abs(at[b].x) - Math.abs(at[a].x) || RECEIVERS.indexOf(a) - RECEIVERS.indexOf(b);
   left.sort(wide); right.sort(wide);
-  const te = Object.keys(at).find(id => at[id].role === 'te' && !backs.includes(id));
+  // (With two tight ends, the one who always plays: the other comes on for
+  // the slot receiver.)
+  const te = Object.keys(at).filter(id => at[id].role === 'te' && !backs.includes(id)).sort()[0];
   const strength = left.length === right.length ? (te && at[te].x < 0 ? -1 : 1) : left.length > right.length ? -1 : 1;
   for (const id of Object.keys(at)) {
     const first = left[0] === id || right[0] === id;
@@ -1028,7 +1032,7 @@ export const defense = {
     // fixed coverage the package cannot play is played from the base. A
     // package named in the config (`personnel`, a PACKAGES key) is played
     // every rep.
-    const ideal = matchPackage(readFormation(formationFor(this.play)), this.down, this.toGo, togoal, short, this.game?.stage === 'drive');
+    const ideal = matchPackage(readFormation(lineUp(this.play, this.unit)), this.down, this.toGo, togoal, short, this.game?.stage === 'drive');
     let match = skill.situ ** 2;
     if (ideal === 'nickel' || ideal === 'dime') match *= 1 - PERSONNEL.run * Math.max(0, tend.runBias);
     let pkg = u[14] < match ? ideal : 'base';
