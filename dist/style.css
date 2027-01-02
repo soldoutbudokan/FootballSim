@@ -195,8 +195,11 @@ kbd {
 
 /* ---------- Pass targets, snap, button legend ---------- */
 .targets { position: absolute; z-index: 4; left: 50%; bottom: calc(66px + var(--safe-bottom)); transform: translateX(-50%); display: flex; gap: 6px; }
-.target-button { display: grid; place-items: center; width: 52px; height: 46px; font: 400 var(--d2)/1 var(--display); background: var(--card); border: 0; border-bottom: 7px solid var(--target-color); box-shadow: 0 3px 12px rgba(0, 0, 0, .3); touch-action: none; user-select: none; -webkit-user-select: none; }
+.target-button { position: relative; display: grid; place-items: center; width: 52px; height: 46px; font: 400 var(--d2)/1 var(--display); background: var(--card); border: 0; border-bottom: 7px solid var(--target-color); box-shadow: 0 3px 12px rgba(0, 0, 0, .3); touch-action: none; user-select: none; -webkit-user-select: none; }
 .target-button strong { font: inherit; }
+/* What he has left in the tank, along the foot of the button. */
+.target-button .wind { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--ink); transition: width .1s; pointer-events: none; }
+.target-button.low .wind { background: var(--red); }
 .target-button.active { background: var(--target-color); }
 .target-button.wide { width: auto; min-width: 52px; padding: 0 10px; }
 

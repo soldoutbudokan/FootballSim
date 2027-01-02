@@ -182,6 +182,7 @@ export const comeback = {
       stage: 'drive', next: null, over: null, sinceWhistle: 0, plays: 0, yards: 0,
       called: false, nextCall: null, noSub: false, before: null,
     };
+    this.refresh();
     this.lining = null; this.kick = null; this.spike = null; this.spikeCall = false; this.notices = [];
     this.called = []; this.shown = []; this.sheet = null;
     this.reset(true);
@@ -260,6 +261,8 @@ export const comeback = {
   stopClock(reason) {
     const g = this.game;
     g.running = false; g.stopped = reason; g.playClock = null;
+    // The two stoppages long enough for everybody to get his wind back.
+    if (reason === 'timeout' || reason === 'warning') this.refresh();
     // Nobody hurries with the clock stopped: the lineup is over.
     if (this.lining) this.endLineup();
   },
@@ -291,6 +294,7 @@ export const comeback = {
       this.twoMinuteWarning();
       return true;
     }
+    this.rest(s);
     g.clock = Math.max(0, g.clock - s); g.sinceWhistle += s; g.playClock = (g.playClock ?? CLOCK.play) - s;
     if (g.clock <= 0) { this.endGame('loss', 'Time expired'); return false; }
     if (g.playClock <= 0) this.delayOfGame();
@@ -391,6 +395,9 @@ export const comeback = {
   advance(carry = null) {
     const g = this.game;
     if (g.next) { this.spot = g.next.spot; this.ballX = this.nextX; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
+    // With the clock stopped there is time to huddle.
+    if (!g.running) this.huddleRest(g.sinceWhistle);
+    this.keepCondition();
     this.reset(true, carry);
     return true;
   },
@@ -462,6 +469,7 @@ export const comeback = {
     if (!g || g.stage !== 'pat') return false;
     g.stage = 'try'; g.called = false; g.nextCall = null;
     this.spot = GOAL - 2; this.ballX = 0; this.down = 1; this.toGo = 2;
+    this.huddleRest(); this.keepCondition();
     this.reset(true);
     return true;
   },
