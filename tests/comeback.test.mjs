@@ -91,6 +91,27 @@ test('the clock runs through a play and on after a tackle in bounds, in real tim
   assert.equal(sack.game.running, true); assert.deepEqual(sack.game.next, { spot: 43, down: 2, toGo: 17 });
 });
 
+test('a tackle just short of the goal line is the next down, never a new first and goal', () => {
+  for (const [spot, yards, gain] of [[105, 4.7, 4], [109, 0.9, 0], [102, 7.5, 7]]) {
+    const toGo = 110 - spot, s = comeback({ spot, down: 2, toGo });
+    tackle(s, yards);
+    assert.equal(s.result.firstDown, false); assert.equal(s.result.yards, gain);
+    assert.deepEqual(s.game.next, { spot: 109, down: 3, toGo: 1 });
+    const d = new Simulation(3, { mode: 'drive' });
+    d.spot = spot; d.down = 2; d.toGo = toGo; d.reset(true);
+    d.snap(); d.finish('Tackled', yards, 'tackle'); d.next();
+    assert.deepEqual([d.spot, d.down, d.toGo], [109, 3, 1]);
+  }
+  // On fourth down it is the other side's ball.
+  const last = comeback({ spot: 105, down: 4, toGo: 5 });
+  tackle(last, 4.7);
+  assert.equal(last.game.over.reason, 'Turned over on downs');
+  // With the line to gain short of the goal line, the 1 is still a first down.
+  const first = comeback({ spot: 101, down: 2, toGo: 5 });
+  tackle(first, 8.8);
+  assert.deepEqual(first.game.next, { spot: 109, down: 1, toGo: 1 });
+});
+
 test('an incompletion, a throw-away and a runner out of bounds stop the clock until the snap', () => {
   for (const [label, kind] of [['Incomplete', 'incomplete'], ['Out of bounds', 'out']]) {
     const s = comeback();
