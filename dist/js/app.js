@@ -503,7 +503,7 @@ function showFinal(now = true) {
 function callTimeout() {
   const g = game();
   if (!g) return;
-  if (sim.timeout()) { toast('Timeout · ' + g.timeouts + ' left'); syncPlay(); }
+  if (sim.timeout()) { toast('Timeout · ' + g.timeouts + ' left · everyone is fresh'); syncPlay(); }
   else toast(g.stage !== 'drive' ? 'No timeout now' : !g.running ? 'The clock is stopped' : 'No timeouts left');
 }
 
@@ -1123,6 +1123,12 @@ function playerState(p, pre) {
   return Math.hypot(p.vx, p.vz) > 1 ? 'On the move' : 'Feet set';
 }
 
+function staminaBar(fill, stamina) {
+  const width = Math.round(stamina * 100) + '%';
+  if (fill.style.width !== width) fill.style.width = width;
+  fill.parentElement.classList.toggle('low', stamina < .25);
+}
+
 function renderHUD() {
   const phase = sim.phase, pre = phase === 'presnap', dead = phase === 'dead', live = !pre && !dead;
   hudPhase = phase;
@@ -1174,9 +1180,9 @@ function renderHUD() {
 
   const p = sim.byId[sim.carrier || sim.selected];
   setText('player-role', p.role.toUpperCase() + ' ' + p.number);
-  const stamina = Math.round(p.stamina * 100) + '%';
-  if ($('stamina-fill').style.width !== stamina) $('stamina-fill').style.width = stamina;
-  $('stamina-fill').parentElement.classList.toggle('low', p.stamina < .25);
+  staminaBar($('stamina-fill'), p.stamina);
+  // What each receiver has left, on his pass button.
+  RECEIVERS.forEach((id, i) => staminaBar(targetButtons[i].lastElementChild, sim.byId[id].stamina));
   setText('player-state', playerState(p, pre));
 
   if (dead && sim.result) renderResult(sim.result, drive);
@@ -1334,7 +1340,7 @@ function buildTargets() {
   meterTicks[1].style.bottom = PASS_CHARGE.bullet / PASS_CHARGE.full * 100 + '%';
   // Labels and order come from labelReceivers() on every syncPlay.
   RECEIVERS.forEach((id, i) => {
-    const b = button('target-button', '<strong></strong>');
+    const b = button('target-button', '<strong></strong><i class="wind"></i>');
     b.style.setProperty('--target-color', ROUTE_COLORS[i]);
     b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); beginCharge(i); });
     b.addEventListener('pointerup', () => releaseCharge(i));

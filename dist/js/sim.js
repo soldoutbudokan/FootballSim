@@ -8,6 +8,7 @@ import { running } from './sim/run.js';
 import { support, SUPPORT } from './sim/support.js';
 import { pursuit, GATHER } from './sim/pursuit.js';
 import { comeback } from './sim/comeback.js';
+import { fatigue } from './sim/fatigue.js';
 
 // Units are yards and seconds. +z points downfield (own end line z = 0, goal
 // lines at z = 10 and z = 110) and +x is the offense's right. A heading is
@@ -73,8 +74,6 @@ const PLANT_GRIP = 1.2;
 const FACING_RATE = 9;                 // rad/s
 const FLIP_RATE = 13;                  // a defensive back opening his hips
 const JUKE = { plant: 0.25, action: 0.45, keep: 0.65, cost: 0.05, minSpeed: 2 };
-const SPRINT_DRAIN = 1 / 9;            // a full tank lasts nine seconds of sprinting
-const RECOVERY = 0.12;
 const REACH = 0.95;                    // tackling reach, yards
 const DIVE_REACH = 1.7;                // a diving tackle from behind
 const WRAP_KEEP = 0.8;
@@ -567,6 +566,8 @@ export class Simulation {
     // downs, null in the practice modes. `serial` counts the resets, so the
     // front end can tell when the simulation has lined up again by itself.
     this.game = null; this.lining = null; this.kick = null; this.spike = null; this.spikeCall = false; this.serial = 0;
+    // What everybody has in the tank at the snap (sim/fatigue.js).
+    this.condition = new Map();
     const { scenario, ...config } = this.config;
     this.config = config;
     if (config.mode === 'comeback') this.startComeback(scenario); else this.reset(true);
@@ -579,7 +580,7 @@ export class Simulation {
     this.config.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     // A comeback starts a new situation (`scenario`, or a random one).
     if (this.config.mode === 'comeback') { this.startComeback(scenario); return true; }
-    this.endComeback();
+    this.endComeback(); this.refresh();
     this.spot = this.config.spot; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
     this.reset(true);
     return true;
@@ -598,6 +599,10 @@ export class Simulation {
   // (sim/comeback.js); a reset during one carries on from where they are.
   reset(newCalls = false, carry = null) {
     if (!carry && this.lining && this.phase === 'presnap') carry = this.bodies();
+    // At the line they have been resting; a play done over starts from the
+    // condition it started from. Practice reps are all run fresh.
+    if (this.config.mode === 'reps') this.refresh();
+    else if (this.phase === 'presnap') this.keepCondition();
     this.serial++; this.spike = null;
     this.phase = 'presnap'; this.time = 0; this.deadTime = 0;
     this.pass = null; this.throwIntent = null; this.result = null;
@@ -620,6 +625,7 @@ export class Simulation {
     this.players = formation.map(p => createPlayer(p, 'offense', this.spot, flip));
     this.players.push(...this.alignDefense(formation).map(p => createPlayer(p, 'defense', this.spot, flip)));
     this.players.forEach(p => {
+      p.stamina = this.conditionOf(p);
       // One draw a player: how long a block holds after a catch or a
       // scramble (`shed`) and, from the same draw, his form on a run play
       // (sim/run.js).
@@ -690,6 +696,7 @@ export class Simulation {
   snap() {
     if (!this.ready) return false;
     if (this.game) this.comebackSnap();
+    this.keepCondition();
     this.phase = 'live';
     this.events.push('snap');
     this.stats.reps++;
@@ -1605,7 +1612,7 @@ export class Simulation {
   updateBodies(dt) {
     for (const p of this.players) {
       const speed = Math.hypot(p.vx, p.vz);
-      p.stamina = clamp(p.stamina + (p.sprinting && speed > 1 ? -SPRINT_DRAIN : RECOVERY) * dt, 0, 1);
+      this.tire(p, speed, dt);
       p.flip = Math.max(0, p.flip - dt);
       this.turnBody(p, dt, speed);
     }
@@ -2234,12 +2241,15 @@ export class Simulation {
       const r = this.result;
       if (['touchdown', 'interception', 'fumble', 'safety'].includes(r.kind) || (this.down === 4 && !r.firstDown)) {
         this.spot = this.config.spot; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
+        this.refresh();
       } else {
+        this.huddleRest();
         this.spot = clamp(this.spot + r.yards, 11, 109);
         if (r.firstDown) { this.down = 1; this.toGo = Math.min(10, GOAL - this.spot); }
         else { this.down++; this.toGo = Math.min(GOAL - this.spot, this.toGo - r.yards); }
       }
     }
+    this.keepCondition();
     this.reset(true);
     return true;
   }
@@ -2275,4 +2285,4 @@ export class Simulation {
 
   drainEvents() { return this.events.splice(0); }
 }
-Object.assign(Simulation.prototype, defense, coverage, protection, running, support, pursuit, comeback);
+Object.assign(Simulation.prototype, defense, coverage, protection, running, support, pursuit, comeback, fatigue);
