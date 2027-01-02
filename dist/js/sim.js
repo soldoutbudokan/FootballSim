@@ -2235,7 +2235,9 @@ export class Simulation {
 
   finish(label, yards, kind) {
     if (this.phase === 'dead') return;
-    const gain = Math.round(yards);
+    // Short of the goal line is no closer than the 1: rounding never spots the
+    // ball on the line, which with goal to go would read as a first down.
+    const gain = kind === 'touchdown' ? Math.round(yards) : Math.min(Math.round(yards), GOAL - 1 - this.spot);
     this.phase = 'dead'; this.deadTime = 0; this.throwIntent = null; this.deadLine = this.deadSide = this.huddleRing = undefined;
     this.result = { label, yards: gain, kind, time: this.time, completed: this.completed, firstDown: gain >= this.toGo };
     this.stats.yards += gain;
