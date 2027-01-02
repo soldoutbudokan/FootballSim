@@ -161,7 +161,7 @@ test('no huddle: everybody runs to the line from where the play left him, and no
   const carrier = s.byId[snapshot.tackle.carrier];
   assert.ok(near(s.fieldX(carrier.x), before.get(carrier.id).x, 1e-9), 'the runner is still getting up');
   assert.ok(s.players.filter(p => Math.hypot(p.vx, p.vz) > 1).length > 8, 'the rest are on their way');
-  for (const p of s.players) assert.ok(Math.hypot(p.vx, p.vz) <= p.top * 0.75, p.id + ' hustles, nobody sprints');
+  for (const p of s.players) assert.ok(Math.hypot(p.vx, p.vz) <= p.top * 0.85, p.id + ' hustles, nobody sprints flat out');
   const took = 1 + lineUp(s);
   assert.equal(s.ready, true);
   for (const p of s.players) {
@@ -200,6 +200,21 @@ test('a lineup after a long gain takes longer; a play called on the way changes 
   lineUp(s);
   assert.equal(s.byId.Y.x, s.byId.Y.start.x);
   assert.equal(s.ready, true);
+});
+
+test('the linemen do not hold up the lineup after a long gain', () => {
+  for (const back of [10, 20, 30]) {
+    const s = comeback();
+    tackle(s, 5);
+    for (const p of s.players) p.z -= back;
+    s.hurry();
+    let line = 0, others = 0;
+    for (let t = STEP; s.lining && t < HURRY.most; t += STEP) {
+      s.step(STEP);
+      for (const p of s.offense) if (!p.set) { if (p.role === 'ol') line = t; else others = t; }
+    }
+    assert.ok(line > 1 && line <= others, `${back} yd to run: linemen set after ${line.toFixed(1)} s, the others after ${others.toFixed(1)} s`);
+  }
 });
 
 test('the defense cannot substitute against a no-huddle offense', () => {

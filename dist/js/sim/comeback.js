@@ -44,7 +44,8 @@ export const CLOCK = { warning: 120, play: 40, huddle: 25, unit: 15, unitCall: 8
 // The hurry-up lineup. Nobody in the tackle moves until he is back on his
 // feet (`up`: seconds after the hit for the runner, the tackler and a second
 // man in). Everybody else heads for his spot at once: linemen at `effort.ol`
-// of top speed, the other offensive players at `effort.offense`, defenders at
+// of top speed (the hardest push: 5.5 yd/s, so they keep up with the faster
+// men), the other offensive players at `effort.offense`, defenders at
 // `effort.defense`. A man within `turn` yd of his spot squares up to the
 // line as he arrives, and is set within `near` yd of it at under `slow`
 // yd/s. The ball is ready `spot` s after the whistle at the earliest (the
@@ -53,7 +54,7 @@ export const CLOCK = { warning: 120, play: 40, huddle: 25, unit: 15, unitCall: 8
 // A substitute comes on from the sideline `sideline` yd from the middle.
 export const HURRY = {
   up: { carrier: 3.6, tackler: 2.7, helper: 2.0 },
-  effort: { ol: 0.55, offense: 0.66, defense: 0.72 },
+  effort: { ol: 0.8, offense: 0.66, defense: 0.72 },
   turn: 2, near: 0.15, slow: 0.6, spot: 7, set: 1, most: 20, sideline: 26, rate: 9,
 };
 
