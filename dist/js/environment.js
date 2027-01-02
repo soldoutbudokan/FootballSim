@@ -200,8 +200,8 @@ export class Environment {
     this.stadium?.setQuality(profile);
   }
 
-  setPlay(play, spot, flip, toGo = null) {
-    rebuildPlayArt(this.art, play, spot, flip);
+  setPlay(play, spot, flip, toGo = null, ballX = 0) {
+    rebuildPlayArt(this.art, play, spot, flip, ballX);
     this.los.position.z = sceneZ(spot);
     this.firstDown.visible = toGo !== null;
     this.firstDown.position.z = sceneZ(Math.min(110, spot + (toGo ?? 0)));

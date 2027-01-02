@@ -33,15 +33,15 @@ export const OFFICIALS = [
 ];
 
 // Where man `key` works from before the snap.
-export function station(key, spot) {
+export function station(key, spot, ballX = 0) {
   switch (key) {
-    case 'R': return [6.5, spot - 14];
-    case 'U': return [-6.5, spot - 13];
+    case 'R': return [ballX + 6.5, spot - 14];
+    case 'U': return [ballX - 6.5, spot - 13];
     case 'H': return [-SIDELINE, spot];
     case 'L': return [SIDELINE, spot];
     case 'S': return [-SIDELINE, Math.min(GOAL, spot + 20)];
     case 'F': return [SIDELINE, Math.min(GOAL, spot + 20)];
-    default: return [2, Math.min(END_LINE, spot + 26)];
+    default: return [ballX + 2, Math.min(END_LINE, spot + 26)];
   }
 }
 
@@ -54,7 +54,7 @@ export class Crew {
 
   // Where `m` wants to be now, and whether he hurries.
   aim(m, state, out) {
-    const spot = state.spot ?? 35, b = state.ball, [hx, hz] = station(m.key, spot);
+    const spot = state.spot ?? 35, b = state.ball, [hx, hz] = station(m.key, spot, state.ballX);
     out.x = hx; out.z = hz; out.pace = 4.6;
     if (state.phase === 'presnap' || state.lining) return out;
     const dead = state.phase === 'dead', t = state.deadTime || 0, over = b.z > spot + 0.5;
@@ -92,7 +92,7 @@ export class Crew {
     for (const p of state.players) if (p.z > this.deepest) this.deepest = p.z;
     // A new spot (the next down, set up while the picture was elsewhere).
     if (!this.placed || cut || (waiting && this.spot !== spot)) {
-      for (const m of this.men) { [m.x, m.z] = station(m.key, spot); m.vx = m.vz = m.speed = 0; m.raise = 0; }
+      for (const m of this.men) { [m.x, m.z] = station(m.key, spot, state.ballX); m.vx = m.vz = m.speed = 0; m.raise = 0; }
       this.placed = true;
     }
     if (waiting || this.spot === undefined) this.spot = spot;

@@ -181,9 +181,9 @@ export class FieldScene {
     this.camera.updateProjectionMatrix();
   }
 
-  setPlay(play, spot, flip, toGo = null) {
+  setPlay(play, spot, flip, toGo = null, ballX = 0) {
     this.currentSpot = spot;
-    this.environment.setPlay(play, spot, flip, toGo);
+    this.environment.setPlay(play, spot, flip, toGo, ballX);
   }
 
   // Pixel position of a simulation-space point (receiver badges).

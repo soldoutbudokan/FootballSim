@@ -1,4 +1,4 @@
-import { PLAYS, RECEIVERS, routeFor, hotRouteFor, formationFor } from './plays.js';
+import { PLAYS, RECEIVERS, routeFor, hotRouteFor, formationFor, spread, HASH } from './plays.js';
 import { STEP, DEG, clamp, dist, wrapAngle, smoothstep, ZERO, STUMBLE_SPEED, GET_OFF, LEVERAGE, PULL_UP, fatigueOf, speedCap, scaled, seekWant, trackWant, meetWant } from './sim/common.js';
 import { DIFFICULTY, defense } from './sim/defense.js';
 import { coverage } from './sim/coverage.js';
@@ -151,11 +151,11 @@ function assignPursuitAngles(d, k, x0 = 0, playSide = 1) {
   };
 }
 
-function createPlayer(spec, team, spot, flip) {
+function createPlayer(spec, team, spot, flip, ballX = 0) {
   const body = BODY[spec.role];
   const x = flip ? -spec.x : spec.x, z = spot + spec.z, top = spec.speed;
   return {
-    ...spec, team, x, z, y: 0, vx: 0, vz: 0,
+    ...spec, team, x, z, ballX, y: 0, vx: 0, vz: 0,
     facing: team === 'offense' ? 0 : Math.PI,
     lean: 0, backpedal: false,
     route: [], routeIndex: 0, start: { x, z },
@@ -273,7 +273,8 @@ function jukeBody(p, dt) {
 
 function integrate(p, dt) {
   p.x += p.vx * dt; p.z += p.vz * dt;
-  if (Math.abs(p.x) > 29) { p.x = clamp(p.x, -29, 29); p.vx = 0; }
+  const x = p.x + p.ballX;
+  if (Math.abs(x) > 29) { p.x = clamp(x, -29, 29) - p.ballX; p.vx = 0; }
   if (p.z < 0 || p.z > 120) { p.z = clamp(p.z, 0, 120); p.vz = 0; }
   p.phase += Math.hypot(p.vx, p.vz) * dt;
 }
@@ -306,11 +307,11 @@ function leverageOffset(seen, d, leverage) {
 // the field and the defender is inside him, stays `force` yd inside him so
 // the carrier has only the sideline.
 const PURSUIT = { edge: 25.8, step: 0.1, horizon: 2.5, reach: 0.5, trail: 0.6, wide: 6, force: 1.2 };
-function carrierPath(seen, t) {
+function carrierPath(seen, t, ballX) {
   const x = seen.x + seen.vx * t, z = seen.z + seen.vz * t;
-  if (Math.abs(x) <= PURSUIT.edge) return { x, z };
-  const side = Math.sign(x), t0 = Math.abs(seen.vx) > 1e-6 ? clamp((side * PURSUIT.edge - seen.x) / seen.vx, 0, t) : 0;
-  return { x: side * PURSUIT.edge, z: seen.z + seen.vz * t0 + (seen.vz >= 0 ? 1 : -1) * Math.hypot(seen.vx, seen.vz) * (t - t0) };
+  if (Math.abs(x + ballX) <= PURSUIT.edge) return { x, z };
+  const side = Math.sign(x + ballX), edge = side * PURSUIT.edge - ballX, t0 = Math.abs(seen.vx) > 1e-6 ? clamp((edge - seen.x) / seen.vx, 0, t) : 0;
+  return { x: edge, z: seen.z + seen.vz * t0 + (seen.vz >= 0 ? 1 : -1) * Math.hypot(seen.vx, seen.vz) * (t - t0) };
 }
 
 function project(a, b, p) {
@@ -562,6 +563,11 @@ export class Simulation {
     this.stats = { reps: 0, attempts: 0, completions: 0, yards: 0, passing: 0, rushing: 0, td: 0, passTd: 0, ints: 0, sacks: 0, fumbles: 0 };
     this.spot = clamp(Number(this.config.spot) || 35, 11, 105);
     this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
+    // Where the ball is spotted across the field, in yards from the middle
+    // (on or between the hashes), and where the last play left it for the
+    // next one (spotAcross). Every x in the simulation is measured from the
+    // ball; fieldX() and snapshot() turn it into a place on the field.
+    this.ballX = 0; this.nextX = 0;
     this.play = PLAYS[0]; this.events = []; this.called = []; this.shown = []; this.sheet = null;
     // The fourth-quarter comeback (sim/comeback.js): the game around the
     // downs, null in the practice modes. `serial` counts the resets, so the
@@ -580,7 +586,7 @@ export class Simulation {
     // A comeback starts a new situation (`scenario`, or a random one).
     if (this.config.mode === 'comeback') { this.startComeback(scenario); return true; }
     this.endComeback();
-    this.spot = this.config.spot; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
+    this.spot = this.config.spot; this.ballX = 0; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
     this.reset(true);
     return true;
   }
@@ -616,15 +622,15 @@ export class Simulation {
     }
     this.skill = DIFFICULTY[this.config.difficulty] || DIFFICULTY.pro;
     const flip = this.config.flip;
-    const formation = this.formation() || formationFor(this.play);
-    this.players = formation.map(p => createPlayer(p, 'offense', this.spot, flip));
-    this.players.push(...this.alignDefense(formation).map(p => createPlayer(p, 'defense', this.spot, flip)));
+    const formation = spread(this.formation() || formationFor(this.play), this.ballX, flip);
+    this.players = formation.map(p => createPlayer(p, 'offense', this.spot, flip, this.ballX));
+    this.players.push(...this.alignDefense(formation).map(p => createPlayer(p, 'defense', this.spot, flip, this.ballX)));
     this.players.forEach(p => {
       // One draw a player: how long a block holds after a catch or a
       // scramble (`shed`) and, from the same draw, his form on a run play
       // (sim/run.js).
       p.form = this.random(); p.shed = 2.5 + p.form * 2.8;
-      p.route = routeFor(this.effectivePlay, p.id, this.spot, flip);
+      p.route = routeFor(this.effectivePlay, p.id, this.spot, flip, this.ballX);
       if (p.team === 'defense') this.initDefender(p);
       else Object.assign(p, this.routeKindOf(p));
     });
@@ -650,6 +656,21 @@ export class Simulation {
     return this.phase === 'presnap' && !this.lining && !this.kick && !(this.game && this.game.stage !== 'drive' && this.game.stage !== 'try');
   }
 
+  // A place across the field (yards from the middle) from an x measured from
+  // the ball, and an x kept within `edge` yd of the middle.
+  fieldX(x) { return x + this.ballX; }
+  keepIn(x, edge) { return clamp(x, -edge - this.ballX, edge - this.ballX); }
+
+  // Where the next ball is spotted across the field: where this one was
+  // downed if that was between the hashes, else on the hash nearer to it (or
+  // to where it went out). After an incompletion it goes back to where it was
+  // snapped from; a fumble that rolls forward out of bounds, to the fumble.
+  spotAcross(kind) {
+    if (!['tackle', 'sack', 'out'].includes(kind)) return this.ballX;
+    const L = this.loose, at = kind === 'out' && L && this.ball.z > L.z ? L : this.ball;
+    return clamp(this.fieldX(at.x), -HASH, HASH);
+  }
+
   // +1, or -1 on a flipped play. Exact ties (a man straight over the ball,
   // an about-turn) break toward the same side of the play, not of the
   // field, so a flipped rep is the mirror image of the same seed.
@@ -672,7 +693,7 @@ export class Simulation {
     if (this.phase !== 'presnap' || this.play.type === 'run' || !RECEIVERS.includes(id) || (kind !== 'default' && !hotRouteFor(id, kind, this.play))) return false;
     if (kind === 'default') delete this.hotRoutes[id]; else this.hotRoutes[id] = kind;
     const p = this.byId[id];
-    p.route = routeFor(this.effectivePlay, id, this.spot, this.config.flip);
+    p.route = routeFor(this.effectivePlay, id, this.spot, this.config.flip, this.ballX);
     p.routeIndex = 0;
     Object.assign(p, this.routeKindOf(p));
     if (id === 'R') this.dropPlan = this.planDrop();
@@ -792,7 +813,7 @@ export class Simulation {
     const miss = s => this.reachMiss(p, { x: base.x + way.x * s, z: base.z + way.z * s }, flight(s));
     let hi = way.back < -0.5 ? LEAD.back : LEAD.max;
     // Never out of bounds or out the back of the end zone.
-    if (Math.abs(way.x) > 1e-6) hi = Math.min(hi, Math.max(0, (WIDTH / 2 - LEAD.edge - Math.sign(way.x) * base.x) / Math.abs(way.x)));
+    if (Math.abs(way.x) > 1e-6) hi = Math.min(hi, Math.max(0, (WIDTH / 2 - LEAD.edge - Math.sign(way.x) * this.fieldX(base.x)) / Math.abs(way.x)));
     if (way.z > 1e-6) hi = Math.min(hi, Math.max(0, (120 - LEAD.edge - base.z) / way.z));
     if (hi < 0.05) return 0;
     const limit = Math.max(LEAD.slack - hands, LEAD.close, miss(0));
@@ -1266,7 +1287,7 @@ export class Simulation {
     const side = Math.abs(near.x - p.sitX) > 0.2 ? Math.sign(p.sitX - near.x) : Math.sign(this.pocketX() - p.sitX) || this.playSide();
     const x = clamp(p.sitX + side * SIT.slide, end.x - SIT.shift, end.x + SIT.shift);
     if (Math.abs(x - p.sitX) < 0.3) return;
-    p.sitX = clamp(x, -LATE.edge, LATE.edge); p.slideAt = clock;
+    p.sitX = this.keepIn(x, LATE.edge); p.slideAt = clock;
   }
 
   // A sit route at its decision point: settle in the hole against zone, keep
@@ -1279,8 +1300,8 @@ export class Simulation {
     // route breaks, or toward the middle of the field.
     const near = this.nearestSeen(p.x, p.z), x0 = this.pocketX(), from = p.route.length > 1 ? p.route[p.route.length - 2] : p.start;
     let side = near && Math.abs(p.x - near.x) > SIT.leverage ? Math.sign(p.x - near.x) : Math.abs(end.x - from.x) > 0.5 ? Math.sign(end.x - from.x) : -Math.sign(p.x - x0) || this.playSide();
-    if (Math.abs(p.x + side * SIT.away) > LATE.edge) side = -side;
-    const to = { x: clamp(p.x + side * SIT.away, -LATE.edge, LATE.edge), z: Math.max(this.spot + 1, p.z - SIT.back) };
+    if (Math.abs(this.fieldX(p.x) + side * SIT.away) > LATE.edge) side = -side;
+    const to = { x: this.keepIn(p.x + side * SIT.away, LATE.edge), z: Math.max(this.spot + 1, p.z - SIT.back) };
     p.route = [...p.route.slice(0, p.routeIndex), to];
     p.kind = Math.sign(to.x - x0) === Math.sign(p.x - x0) && Math.abs(to.x - x0) > Math.abs(p.x - x0) ? 'out' : 'cross';
     p.key = p.routeIndex;
@@ -1293,7 +1314,7 @@ export class Simulation {
     if (dist(p, from) < SIT.run) return;
     const speed = Math.hypot(p.vx, p.vz), stop = speed * speed / (2 * 0.85 * p.brake);
     const x = speed > 0.5 ? p.x + p.vx / speed * stop : p.x, z = speed > 0.5 ? p.z + p.vz / speed * stop : p.z;
-    if (Math.abs(x) > LATE.edge) return;
+    if (Math.abs(this.fieldX(x)) > LATE.edge) return;
     for (const s of this.seenDefense) {
       if (!s.cover) continue;
       const g = Math.hypot(s.x - x, s.z - z);
@@ -1308,7 +1329,7 @@ export class Simulation {
   bendSeam(p, clock) {
     p.converted = true;
     const lag = Math.min(1, clock - this.time);
-    let lo = -WIDTH / 2, hi = WIDTH / 2;
+    let lo = -WIDTH / 2 - this.ballX, hi = WIDTH / 2 - this.ballX;
     for (const s of this.seenDefense) {
       const sx = s.x + s.vx * lag, sz = s.z + s.vz * lag;
       if (!s.cover || sz < p.z + SHELL.over || Math.hypot(sx - p.x, sz - p.z) < SHELL.own) continue;
@@ -1337,7 +1358,7 @@ export class Simulation {
     if (len < 1e-6) return;
     const ux = (b.x - a.x) / len, uz = (b.z - a.z) / len;
     let s = Infinity;
-    if (Math.abs(ux) > 1e-6) s = ((ux > 0 ? 1 : -1) * LATE.edge - b.x) / ux;
+    if (Math.abs(ux) > 1e-6) s = ((ux > 0 ? 1 : -1) * LATE.edge - this.fieldX(b.x)) / ux;
     if (uz > 1e-6) s = Math.min(s, (Math.min(118, this.spot + LATE.deep) - b.z) / uz);
     if (s > 1 && Number.isFinite(s)) p.route = [...p.route, { x: b.x + ux * s, z: b.z + uz * s }];
   }
@@ -1384,7 +1405,7 @@ export class Simulation {
     const qb = this.byId.QB, side = this.drillSide, spot = this.spot;
     const x = qb.x + side * ((p.drillDeep ? DRILL.deepLead : DRILL.lead) + DRILL.gap * p.drillLane);
     const z = p.drillDeep ? Math.max(spot + DRILL.deep, p.drillZ + DRILL.climb) : clamp(p.drillZ, spot + DRILL.low, spot + DRILL.high);
-    return seekWant(p, { x: clamp(x, -DRILL.edge, DRILL.edge), z: Math.min(118, z) }, cap);
+    return seekWant(p, { x: this.keepIn(x, DRILL.edge), z: Math.min(118, z) }, cap);
   }
 
   // A press defender gets his hands on a receiver at the line (JAM). Called
@@ -1400,7 +1421,7 @@ export class Simulation {
     if (win < JAM.clean) { r.jamUntil = this.time + seconds * JAM.quick; return true; }
     const cost = JAM.cost[0] + (JAM.cost[1] - JAM.cost[0]) * how, shift = side * (JAM.shift[0] + (JAM.shift[1] - JAM.shift[0]) * how);
     r.jamUntil = this.time + seconds + cost;
-    r.route = r.route.map((q, i) => (i === r.routeIndex && q.z < this.spot + JAM.depth ? { x: clamp(q.x + shift, -LATE.edge, LATE.edge), z: q.z } : q));
+    r.route = r.route.map((q, i) => (i === r.routeIndex && q.z < this.spot + JAM.depth ? { x: this.keepIn(q.x + shift, LATE.edge), z: q.z } : q));
     this.events.push('jam');
     return true;
   }
@@ -1505,12 +1526,13 @@ export class Simulation {
     }
     let aim = null;
     for (let t = d.latency; t <= d.latency + PURSUIT.horizon + 1e-9; t += PURSUIT.step) {
-      const q = carrierPath(seen, t);
+      const q = carrierPath(seen, t, this.ballX);
       if (Math.hypot(q.x - d.x, q.z - d.z) <= cap * (t - d.latency) + PURSUIT.reach) { aim = q; break; }
     }
     if (!aim) {
-      aim = carrierPath(seen, d.latency + PURSUIT.trail);
-      if (Math.abs(aim.x) > PURSUIT.wide && Math.abs(d.x) < Math.abs(aim.x)) aim.x -= Math.sign(aim.x) * PURSUIT.force;
+      aim = carrierPath(seen, d.latency + PURSUIT.trail, this.ballX);
+      const across = this.fieldX(aim.x);
+      if (Math.abs(across) > PURSUIT.wide && Math.abs(this.fieldX(d.x)) < Math.abs(across)) aim.x -= Math.sign(across) * PURSUIT.force;
     }
     const shade = leverageOffset(seen, d, leverage);
     d.aim = { x: aim.x + edge + shade.x, z: aim.z + shade.z };
@@ -1690,7 +1712,7 @@ export class Simulation {
       const near = nearestOnSegment(this.lastBall, b, p), gap = Math.hypot(near.x - p.x, near.z - p.z);
       // A high/low ball needs more extension and less horizontal reach.
       const reach = near.y > 2.15 ? 0.60 : near.y < 0.9 ? 0.55 : 0.78;
-      if (gap < reach && near.y > 0.55 && near.y < (p.role === 'dl' ? 2.15 : 2.55) && Math.abs(p.x) < WIDTH / 2 && p.z > 0 && p.z < 120) candidates.push({ p, gap, near, reach });
+      if (gap < reach && near.y > 0.55 && near.y < (p.role === 'dl' ? 2.15 : 2.55) && Math.abs(this.fieldX(p.x)) < WIDTH / 2 && p.z > 0 && p.z < 120) candidates.push({ p, gap, near, reach });
     }
     // Resolve the first physical contact along the swept flight, then the
     // nearest hands for simultaneous contacts. Offense and defense share it.
@@ -1701,7 +1723,7 @@ export class Simulation {
       else this.catchBall(contact.p);
       if (this.phase !== 'air') return;
     }
-    if (b.y <= 0.15 || Math.abs(b.x) > WIDTH / 2 + 0.7 || b.z > 120 || b.z < 0) {
+    if (b.y <= 0.15 || Math.abs(this.fieldX(b.x)) > WIDTH / 2 + 0.7 || b.z > 120 || b.z < 0) {
       if (b.y <= 0.15) this.restBall(b.x, b.z);
       this.finish('Incomplete', 0, 'incomplete');
     }
@@ -1828,7 +1850,7 @@ export class Simulation {
     const c = this.byId[this.carrier];
     this.holdBall(c);
     if (c.z >= GOAL) { this.stats.td++; this.finish('Touchdown', Math.max(0, GOAL - this.spot), 'touchdown'); }
-    else if (Math.abs(c.x) > WIDTH / 2 - 0.18) this.endRep('Out of bounds', 'out');
+    else if (Math.abs(this.fieldX(c.x)) > WIDTH / 2 - 0.18) this.endRep('Out of bounds', 'out');
     else if (this.phase === 'tackle') this.checkTackleEnd(c);
     else if (this.time > 0.85 && (!this.completed || this.time - this.catchAt > 0.18)) this.tryTackles(c);
   }
@@ -2016,7 +2038,7 @@ export class Simulation {
     if (this.phase !== 'loose') return;
     if (b.z < 0) { this.finish('Safety', -this.spot, 'safety'); return; }
     if (b.z > 120) { this.lose(null, L); return; }
-    if (Math.abs(b.x) > WIDTH / 2) {
+    if (Math.abs(this.fieldX(b.x)) > WIDTH / 2) {
       const z = Math.min(b.z, L.z);
       if (z <= 10) this.finish('Safety', z - this.spot, 'safety');
       else this.finish('Fumble out of bounds', z - this.spot, 'out');
@@ -2220,6 +2242,7 @@ export class Simulation {
     if (this.completed) this.stats.passing += gain;
     if (this.completed && kind === 'touchdown') this.stats.passTd++;
     else if (!this.threw && kind !== 'sack') this.stats.rushing += gain;
+    this.nextX = this.spotAcross(kind);
     this.events.push(kind === 'touchdown' ? 'touchdown' : 'whistle');
     // A spike or a kick tells the defense nothing about the offense.
     if (!this.scripted) this.noteResult(this.result);
@@ -2233,9 +2256,9 @@ export class Simulation {
     if (this.config.mode === 'drive') {
       const r = this.result;
       if (['touchdown', 'interception', 'fumble', 'safety'].includes(r.kind) || (this.down === 4 && !r.firstDown)) {
-        this.spot = this.config.spot; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
+        this.spot = this.config.spot; this.ballX = 0; this.down = 1; this.toGo = Math.min(10, GOAL - this.spot);
       } else {
-        this.spot = clamp(this.spot + r.yards, 11, 109);
+        this.spot = clamp(this.spot + r.yards, 11, 109); this.ballX = this.nextX;
         if (r.firstDown) { this.down = 1; this.toGo = Math.min(10, GOAL - this.spot); }
         else { this.down++; this.toGo = Math.min(GOAL - this.spot, this.toGo - r.yards); }
       }
@@ -2244,13 +2267,15 @@ export class Simulation {
     return true;
   }
 
+  // What the picture is drawn from: x here is a place on the field, from the
+  // middle.
   snapshot() {
     // A hurry-up lineup (sim/comeback.js) is the dead ball carried on: the
     // same clocks and the same tackle, so nobody's motion starts over while
     // the men in the pile get up and everybody runs to the line.
     const L = this.lining;
     return {
-      phase: this.phase, time: L ? L.time : this.time, deadTime: L ? L.deadTime : this.deadTime, carrier: this.carrier, selected: this.selected, spot: this.spot,
+      phase: this.phase, time: L ? L.time : this.time, deadTime: L ? L.deadTime : this.deadTime, carrier: this.carrier, selected: this.selected, spot: this.spot, ballX: this.ballX,
       lining: !!L,
       // The line is in pass protection (never on a run play).
       pocket: this.inPocket(),
@@ -2258,9 +2283,9 @@ export class Simulation {
       // rep) and the last few missed tackles.
       tackle: L ? L.tackle : this.tackle ? { tackler: this.tackle.tackler, carrier: this.loose ? this.loose.from : this.carrier, at: this.tackle.at, sack: this.tackle.sack, ...this.tackle.hit, helpers: this.tackle.joined.slice() } : null,
       misses: L ? L.misses : this.misses.slice(),
-      ball: { ...this.ball },
+      ball: { ...this.ball, x: this.fieldX(this.ball.x) },
       players: this.players.map(p => ({
-        id: p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
+        id: p.id, x: this.fieldX(p.x), z: p.z, vx: p.vx, vz: p.vz, facing: p.facing,
         speed: Math.hypot(p.vx, p.vz), lean: p.lean, backpedal: p.backpedal,
         action: p.action, actionTime: p.actionTime, phase: p.phase, stamina: p.stamina, engaged: p.engaged,
       })),

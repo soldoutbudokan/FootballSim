@@ -4,7 +4,7 @@
 // reading the ball in the air. The call itself (who has which job, what the
 // defense shows before the snap) comes from defense.js as `d.assign` in the
 // play's own frame; landmarks are mirrored here for a flipped play.
-import { RECEIVERS } from '../plays.js';
+import { RECEIVERS, squeeze } from '../plays.js';
 import { STEP, clamp, dist, ZERO, scaled, seekWant, trackWant, speedCap, GET_OFF, PULL_UP } from './common.js';
 
 const GRAVITY = 10.73;
@@ -287,10 +287,10 @@ export const coverage = {
         // He settles at his landmark depth (SETTLE) until a vertical takes
         // him deeper: the post safety deepest, over everything.
         const settle = post ? SETTLE.post : middle ? SETTLE.half : SETTLE.third;
-        deeps.push({ d, x: a.x * flip, px: a.x, z: Math.min(115, spot + Math.min(a.depth, settle)), depth: a.depth, lo: a.lo, hi: a.hi, floor, middle, post, half: middle && !post, help: middle ? COVER.middleHelp : 1, threats: [], job: null });
+        deeps.push({ d, x: squeeze(a.x * flip, this.ballX), px: a.x, z: Math.min(115, spot + Math.min(a.depth, settle)), depth: a.depth, lo: a.lo, hi: a.hi, floor, middle, post, half: middle && !post, help: middle ? COVER.middleHelp : 1, threats: [], job: null });
       }
-      else if (a.kind === 'quarter') quarters.push({ d, side: a.side, role: a.role, x: a.side * 14 * flip, z: Math.min(115, spot + 20), threats: [], job: null });
-      else if (a.kind === 'under' || a.kind === 'rat') unders.push({ d, role: a.kind === 'rat' ? 'rat' : a.role, side: Math.sign(a.x), x: a.x * flip, z: Math.min(115, spot + a.depth), depth: a.depth, seam: !!a.seam, job: null });
+      else if (a.kind === 'quarter') quarters.push({ d, side: a.side, role: a.role, x: squeeze(a.side * 14 * flip, this.ballX), z: Math.min(115, spot + 20), threats: [], job: null });
+      else if (a.kind === 'under' || a.kind === 'rat') unders.push({ d, role: a.kind === 'rat' ? 'rat' : a.role, side: Math.sign(a.x), x: squeeze(a.x * flip, this.ballX), z: Math.min(115, spot + a.depth), depth: a.depth, seam: !!a.seam, job: null });
       else rest.push({ d, job: { kind: a.kind } });
     }
     // The hole player sees the back: while the back is still a checkdown (in

@@ -342,7 +342,7 @@ poseTest('a hurry-up lineup: the pile gets up, everybody runs to the line and ta
   joints(carrier).forEach((v, j) => assert.ok(v.distanceTo(down[j]) < 0.1, `runner's ${JOINT_NAMES[j]} moved ${v.distanceTo(down[j]).toFixed(2)} yd at the start of the lineup`));
   joints('LT').forEach((v, j) => assert.ok(v.distanceTo(standing[j]) < 0.15, `left tackle's ${JOINT_NAMES[j]} jumped ${v.distanceTo(standing[j]).toFixed(2)} yd`));
   // The ball is on the turf at the new spot, in nobody's hands.
-  assert.ok(athletes.ball.position.y < 0.2 && Math.abs(-athletes.ball.position.z - sim.spot) < 0.1 && Math.abs(athletes.ball.position.x) < 0.1);
+  assert.ok(athletes.ball.position.y < 0.2 && Math.abs(-athletes.ball.position.z - sim.spot) < 0.1 && Math.abs(athletes.ball.position.x - sim.ballX) < 0.1);
   // On the way: men running upright, not frozen in their stances.
   let running = 0, ready = 0, mixed = 0, tall = 0;
   run(2.5, {}, f => {

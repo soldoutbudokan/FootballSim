@@ -174,7 +174,7 @@ export const comeback = {
   startComeback(scenario = null) {
     const s = scenario ? cleanScenario(scenario) : makeScenario(this.random);
     this.config.mode = 'comeback';
-    this.spot = s.spot; this.down = s.down; this.toGo = s.toGo;
+    this.spot = s.spot; this.ballX = this.nextX = 0; this.down = s.down; this.toGo = s.toGo;
     this.game = {
       scenario: s, us: s.us, them: s.them, clock: s.clock, timeouts: s.timeouts,
       running: false, stopped: 'start', playClock: null, warned: s.clock <= CLOCK.warning,
@@ -389,7 +389,7 @@ export const comeback = {
 
   advance(carry = null) {
     const g = this.game;
-    if (g.next) { this.spot = g.next.spot; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
+    if (g.next) { this.spot = g.next.spot; this.ballX = this.nextX; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
     this.reset(true, carry);
     return true;
   },
@@ -441,7 +441,7 @@ export const comeback = {
     if (!g || g.over || g.stage !== 'drive' || this.kick || g.us + 3 < g.them || !['presnap', 'dead'].includes(this.phase)) return false;
     // Out of range from here: nobody sends the unit on.
     if (fieldGoalOdds(kickDistance((g.next || this).spot)) <= 0) return false;
-    if (g.next) { this.spot = g.next.spot; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
+    if (g.next) { this.spot = g.next.spot; this.ballX = this.nextX; this.down = g.next.down; this.toGo = g.next.toGo; g.next = null; }
     if (g.running && !this.runOff(Math.max(CLOCK.unitCall, CLOCK.unit - g.sinceWhistle))) return true;
     this.setKick('fg');
     return true;
@@ -460,20 +460,20 @@ export const comeback = {
     const g = this.game;
     if (!g || g.stage !== 'pat') return false;
     g.stage = 'try'; g.called = false; g.nextCall = null;
-    this.spot = GOAL - 2; this.down = 1; this.toGo = 2;
+    this.spot = GOAL - 2; this.ballX = 0; this.down = 1; this.toGo = 2;
     this.reset(true);
     return true;
   },
 
   // --- the hurry-up lineup -------------------------------------------------
 
-  // Where everybody is now, and when each man may move (the clock is the
+  // Where everybody is now (on the field: the ball moves across), and when each man may move (the clock is the
   // play's time plus the time since the whistle).
   bodies() {
     const dead = this.phase === 'dead', t = dead ? this.tackle : null;
     const wait = p => (!dead ? p.wait ?? -Infinity : !t ? -Infinity
       : t.at + (p.id === this.carrier ? HURRY.up.carrier : p.id === t.tackler ? HURRY.up.tackler : t.helpers.has(p.id) ? HURRY.up.helper : -Infinity));
-    return new Map(this.players.map(p => [p.id, { x: p.x, z: p.z, vx: p.vx, vz: p.vz, facing: p.facing, phase: p.phase, team: p.team, role: p.role, wait: wait(p) }]));
+    return new Map(this.players.map(p => [p.id, { x: this.fieldX(p.x), z: p.z, vx: p.vx, vz: p.vz, facing: p.facing, phase: p.phase, team: p.team, role: p.role, wait: wait(p) }]));
   },
 
   // Puts the new down's players where the last one left them. A man who was
@@ -488,7 +488,7 @@ export const comeback = {
         if (i < 0) i = off.findIndex(o => o.team === p.team);
         b = i >= 0 ? off.splice(i, 1)[0] : { x: (Math.sign(p.start.x) || 1) * HURRY.sideline, z: p.start.z, vx: 0, vz: 0, facing: p.facing, phase: 0, wait: -Infinity };
       }
-      Object.assign(p, { x: b.x, z: b.z, vx: b.vx, vz: b.vz, facing: b.facing, phase: b.phase, wait: b.wait, set: false, action: 'run' });
+      Object.assign(p, { x: b.x - this.ballX, z: b.z, vx: b.vx, vz: b.vz, facing: b.facing, phase: b.phase, wait: b.wait, set: false, action: 'run' });
     }
     if (this.lining) this.lining.setAt = null;
   },
@@ -546,7 +546,7 @@ export const comeback = {
   // drawn here (two numbers); the flight only shows it.
   setKick(kind) {
     const g = this.game;
-    if (kind === 'xp') { this.spot = GOAL - KICK.xp; this.down = 1; this.toGo = KICK.xp; }
+    if (kind === 'xp') { this.spot = GOAL - KICK.xp; this.ballX = 0; this.down = 1; this.toGo = KICK.xp; }
     if (this.lining) this.endLineup();
     this.spikeCall = false; g.next = null; g.stage = 'kick';
     const distance = kickDistance(this.spot), odds = fieldGoalOdds(distance);
@@ -590,7 +590,7 @@ export const comeback = {
       const short = !k.good && k.distance >= KICK.short && Math.floor(k.where * 1e4) % 2 === 0;
       const to = k.good ? { x: side * spread * KICK.inside, y: KICK.bar + KICK.clear }
         : short ? { x: side * spread * KICK.inside, y: 1 } : { x: side * (KICK.upright + KICK.wide + 2.5 * spread), y: KICK.bar + KICK.clear };
-      this.launchBall({ x: k.at.x, y: 0.12, z: k.at.z }, { ...to, z: END_LINE }, time);
+      this.launchBall({ x: k.at.x, y: 0.12, z: k.at.z }, { x: to.x - this.ballX, y: to.y, z: END_LINE }, time);
       k.struck = true;
       this.phase = 'air';
       this.events.push('kick');
@@ -599,7 +599,7 @@ export const comeback = {
     const a = { ...this.ball }, landed = this.dropBall(dt), b = this.ball;
     if (a.z < END_LINE && b.z >= END_LINE) {
       const t = (END_LINE - a.z) / (b.z - a.z), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
-      this.kickResult(Math.abs(x) < KICK.upright && y > KICK.bar);
+      this.kickResult(Math.abs(this.fieldX(x)) < KICK.upright && y > KICK.bar);
     } else if (landed) this.kickResult(false);
   },
 

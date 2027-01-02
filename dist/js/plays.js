@@ -420,9 +420,26 @@ export const COVERAGES = {
 // ENDZONE.drawn yd away: its deep landmarks land as far past the real one, no
 // nearer than `least` yd and no farther than the ball can be thrown.
 const ENDZONE = { from:40, drawn:46, least:26, most:60 };
-export function routeFor(play, id, spot, flip=false) {
+// The ball is spotted on or between the hashes, up to HASH yd from the middle
+// of the field (70 ft 9 in from each sideline). Formations, routes and zone
+// landmarks are drawn from a ball in the middle; toward the near sideline
+// what lies more than SQUEEZE.from yd from the ball is squeezed in by as much
+// as the ball is over, so it keeps its order and stays in bounds (SQUEEZE.edge
+// yd from the middle). `x` is measured from the ball, at `ballX`.
+export const HASH = 3.083333;
+const SQUEEZE = { from:12, edge:25.6 };
+export function squeeze(x, ballX=0) {
+  const side = Math.sign(x), out = Math.abs(x) - SQUEEZE.from, over = side * ballX;
+  return out <= 0 || over <= 0 ? x : side * (SQUEEZE.from + out * (1 - over / (SQUEEZE.edge - SQUEEZE.from)));
+}
+// A formation's players with the ball at `ballX`.
+export function spread(players, ballX=0, flip=false) {
+  return ballX ? players.map(p => ({ ...p, x:squeeze(p.x, flip?-ballX:ballX) })) : players;
+}
+// Route points: x from the ball, z from the offense's own end line.
+export function routeFor(play, id, spot, flip=false, ballX=0) {
   const shift = play.endzone ? Math.max(ENDZONE.least, Math.min(ENDZONE.most, 110 - spot)) - ENDZONE.drawn : 0;
-  return (play.routes[id] || []).map(([x,z]) => ({ x:flip?-x:x, z:Math.min(118, spot+z+(z >= ENDZONE.from ? shift : 0)) }));
+  return (play.routes[id] || []).map(([x,z]) => ({ x:squeeze(flip?-x:x, ballX), z:Math.min(118, spot+z+(z >= ENDZONE.from ? shift : 0)) }));
 }
 
 // The hot-route dialog picks a route with keys 1-8 in this order.

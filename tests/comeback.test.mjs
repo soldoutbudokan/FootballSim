@@ -123,13 +123,14 @@ test('no huddle: everybody runs to the line from where the play left him, and no
   assert.equal(s.game.running, true);
   const whistle = s.game.clock, gain = s.result.yards;
   advance(s, 0.4);
-  const before = new Map(s.players.map(p => [p.id, { x: p.x, z: p.z }]));
+  // (On the field: x is measured from the ball, which moves to its new spot.)
+  const before = new Map(s.players.map(p => [p.id, { x: s.fieldX(p.x), z: p.z }]));
   assert.equal(s.hurry(), true);
   assert.equal(s.phase, 'presnap'); assert.ok(s.lining); assert.equal(s.ready, false);
   assert.equal(s.snap(), false, 'not set: no snap');
   assert.equal(s.spot, 50 + gain); assert.equal(s.down, gain >= 10 ? 1 : 2);
   // Everybody starts where he stood, not on his spot.
-  for (const p of s.players) assert.ok(near(p.x, before.get(p.id).x, 1e-9) && near(p.z, before.get(p.id).z, 1e-9), p.id);
+  for (const p of s.players) assert.ok(near(s.fieldX(p.x), before.get(p.id).x, 1e-9) && near(p.z, before.get(p.id).z, 1e-9), p.id);
   assert.ok(s.players.filter(p => Math.hypot(p.x - p.start.x, p.z - p.start.z) > 1).length > 8);
   const snapshot = s.snapshot();
   assert.equal(snapshot.lining, true); assert.equal(snapshot.phase, 'presnap');
@@ -137,7 +138,7 @@ test('no huddle: everybody runs to the line from where the play left him, and no
   // The man who was tackled stays down for a moment; the others are already moving.
   advance(s, 0.6);
   const carrier = s.byId[snapshot.tackle.carrier];
-  assert.ok(near(carrier.x, before.get(carrier.id).x, 1e-9), 'the runner is still getting up');
+  assert.ok(near(s.fieldX(carrier.x), before.get(carrier.id).x, 1e-9), 'the runner is still getting up');
   assert.ok(s.players.filter(p => Math.hypot(p.vx, p.vz) > 1).length > 8, 'the rest are on their way');
   for (const p of s.players) assert.ok(Math.hypot(p.vx, p.vz) <= p.top * 0.75, p.id + ' hustles, nobody sprints');
   const took = 1 + lineUp(s);

@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { formationFor, RECEIVERS, ROUTE_COLORS, routeFor } from '../plays.js';
+import { formationFor, RECEIVERS, ROUTE_COLORS, routeFor, spread } from '../plays.js';
 import { canvasTexture } from './common.js';
 
 // Pre-snap route art painted on the grass: dashed ribbons with arrowheads in
@@ -71,7 +71,9 @@ function material(color, map = null) {
   });
 }
 
-export function rebuildPlayArt(group, play, spot, flip) {
+export function rebuildPlayArt(group, play, spot, flip, ballX = 0) {
+  // (Routes are measured from the ball.)
+  group.position.x = ballX;
   while (group.children.length) {
     const child = group.children[0];
     group.remove(child);
@@ -79,8 +81,8 @@ export function rebuildPlayArt(group, play, spot, flip) {
     child.material?.dispose();
   }
   RECEIVERS.forEach((id, i) => {
-    const start = formationFor(play).find(p => p.id === id);
-    const route = routeFor(play, id, spot, flip);
+    const start = spread(formationFor(play), ballX, flip).find(p => p.id === id);
+    const route = routeFor(play, id, spot, flip, ballX);
     const points = [
       new THREE.Vector3(flip ? -start.x : start.x, 0.03, -(spot + start.z)),
       ...route.map(p => new THREE.Vector3(p.x, 0.03, -p.z)),
